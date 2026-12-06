@@ -28,3 +28,25 @@ for(let i=0;i<offsets.length;i++){
   assert(x>p.x&&y>p.y);
 }
 console.log('PASS playing lakes in all cities, legacy waterways and a fixed directional light across train headings.');
+
+const {cityDistricts}=await import('../../src/terrain.mjs');
+const {detailedWater}=await import('../../src/camera.mjs');
+const signatures=new Set();
+for(const city of CITIES){
+  const layers=cityDistricts(city.id);
+  assert.deepEqual(layers,cityDistricts(city.id),'districts do not depend on session or zoom');
+  assert.equal(layers.filter(x=>x.kind==='park').length,4);
+  assert.equal(layers.filter(x=>x.kind==='housing').length,4);
+  const shore=detailedWater(city);
+  const dry=([x,y])=>!shore.some(poly=>poly.reduce((inside,[px,py],i)=>{
+    const [qx,qy]=poly.at(i-1);
+    return (py>y)!==(qy>y)&&x<(qx-px)*(y-py)/(qy-py)+px?!inside:inside;
+  },false));
+  for(const kind of ['park','housing']){
+    assert(layers.filter(x=>x.kind===kind).every(x=>x.boundary.some(dry)),city.name+' has no fully submerged '+kind);
+  }
+  assert(layers.filter(x=>x.kind==='housing').every(x=>x.buildings.length>=10));
+  signatures.add(JSON.stringify(layers));
+}
+assert.equal(signatures.size,CITIES.length);
+console.log('PASS every city has distinct, stable park and housing artwork on dry land.');

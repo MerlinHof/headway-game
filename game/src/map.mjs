@@ -1,4 +1,4 @@
-import {reliefContours,sunlight} from './terrain.mjs';
+import {cityDistricts,reliefContours,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
@@ -85,6 +85,29 @@ function shorePath(path,poly){
     path.lineTo(...before);path.quadraticCurveTo(...p,...after);
   }
   path.closePath();
+}
+const districtPaint={
+  light:{park:'#62844D',housing:'#A78460',building:'#82694E'},
+  dark:{park:'#88AC74',housing:'#C0A487',building:'#CDB698'}
+};
+function districtPaths(city){
+  return cityDistricts(city).map(({kind,boundary,trails,buildings})=>{
+    const area=new Path2D(),details=new Path2D();
+    shorePath(area,boundary);
+    for(const line of trails){
+      details.moveTo(...line[0]);
+      for(let i=1;i<line.length-1;i++){
+        const next=line[i+1];
+        details.quadraticCurveTo(...line[i],...(i===line.length-2?next:line[i].map((v,j)=>(v+next[j])/2)));
+      }
+    }
+    for(const block of buildings){
+      details.moveTo(...block[0]);
+      for(const p of block.slice(1))details.lineTo(...p);
+      details.closePath();
+    }
+    return {kind,area,details};
+  });
 }
 function polyline(ctx,points){
   ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
@@ -452,7 +475,9 @@ export class MapView {
     }
     ctx.save();ctx.translate(w*this.anchor[0],h*this.anchor[1]);ctx.scale(z,z);ctx.translate(-this.cam.x,-this.cam.y);
     ctx.lineJoin='round';ctx.lineCap='round';
-    if(this.waterCity!==n.city.water){
+    if(this.terrainCity!==n.city.id||this.waterCity!==n.city.water){
+      this.terrainCity=n.city.id;
+      this.districts=districtPaths(n.city.id);
       this.waterCity=n.city.water;
       this.waterPath=new Path2D();
       this.landPath=new Path2D();
@@ -475,6 +500,25 @@ export class MapView {
     if(!this.settings.access){
       // Softly tinted contour bands suggest uplands without obscuring tracks.
       ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      const current=districtPaint[light?'light':'dark'];
+      const previous=districtPaint[(this.fromLight??light)?'light':'dark'];
+      const districtInk=key=>blend(previous[key],current[key],tint);
+      const detail=clamp((z-.35)/.48,0,1);
+      for(const {kind,area,details} of this.districts){
+        const park=kind==='park';
+        ctx.globalAlpha=park?.19:.115;
+        ctx.fillStyle=districtInk(kind);ctx.fill(area);
+        if(detail>0){
+          ctx.globalAlpha=detail*(park?.20:.13);
+          if(park){
+            ctx.strokeStyle=land;ctx.lineWidth=2.7;
+            ctx.stroke(details);
+          }else{
+            ctx.fillStyle=districtInk('building');ctx.fill(details);
+          }
+        }
+      }
+      ctx.globalAlpha=1;
       for(const [i,path] of this.reliefPaths.entries()){
         const depth=i%8;
         ctx.fillStyle=light?'rgba(130,146,101,.026)':'rgba(125,149,123,.026)';
