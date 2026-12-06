@@ -253,7 +253,7 @@ function ridershipAt(time){
 
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added.
-const DEMAND_TUNING=1.35;
+const DEMAND_TUNING=1.18;
 function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   return population**.86*(1+.35*(1-1/population));
@@ -299,7 +299,7 @@ const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=144;
-const RULES_VERSION=14;
+const RULES_VERSION=15;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1233,7 +1233,8 @@ class Network {
     return weights.at(-1)?.[0];
   }
   crowdLimit(station){
-    return station.hub?18:this.city.crowd+(this.s.week<2?1:0);
+    const expansion=this.s.mode==='Creative'?0:Math.min(3,Math.floor((this.s.stations.length-3)/8));
+    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0))+expansion;
   }
   expireWaiting(station){
     const queue=station.queue;
@@ -2008,6 +2009,13 @@ class Network {
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
     if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
+    if(s.mode!=='Creative'){
+      // Growth grants are entitlement, not aid for poor performance. Count
+      // stored and deployed engines alike so the allocation cannot be farmed.
+      const fleetFloor=this.city.stock.loco+Math.floor((s.stations.length-3)/(3));
+      const extra=Math.max(0,fleetFloor-s.trains.length-s.stock.loco);
+      if(extra){s.stock.loco+=extra;this.events.push({type:'growthGrant',extra});}
+    }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
     // Integrate rates as the clock advances; don't freeze the peak hour
     // into the next interval. Refresh the market once per simulation second.
@@ -3306,6 +3314,7 @@ const EN={
   deliveredToday:'Delivered this service day',boardedToday:'Boarded this service day',transfersToday:'Transferred this service day',
   occupancy:'Average occupancy',activeTrains:'Trains in service',capacity:'Passenger capacity',stops:'Stations served',
   cycle:'Average round trip',cancelMove:'Cancel train move',lineName:'Route',
+  growthGrant:'City growth grant',
   stockTips:{loco:'Drop a locomotive on a route to increase service.',car:'Drop a carriage on a train to add seats.',cross:'Each stretch of track through water uses a permit.',hub:'Drop an interchange on a station to increase capacity.'},
   tips:['Drag from one station to another to open your first route.',
     'Extend the route to a third station. Each rider is looking for a station with a matching shape.',
@@ -3347,6 +3356,7 @@ const DE={
   deliveredToday:'Ankünfte am Betriebstag',boardedToday:'Einstiege am Betriebstag',transfersToday:'Umstiege am Betriebstag',
   occupancy:'Ø Auslastung',activeTrains:'Züge im Einsatz',capacity:'Sitzplatzkapazität',stops:'Bediente Stationen',
   cycle:'Ø Umlaufzeit',cancelMove:'Zugverschiebung abbrechen',lineName:'Linie',
+  growthGrant:'Zuschuss fürs Stadtwachstum',
   stockTips:{loco:'Setze eine Lok auf eine Linie, um den Takt zu erhöhen.',car:'Setze einen Wagen auf einen Zug, um Sitzplätze hinzuzufügen.',cross:'Jedes Gleisstück im Wasser kostet eine Genehmigung.',hub:'Baue eine Station zum Umsteigebahnhof aus.'},
   tips:['Ziehe von einer Station zur anderen, um deine erste Linie zu bauen.',
     'Verlängere die Linie zur dritten Station. Die Symbole der Fahrgäste zeigen ihre Zielstation an.',
@@ -4378,6 +4388,7 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
+      if(action.type==='growthGrant')say('+'+count(action.extra)+' '+strings.loco+' · '+strings.growthGrant);
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

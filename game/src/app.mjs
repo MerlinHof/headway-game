@@ -1005,6 +1005,7 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
+      if(action.type==='growthGrant')say('+'+count(action.extra)+' '+strings.loco+' · '+strings.growthGrant);
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

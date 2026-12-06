@@ -8,7 +8,7 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
-export const RULES_VERSION=14;
+export const RULES_VERSION=15;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -942,7 +942,8 @@ export class Network {
     return weights.at(-1)?.[0];
   }
   crowdLimit(station){
-    return station.hub?18:this.city.crowd+(this.s.week<2?1:0);
+    const expansion=this.s.mode==='Creative'?0:Math.min(3,Math.floor((this.s.stations.length-3)/8));
+    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0))+expansion;
   }
   expireWaiting(station){
     const queue=station.queue;
@@ -1717,6 +1718,13 @@ export class Network {
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
     if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
+    if(s.mode!=='Creative'){
+      // Growth grants are entitlement, not aid for poor performance. Count
+      // stored and deployed engines alike so the allocation cannot be farmed.
+      const fleetFloor=this.city.stock.loco+Math.floor((s.stations.length-3)/(3));
+      const extra=Math.max(0,fleetFloor-s.trains.length-s.stock.loco);
+      if(extra){s.stock.loco+=extra;this.events.push({type:'growthGrant',extra});}
+    }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
     // Integrate rates as the clock advances; don't freeze the peak hour
     // into the next interval. Refresh the market once per simulation second.
