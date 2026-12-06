@@ -3,26 +3,26 @@ import {Network,DAY,STEP} from '../../src/network.mjs';
 import {CITY_DAY,cityMinutes,clockLabel,serviceDay} from '../../src/daylight.mjs';
 import {activity,calendar,recordWeek,serviceStats} from '../../src/service.mjs';
 
-assert.equal(CITY_DAY,140);
+assert.equal(CITY_DAY,154);
 assert.equal(cityMinutes(CITY_DAY),24*60);
 assert.equal(clockLabel(0),'08:00');
-assert.equal(clockLabel(1),'08:10');
+assert.equal(clockLabel(1),'08:09');
 assert.equal(clockLabel(CITY_DAY*16/24),'00:00');
 assert.equal(clockLabel(CITY_DAY-STEP),'07:59');
 assert.equal(clockLabel(CITY_DAY),'08:00');
-assert.equal(Math.round(cityMinutes(180/16)),116); // the old clock's 3 h
+assert.equal(Math.round(cityMinutes(180/16)),105); // the old clock's 3 h
 assert.equal(serviceDay(CITY_DAY-STEP),0);
 assert.equal(serviceDay(CITY_DAY),1);
 
 const service=serviceStats();
 assert.deepEqual([calendar(service,0,DAY).currentRate,calendar(service,0,DAY).rolling],[null,null]);
-for(const elapsed of [5,25,45,65,85,105,125])activity(service,elapsed,DAY,'delivered',{line:'red',wait:2});
+for(const elapsed of [5,27,49,71,93,115,137])activity(service,elapsed,DAY,'delivered',{line:'red',wait:2});
 const earned=recordWeek(service,0);
 assert.deepEqual(earned,{delivered:7,abandoned:0,waitSeconds:14});
-activity(service,141,DAY,'boarded',{line:'red'});
-activity(service,155,DAY,'delivered',{line:'red',wait:1});
-activity(service,160,DAY,'boarded',{line:'red'});
-let stats=calendar(service,160,DAY);
+activity(service,155,DAY,'boarded',{line:'red'});
+activity(service,169,DAY,'delivered',{line:'red',wait:1});
+activity(service,176,DAY,'boarded',{line:'red'});
+let stats=calendar(service,176,DAY);
 assert.equal(stats.current.delivered,1);
 assert.deepEqual(stats.dates,[{day:1,delivered:7},{day:2,delivered:1}]);
 assert.deepEqual(stats.current.lines.red,{delivered:1,boarded:2,transfers:0});
@@ -41,10 +41,10 @@ for(const run of [slow,fast]){
 }
 assert.equal(slow.s.time,fast.s.time);
 assert.equal(slow.statistics().currentRate,fast.statistics().currentRate);
-assert.equal(cityMinutes(slow.statistics().overallWait.average),36/7);
+assert.equal(cityMinutes(slow.statistics().overallWait.average),720/CITY_DAY);
 const loaded=new Network(0,'Creative',1,JSON.parse(JSON.stringify(fast.s)));
 assert.equal(loaded.s.speed,12);
-assert.equal(cityMinutes(loaded.statistics().overallWait.average),36/7);
+assert.equal(cityMinutes(loaded.statistics().overallWait.average),720/CITY_DAY);
 assert.equal(loaded.statistics().currentRate,slow.statistics().currentRate);
 
 // A saved game one step before each original grant boundary gets exactly
@@ -70,4 +70,4 @@ for(const day of [1,2,7]){
   assert.equal(resumed.s.reward,null);
   assert.equal(resumed.s.stock.loco,stock+1);
 }
-console.log('PASS 140-second day/grant boundaries and reload, city-clock durations, daily history and pace, speed independence.');
+console.log('PASS 154-second day/grant boundaries and reload, city-clock durations, daily history and pace, speed independence.');

@@ -114,7 +114,7 @@ for(const city of CITIES){
 
 const cadence=new Network(0,'Standard',38572);
 cadence.rand=()=>.5;
-const opening=cadence.city.spawn*(.76+.5*.63);
+const opening=cadence.city.spawn*(.76+.5*.63)*(cadence.dayLength/140);
 assert.equal(cadence.spawnDelay(),opening,'opening cadence remains exact');
 cadence.s.stations.length=25;
 assert.equal(cadence.spawnDelay(),opening,'small network keeps the opening cadence');
@@ -123,4 +123,4 @@ const middle=cadence.spawnDelay();
 cadence.s.stations.length=120;
 const mature=cadence.spawnDelay();
 assert(middle>2*opening&&mature>5*opening&&mature>middle,'late expansion is spaced much further apart');
-console.log('PASS unchanged opening cadence and gradual large-network slowdown.');
+console.log('PASS day-relative opening cadence and gradual large-network slowdown.');

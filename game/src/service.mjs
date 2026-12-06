@@ -1,5 +1,3 @@
-import {CITY_DAY} from './daylight.mjs';
-
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 
 export function journeyOutcomes(delivered,failed){
@@ -84,7 +82,7 @@ export function calendar(stats,time,dayLength){
   const day=Math.floor((time+1e-8)/dayLength),period=Math.floor(day/7),first=period*7;
   const current=newDay();
   // Keep the storage schema: a service day spans seven of the original
-  // 20-second buckets. Existing saves preserve counts and line attribution.
+  // clock buckets. Existing saves preserve counts and line attribution.
   for(let bucket=first;bucket<=day;bucket++){
     const entry=stats.days[bucket];
     if(!entry)continue;
@@ -99,7 +97,7 @@ export function calendar(stats,time,dayLength){
   for(let index=Math.max(0,period-6);index<=period;index++){
     dates.push({day:index+1,delivered:index===period?current.delivered:stats.weeks[index]?.delivered??null});
   }
-  const rate=(delivered,elapsed)=>elapsed>1e-8?(delivered*CITY_DAY)/elapsed:null;
+  const rate=(delivered,elapsed)=>elapsed>1e-8?(delivered*dayLength*7)/elapsed:null;
   const currentRate=rate(current.delivered,time-first*dayLength);
   const previousRate=previous?rate(previous.delivered,7*dayLength):null;
   const rollingStart=Math.max(time-dayLength*2,0);

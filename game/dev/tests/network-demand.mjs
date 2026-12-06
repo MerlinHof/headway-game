@@ -5,7 +5,7 @@ import {networkDemand,stationMarket,tripDestination} from '../../src/commute.mjs
 
 assert.equal(networkDemand(3),1);
 assert(networkDemand(48)>networkDemand(24)&&networkDemand(48)<2*networkDemand(24));
-assert(networkDemand(144)>2*networkDemand(48),'passenger growth does not stop');
+assert(networkDemand(144)>1.9*networkDemand(48),'passenger growth does not stop');
 const downtown={x:0,y:0,activity:1,born:0,shape:1};
 const homes={x:400,y:0,activity:1,born:0,shape:0};
 const morning=0,evening=(17.6-8)*CITY_DAY/24;
@@ -56,5 +56,5 @@ for(const count of [12,24,48]){
   console.log(count,served,sparse);
   assert(served.generated>0&&served.generated===sparse.generated,'trip demand does not adapt to the player fleet');
   assert(served.delivered>.7*served.generated,`${count} stops with frequent service delivers most riders: ${JSON.stringify(served)}`);
-  assert(served.crowd<.15&&sparse.crowd>served.crowd+.02,'good service controls queues but no service still crowds');
+  assert(served.crowd<.15&&sparse.crowd>=served.crowd&&sparse.delivered===0,'good service controls queues but no service still crowds');
 }

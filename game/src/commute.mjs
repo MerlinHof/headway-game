@@ -22,27 +22,28 @@ export function ridershipAtHour(hour){
   return (base+(rate-base)*smooth((phase-start)/(end-start)))/mean;
 }
 
-export function ridershipAt(time){
+export function ridershipAt(time,dayLength){
   // Let the first trains get moving before applying the full rush pattern.
   const emphasis=.36+.64*smooth(Math.max(0,Math.min(1,time/65)));
-  return 1+(ridershipAtHour(cityHour(time))-1)*emphasis;
+  return 1+(ridershipAtHour(cityHour(time,dayLength))-1)*emphasis;
 }
 
 // Stylized trip generation, not a forecast for any real city. Larger cities
-// generate more journeys, but service areas overlap as stops are added.
-export const DEMAND_TUNING=1.18;
+// generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
+// additional stop from adding a full new neighborhood of demand.
+export const DEMAND_TUNING=1.24;
 export function networkDemand(stops){
   const population=Math.max(3,stops)/3;
-  return population**.86*(1+.35*(1-1/population));
+  return population**.68;
 }
 
 function employment(p,spread){
   const radius=Math.hypot(p.x/1.17,p.y/(.83*spread));
   return Math.exp(-radius/270);
 }
-export function stationMarket(p,time,spread){
+export function stationMarket(p,time,spread,dayLength){
   const center=employment(p,spread);
-  const h=cityHour(time);
+  const h=cityHour(time,dayLength);
   const wave=(peak,width)=>Math.exp(-((h-peak)**2)/(2*width**2));
   const commute=wave(8,1.8)-wave(17.6,2.1);
   // Downtown generates all-day trips; morning departures skew residential,

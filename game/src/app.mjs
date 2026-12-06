@@ -205,7 +205,7 @@ function renderReward(){
   if(!game?.s.reward)return;
   const key=game.s.week+'/'+settings.language;
   if(rewardsKey===key)return;
-  rewardsKey=key;$('reward-week').textContent=strings.day+' '+count(serviceDay(game.s.time)+1);
+  rewardsKey=key;$('reward-week').textContent=strings.day+' '+count(serviceDay(game.s.time,game.dayLength)+1);
   $('grant-label').textContent='+1 '+strings.loco;
   const completed=game.statistics().previous;
   $('completed-week').textContent=completed?strings.lastDay+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
@@ -256,7 +256,7 @@ function renderStatistics(){
     {style:'unit',unit,unitDisplay:'short'});
   const showDuration=simDuration=>{
     if(simDuration===null)return '—';
-    const elapsed=cityMinutes(simDuration),minutes=Math.round(elapsed);
+    const elapsed=cityMinutes(simDuration,game.dayLength),minutes=Math.round(elapsed);
     if(elapsed>0&&!minutes)return '<'+durationUnit(1,'minute');
     if(minutes<60)return durationUnit(minutes,'minute');
     const hours=durationUnit(Math.floor(minutes/60),'hour');
@@ -287,7 +287,7 @@ function renderResults(){
   $('results-city').textContent=city.name+' · '+strings[s.mode];
   $('final-score').textContent=s.score.toLocaleString(settings.language);
   const best=profile.scores[s.city+'/'+s.mode]??s.score;
-  $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time)+1)+' · '+strings.best+' '+best+
+  $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time,game.dayLength)+1)+' · '+strings.best+' '+best+
     ' · '+strings.journeysFailed+' '+count(outcome.failed)+' · '+strings.journeySuccess+' '+percent(outcome.success);
 }
 function exportMap(){
@@ -310,9 +310,9 @@ function hud(){
     const target=$(id);
     if(target.textContent!==value)target.textContent=value;
   }
-  $('city-time').textContent=clockLabel(s.time);
-  $('week').textContent=strings.day+' '+count(serviceDay(s.time)+1);
-  $('clock').style.setProperty('--turn',(cityHour(s.time)*30).toFixed(1)+'deg');
+  $('city-time').textContent=clockLabel(s.time,game.dayLength);
+  $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
+  $('clock').style.setProperty('--turn',(cityHour(s.time,game.dayLength)*30).toFixed(1)+'deg');
   for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(s.paused?0:s.speed)));
   const selectedLine=game.route(selected);
   $('cancel-train-move').hidden=screen!=='game'||!game.s.trains.some(t=>t.id===selectedTrain&&t.pending);
@@ -1005,7 +1005,6 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
-      if(action.type==='growthGrant')say('+'+count(action.extra)+' '+strings.loco+' · '+strings.growthGrant);
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

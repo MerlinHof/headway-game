@@ -5,7 +5,7 @@ import {DEMAND_TUNING,ridershipAt,ridershipAtHour,stationMarket} from '../../src
 
 const near=(a,b,tolerance=1e-8)=>Math.abs(a-b)<=tolerance;
 assert(near(cityHour(0),8)&&near(cityHour(CITY_DAY),8),'clock and commute cycle agree');
-assert(DAY===20,'legacy statistics bucket width preserves old saves');
+assert.equal(DAY,CITY_DAY/7);
 assert(near(ridershipAtHour(0),ridershipAtHour(24))&&
        near(ridershipAtHour(-.001),ridershipAtHour(.001),.00001),'no jump at midnight');
 const points=Array.from({length:1440},(_,i)=>ridershipAtHour(i/60));

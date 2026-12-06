@@ -83,24 +83,8 @@ function freshCitySeed(){
 return {openingLayout, freshCitySeed};
 })();
 
-// daylight.mjs
-__headwayModules["daylight.mjs"] = (() => {
-// A service day starts at 08:00 and lasts the original grant interval.
-const SERVICE_BUCKET=20;
-const CITY_DAY=7*SERVICE_BUCKET;
-const serviceDay=time=>Math.floor((time+1e-8)/CITY_DAY);
-const cityMinutes=simDuration=>simDuration*1440/CITY_DAY;
-const cityHour=time=>((8+cityMinutes(time)/60)%24+24)%24;
-function clockLabel(time){
-  const minute=Math.floor(cityHour(time)*60+1e-6)%1440;
-  return String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
-}
-return {CITY_DAY, cityHour, SERVICE_BUCKET, serviceDay, clockLabel, cityMinutes};
-})();
-
 // service.mjs
 __headwayModules["service.mjs"] = (() => {
-const {CITY_DAY} = __headwayModules["daylight.mjs"];
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 
 function journeyOutcomes(delivered,failed){
@@ -185,7 +169,7 @@ function calendar(stats,time,dayLength){
   const day=Math.floor((time+1e-8)/dayLength),period=Math.floor(day/7),first=period*7;
   const current=newDay();
   // Keep the storage schema: a service day spans seven of the original
-  // 20-second buckets. Existing saves preserve counts and line attribution.
+  // clock buckets. Existing saves preserve counts and line attribution.
   for(let bucket=first;bucket<=day;bucket++){
     const entry=stats.days[bucket];
     if(!entry)continue;
@@ -200,7 +184,7 @@ function calendar(stats,time,dayLength){
   for(let index=Math.max(0,period-6);index<=period;index++){
     dates.push({day:index+1,delivered:index===period?current.delivered:stats.weeks[index]?.delivered??null});
   }
-  const rate=(delivered,elapsed)=>elapsed>1e-8?(delivered*CITY_DAY)/elapsed:null;
+  const rate=(delivered,elapsed)=>elapsed>1e-8?(delivered*dayLength*7)/elapsed:null;
   const currentRate=rate(current.delivered,time-first*dayLength);
   const previousRate=previous?rate(previous.delivered,7*dayLength):null;
   const rollingStart=Math.max(time-dayLength*2,0);
@@ -218,6 +202,21 @@ function recordWeek(stats,index){
   return total;
 }
 return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, journeyOutcomes};
+})();
+
+// daylight.mjs
+__headwayModules["daylight.mjs"] = (() => {
+// A service day starts at 08:00 and lasts 154 simulation seconds in new cities.
+const SERVICE_BUCKET=22;
+const CITY_DAY=7*SERVICE_BUCKET;
+const serviceDay=(time,dayLength=CITY_DAY)=>Math.floor((time+1e-8)/dayLength);
+const cityMinutes=(simDuration,dayLength=CITY_DAY)=>simDuration*1440/dayLength;
+const cityHour=(time,dayLength=CITY_DAY)=>((8+cityMinutes(time,dayLength)/60)%24+24)%24;
+function clockLabel(time,dayLength=CITY_DAY){
+  const minute=Math.floor(cityHour(time,dayLength)*60+1e-6)%1440;
+  return String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+}
+return {cityHour, CITY_DAY, SERVICE_BUCKET, serviceDay, clockLabel, cityMinutes};
 })();
 
 // commute.mjs
@@ -245,27 +244,28 @@ function ridershipAtHour(hour){
   return (base+(rate-base)*smooth((phase-start)/(end-start)))/mean;
 }
 
-function ridershipAt(time){
+function ridershipAt(time,dayLength){
   // Let the first trains get moving before applying the full rush pattern.
   const emphasis=.36+.64*smooth(Math.max(0,Math.min(1,time/65)));
-  return 1+(ridershipAtHour(cityHour(time))-1)*emphasis;
+  return 1+(ridershipAtHour(cityHour(time,dayLength))-1)*emphasis;
 }
 
 // Stylized trip generation, not a forecast for any real city. Larger cities
-// generate more journeys, but service areas overlap as stops are added.
-const DEMAND_TUNING=1.18;
+// generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
+// additional stop from adding a full new neighborhood of demand.
+const DEMAND_TUNING=1.24;
 function networkDemand(stops){
   const population=Math.max(3,stops)/3;
-  return population**.86*(1+.35*(1-1/population));
+  return population**.68;
 }
 
 function employment(p,spread){
   const radius=Math.hypot(p.x/1.17,p.y/(.83*spread));
   return Math.exp(-radius/270);
 }
-function stationMarket(p,time,spread){
+function stationMarket(p,time,spread,dayLength){
   const center=employment(p,spread);
-  const h=cityHour(time);
+  const h=cityHour(time,dayLength);
   const wave=(peak,width)=>Math.exp(-((h-peak)**2)/(2*width**2));
   const commute=wave(8,1.8)-wave(17.6,2.1);
   // Downtown generates all-day trips; morning departures skew residential,
@@ -294,12 +294,12 @@ const {lakeOutline} = __headwayModules["terrain.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination} = __headwayModules["commute.mjs"];
-const {SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
+const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=144;
-const RULES_VERSION=15;
+const RULES_VERSION=16;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1087,12 +1087,13 @@ class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
     this.s=snapshot??{city,mode,seed,terrain:fixedOpening?0:1,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
-      stock:{...CITIES[city].stock},spawnAt:31,week:0,reward:null,failed:null,
+      stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
       records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0},intermediateMeasured:{count:0,stops:0,seconds:0}}};
     if(snapshot&&(!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
        !Number.isSafeInteger(snapshot.nextStation)||!snapshot.records?.waitMeasured||!snapshot.service))
       throw new TypeError('Invalid Headway run');
+    this.dayLength=this.s.dayLength??140;
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
@@ -1131,7 +1132,7 @@ class Network {
   spawnDelay(){
     const base=this.city.spawn*(.76+this.rand()*.63);
     const growth=Math.max(0,this.s.stations.length-25)/12;
-    return base*(1+growth*(.28+growth*.045));
+    return base*(this.dayLength/140)*(1+growth*(.28+growth*.045));
   }
   spawn(){
     const s=this.s,count=s.stations.length,rare=count>5;
@@ -1233,8 +1234,7 @@ class Network {
     return weights.at(-1)?.[0];
   }
   crowdLimit(station){
-    const expansion=this.s.mode==='Creative'?0:Math.min(3,Math.floor((this.s.stations.length-3)/8));
-    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0))+expansion;
+    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0));
   }
   expireWaiting(station){
     const queue=station.queue;
@@ -1676,7 +1676,7 @@ class Network {
     this.dirty=true;
   }
   metric(kind,route=null,wait=0){
-    activity(this.s.service,this.s.time,DAY,kind,{line:route?.uid,wait});
+    activity(this.s.service,this.s.time,this.dayLength/7,kind,{line:route?.uid,wait});
   }
   recordFinishedWait(seconds){
     if(!Number.isFinite(seconds)||seconds<0)return;
@@ -1691,7 +1691,7 @@ class Network {
   }
   statistics(){
     const wait=this.s.records.waitMeasured,stops=this.s.records.intermediateMeasured;
-    return {...calendar(this.s.service,this.s.time,DAY),overallWait:{
+    return {...calendar(this.s.service,this.s.time,this.dayLength/7),overallWait:{
       average:wait.count?wait.seconds/wait.count:null,
       complete:wait.count===this.s.score+this.s.records.abandoned
     },intermediateStops:{
@@ -2009,24 +2009,17 @@ class Network {
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
     if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
-    if(s.mode!=='Creative'){
-      // Growth grants are entitlement, not aid for poor performance. Count
-      // stored and deployed engines alike so the allocation cannot be farmed.
-      const fleetFloor=this.city.stock.loco+Math.floor((s.stations.length-3)/(3));
-      const extra=Math.max(0,fleetFloor-s.trains.length-s.stock.loco);
-      if(extra){s.stock.loco+=extra;this.events.push({type:'growthGrant',extra});}
-    }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
     // Integrate rates as the clock advances; don't freeze the peak hour
     // into the next interval. Refresh the market once per simulation second.
     if(!this.demandMarket||Math.floor(s.time)!==this.demandMarket.second||
       s.stations.length!==this.demandMarket.stops.length){
-      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread));
+      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread,this.dayLength));
       this.demandMarket={stops,second:Math.floor(s.time),weight:stops.reduce((sum,p)=>sum+p.origin,0)};
     }
     const market=this.demandMarket;
     const relief=s.time<s.reliefUntil?.79:1;
-    const demandElapsed=dt*DEMAND_TUNING*ridershipAt(s.time)*this.city.demand*this.rules.demand*relief*
+    const demandElapsed=dt*DEMAND_TUNING*ridershipAt(s.time,this.dayLength)*this.city.demand*this.rules.demand*relief*
       3*networkDemand(s.stations.length)/(market.weight||1);
     for(const [i,p] of s.stations.entries()){
       const limit=this.crowdLimit(p),wasCrowded=p.queue.length>=limit;
@@ -2098,8 +2091,8 @@ class Network {
       }
     }
     s.visualFlow=s.visualFlow.filter(f=>f.end>s.time-.04);
-    while(s.service.rolling.length&&s.time-s.service.rolling[0]>DAY*2)s.service.rolling.shift();
-    const week=serviceDay(s.time);
+    while(s.service.rolling.length&&s.time-s.service.rolling[0]>this.dayLength*2/7)s.service.rolling.shift();
+    const week=serviceDay(s.time,this.dayLength);
     if(week>(s.service.lastWeek??0)){
       recordWeek(s.service,week-1);s.service.lastWeek=week;
     }
@@ -3314,7 +3307,6 @@ const EN={
   deliveredToday:'Delivered this service day',boardedToday:'Boarded this service day',transfersToday:'Transferred this service day',
   occupancy:'Average occupancy',activeTrains:'Trains in service',capacity:'Passenger capacity',stops:'Stations served',
   cycle:'Average round trip',cancelMove:'Cancel train move',lineName:'Route',
-  growthGrant:'City growth grant',
   stockTips:{loco:'Drop a locomotive on a route to increase service.',car:'Drop a carriage on a train to add seats.',cross:'Each stretch of track through water uses a permit.',hub:'Drop an interchange on a station to increase capacity.'},
   tips:['Drag from one station to another to open your first route.',
     'Extend the route to a third station. Each rider is looking for a station with a matching shape.',
@@ -3356,7 +3348,6 @@ const DE={
   deliveredToday:'Ankünfte am Betriebstag',boardedToday:'Einstiege am Betriebstag',transfersToday:'Umstiege am Betriebstag',
   occupancy:'Ø Auslastung',activeTrains:'Züge im Einsatz',capacity:'Sitzplatzkapazität',stops:'Bediente Stationen',
   cycle:'Ø Umlaufzeit',cancelMove:'Zugverschiebung abbrechen',lineName:'Linie',
-  growthGrant:'Zuschuss fürs Stadtwachstum',
   stockTips:{loco:'Setze eine Lok auf eine Linie, um den Takt zu erhöhen.',car:'Setze einen Wagen auf einen Zug, um Sitzplätze hinzuzufügen.',cross:'Jedes Gleisstück im Wasser kostet eine Genehmigung.',hub:'Baue eine Station zum Umsteigebahnhof aus.'},
   tips:['Ziehe von einer Station zur anderen, um deine erste Linie zu bauen.',
     'Verlängere die Linie zur dritten Station. Die Symbole der Fahrgäste zeigen ihre Zielstation an.',
@@ -3588,7 +3579,7 @@ function renderReward(){
   if(!game?.s.reward)return;
   const key=game.s.week+'/'+settings.language;
   if(rewardsKey===key)return;
-  rewardsKey=key;$('reward-week').textContent=strings.day+' '+count(serviceDay(game.s.time)+1);
+  rewardsKey=key;$('reward-week').textContent=strings.day+' '+count(serviceDay(game.s.time,game.dayLength)+1);
   $('grant-label').textContent='+1 '+strings.loco;
   const completed=game.statistics().previous;
   $('completed-week').textContent=completed?strings.lastDay+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
@@ -3639,7 +3630,7 @@ function renderStatistics(){
     {style:'unit',unit,unitDisplay:'short'});
   const showDuration=simDuration=>{
     if(simDuration===null)return '—';
-    const elapsed=cityMinutes(simDuration),minutes=Math.round(elapsed);
+    const elapsed=cityMinutes(simDuration,game.dayLength),minutes=Math.round(elapsed);
     if(elapsed>0&&!minutes)return '<'+durationUnit(1,'minute');
     if(minutes<60)return durationUnit(minutes,'minute');
     const hours=durationUnit(Math.floor(minutes/60),'hour');
@@ -3670,7 +3661,7 @@ function renderResults(){
   $('results-city').textContent=city.name+' · '+strings[s.mode];
   $('final-score').textContent=s.score.toLocaleString(settings.language);
   const best=profile.scores[s.city+'/'+s.mode]??s.score;
-  $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time)+1)+' · '+strings.best+' '+best+
+  $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time,game.dayLength)+1)+' · '+strings.best+' '+best+
     ' · '+strings.journeysFailed+' '+count(outcome.failed)+' · '+strings.journeySuccess+' '+percent(outcome.success);
 }
 function exportMap(){
@@ -3693,9 +3684,9 @@ function hud(){
     const target=$(id);
     if(target.textContent!==value)target.textContent=value;
   }
-  $('city-time').textContent=clockLabel(s.time);
-  $('week').textContent=strings.day+' '+count(serviceDay(s.time)+1);
-  $('clock').style.setProperty('--turn',(cityHour(s.time)*30).toFixed(1)+'deg');
+  $('city-time').textContent=clockLabel(s.time,game.dayLength);
+  $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
+  $('clock').style.setProperty('--turn',(cityHour(s.time,game.dayLength)*30).toFixed(1)+'deg');
   for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(s.paused?0:s.speed)));
   const selectedLine=game.route(selected);
   $('cancel-train-move').hidden=screen!=='game'||!game.s.trains.some(t=>t.id===selectedTrain&&t.pending);
@@ -4388,7 +4379,6 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
-      if(action.type==='growthGrant')say('+'+count(action.extra)+' '+strings.loco+' · '+strings.growthGrant);
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

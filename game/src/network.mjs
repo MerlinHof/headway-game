@@ -2,13 +2,13 @@ import {lakeOutline} from './terrain.mjs';
 import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination} from './commute.mjs';
-import {SERVICE_BUCKET,serviceDay} from './daylight.mjs';
+import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
-export const RULES_VERSION=15;
+export const RULES_VERSION=16;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -796,12 +796,13 @@ export class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
     this.s=snapshot??{city,mode,seed,terrain:fixedOpening?0:1,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
-      stock:{...CITIES[city].stock},spawnAt:31,week:0,reward:null,failed:null,
+      stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
       records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0},intermediateMeasured:{count:0,stops:0,seconds:0}}};
     if(snapshot&&(!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
        !Number.isSafeInteger(snapshot.nextStation)||!snapshot.records?.waitMeasured||!snapshot.service))
       throw new TypeError('Invalid Headway run');
+    this.dayLength=this.s.dayLength??140;
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
@@ -840,7 +841,7 @@ export class Network {
   spawnDelay(){
     const base=this.city.spawn*(.76+this.rand()*.63);
     const growth=Math.max(0,this.s.stations.length-25)/12;
-    return base*(1+growth*(.28+growth*.045));
+    return base*(this.dayLength/140)*(1+growth*(.28+growth*.045));
   }
   spawn(){
     const s=this.s,count=s.stations.length,rare=count>5;
@@ -942,8 +943,7 @@ export class Network {
     return weights.at(-1)?.[0];
   }
   crowdLimit(station){
-    const expansion=this.s.mode==='Creative'?0:Math.min(3,Math.floor((this.s.stations.length-3)/8));
-    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0))+expansion;
+    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0));
   }
   expireWaiting(station){
     const queue=station.queue;
@@ -1385,7 +1385,7 @@ export class Network {
     this.dirty=true;
   }
   metric(kind,route=null,wait=0){
-    activity(this.s.service,this.s.time,DAY,kind,{line:route?.uid,wait});
+    activity(this.s.service,this.s.time,this.dayLength/7,kind,{line:route?.uid,wait});
   }
   recordFinishedWait(seconds){
     if(!Number.isFinite(seconds)||seconds<0)return;
@@ -1400,7 +1400,7 @@ export class Network {
   }
   statistics(){
     const wait=this.s.records.waitMeasured,stops=this.s.records.intermediateMeasured;
-    return {...calendar(this.s.service,this.s.time,DAY),overallWait:{
+    return {...calendar(this.s.service,this.s.time,this.dayLength/7),overallWait:{
       average:wait.count?wait.seconds/wait.count:null,
       complete:wait.count===this.s.score+this.s.records.abandoned
     },intermediateStops:{
@@ -1718,24 +1718,17 @@ export class Network {
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
     if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
-    if(s.mode!=='Creative'){
-      // Growth grants are entitlement, not aid for poor performance. Count
-      // stored and deployed engines alike so the allocation cannot be farmed.
-      const fleetFloor=this.city.stock.loco+Math.floor((s.stations.length-3)/(3));
-      const extra=Math.max(0,fleetFloor-s.trains.length-s.stock.loco);
-      if(extra){s.stock.loco+=extra;this.events.push({type:'growthGrant',extra});}
-    }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
     // Integrate rates as the clock advances; don't freeze the peak hour
     // into the next interval. Refresh the market once per simulation second.
     if(!this.demandMarket||Math.floor(s.time)!==this.demandMarket.second||
       s.stations.length!==this.demandMarket.stops.length){
-      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread));
+      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread,this.dayLength));
       this.demandMarket={stops,second:Math.floor(s.time),weight:stops.reduce((sum,p)=>sum+p.origin,0)};
     }
     const market=this.demandMarket;
     const relief=s.time<s.reliefUntil?.79:1;
-    const demandElapsed=dt*DEMAND_TUNING*ridershipAt(s.time)*this.city.demand*this.rules.demand*relief*
+    const demandElapsed=dt*DEMAND_TUNING*ridershipAt(s.time,this.dayLength)*this.city.demand*this.rules.demand*relief*
       3*networkDemand(s.stations.length)/(market.weight||1);
     for(const [i,p] of s.stations.entries()){
       const limit=this.crowdLimit(p),wasCrowded=p.queue.length>=limit;
@@ -1807,8 +1800,8 @@ export class Network {
       }
     }
     s.visualFlow=s.visualFlow.filter(f=>f.end>s.time-.04);
-    while(s.service.rolling.length&&s.time-s.service.rolling[0]>DAY*2)s.service.rolling.shift();
-    const week=serviceDay(s.time);
+    while(s.service.rolling.length&&s.time-s.service.rolling[0]>this.dayLength*2/7)s.service.rolling.shift();
+    const week=serviceDay(s.time,this.dayLength);
     if(week>(s.service.lastWeek??0)){
       recordWeek(s.service,week-1);s.service.lastWeek=week;
     }
