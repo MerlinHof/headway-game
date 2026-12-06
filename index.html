@@ -59,6 +59,8 @@
   </aside>
   <main id="screens">
     <section id="home" class="screen" aria-labelledby="brand" hidden>
+      <button id="home-fullscreen" class="icon-button" data-icon="fit" type="button"
+        aria-label="Toggle fullscreen" title="Toggle fullscreen" aria-pressed="false"></button>
       <div class="home-content">
         <div class="brand-mark" data-icon="brand" aria-hidden="true"></div>
         <h1 id="brand">Headway</h1>
@@ -97,7 +99,7 @@
         <label><span data-t="motion">Reduce motion</span><input id="motion" type="checkbox" role="switch"></label>
         <label><span data-t="language">Language</span><select id="language"><option value="en">English</option><option value="de">Deutsch</option></select></label>
         <label><span data-t="resolution">Render resolution</span><select id="resolution"><option value="auto" data-t="native">Native</option><option value="1">1×</option><option value="2">2×</option></select></label>
-        <div><span data-t="display">Display mode</span><button id="fullscreen" class="text-button" data-t="fullscreen">Toggle fullscreen</button></div>
+        <div><span data-t="display">Display mode</span><button id="fullscreen" class="text-button" data-t="fullscreen" aria-pressed="false">Toggle fullscreen</button></div>
         <div><span data-t="tutorial">Tutorial</span><button id="reset-tutorial" class="text-button" data-t="reset">Reset</button></div>
       </div>
       <p class="save-warning" id="save-warning" data-t="saveWarning" role="status" hidden>Browser autosave is unavailable. Progress won’t be saved here.</p>
@@ -114,6 +116,17 @@
     <section id="help" class="screen overlay" aria-labelledby="help-title" hidden>
       <div class="help-content"><h2 id="help-title" data-t="controls">Controls</h2><dl id="help-list"></dl>
       <button data-back class="primary" data-t="back">Back</button></div>
+    </section>
+    <section id="route-choice" class="screen overlay" role="dialog" aria-modal="true" aria-labelledby="route-choice-title" hidden>
+      <div>
+        <h2 id="route-choice-title" data-t="routeChoice">Choose how to build</h2>
+        <p data-t="routeChoiceIntro">Cross the water or keep this stretch on land.</p>
+        <div class="menu">
+          <button id="route-detour" class="primary"><span data-t="routeDetour">Build the detour</span><br><small id="route-detour-label"></small></button>
+          <button id="route-bridge"><span data-t="routeBridge">Build a bridge</span><br><small id="route-bridge-label"></small></button>
+          <button id="route-cancel" data-t="routeCancel">Cancel edit</button>
+        </div>
+      </div>
     </section>
     <section id="reward" class="screen overlay" aria-labelledby="reward-title" hidden>
       <div><small class="eyebrow" id="reward-week"></small><h2 id="reward-title" data-t="upgrade">Expand service</h2>

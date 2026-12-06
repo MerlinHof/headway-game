@@ -1,3 +1,4 @@
+import {reliefContours,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
@@ -70,6 +71,20 @@ function glyph(ctx,shape,x,y,r,fill,stroke,width=1){
   }
   if(fill){ctx.fillStyle=fill;ctx.fill();}
   if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
+}
+// Soften the quays and join even the decorative shoreline continuously.
+function shorePath(path,poly){
+  const joins=poly.map((p,i)=>{
+    const a=poly[(i-1+poly.length)%poly.length],b=poly[(i+1)%poly.length];
+    const d=Math.hypot(p[0]-a[0],p[1]-a[1]),e=Math.hypot(p[0]-b[0],p[1]-b[1]);
+    const cut=Math.min(d*.34,e*.34,5);
+    return {p,before:p.map((v,j)=>mix(v,a[j],cut/(d||1))),after:p.map((v,j)=>mix(v,b[j],cut/(e||1)))};
+  });
+  path.moveTo(...joins.at(-1).after);
+  for(const {p,before,after} of joins){
+    path.lineTo(...before);path.quadraticCurveTo(...p,...after);
+  }
+  path.closePath();
 }
 function polyline(ctx,points){
   ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
@@ -336,7 +351,8 @@ export class MapView {
     ctx.save();
     // Light comes from the top left. The shadow offset stays in map space
     // instead of rotating with the locomotive as it goes around a bend.
-    for(const [dx,dy,padding,alpha] of [[4.5,5.1,1.35,.095],[3.1,3.8,.55,.16],[1.35,1.7,0,.18]]){
+    for(const [distance,padding,alpha] of [[6.2,.15,.25],[2.5,0,.19]]){
+      const [dx,dy]=sunlight.map(v=>v*distance);
       ctx.fillStyle='rgba(15,24,27,'+alpha+')';
       ctx.beginPath();
       for(const [i,p] of poses.entries()){
@@ -375,8 +391,8 @@ export class MapView {
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);
       ctx.globalAlpha=(t.pending||t.carMove?.coach===coach) ? .66 : 1;
-      const lx=Math.cos(angle)+Math.sin(angle),ly=Math.cos(angle)-Math.sin(angle);
-      const shading=ctx.createLinearGradient(-7*lx,-7*ly,7*lx,7*ly);
+      const lx=c*sunlight[0]+s*sunlight[1],ly=-s*sunlight[0]+c*sunlight[1];
+      const shading=ctx.createLinearGradient(-13*lx,-13*ly,13*lx,13*ly);
       shading.addColorStop(0,blend(stroke,'#F9F4E7',.18));
       shading.addColorStop(.47,stroke);
       shading.addColorStop(1,blend(stroke,'#172227',.18));
@@ -448,25 +464,43 @@ export class MapView {
       }
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
-      for(const poly of detailedWater(n.city)){
-        this.waterArtwork.moveTo(...poly[0]);
-        for(let i=1;i<poly.length;i++)this.waterArtwork.lineTo(...poly[i]);
-        this.waterArtwork.closePath();
-      }
+      for(const poly of detailedWater(n.city))shorePath(this.waterArtwork,poly);
+      this.reliefPaths=reliefContours(n.city.id).map(poly=>{
+        const path=new Path2D();shorePath(path,poly);return path;
+      });
       this.artworkLand=new Path2D();
       this.artworkLand.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
       this.artworkLand.addPath(this.waterArtwork);
     }
-    ctx.fillStyle=water;ctx.fill(this.waterArtwork);
+    if(!this.settings.access){
+      // Softly tinted contour bands suggest uplands without obscuring tracks.
+      ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      for(const [i,path] of this.reliefPaths.entries()){
+        const depth=i%8;
+        ctx.fillStyle=light?'rgba(130,146,101,.026)':'rgba(125,149,123,.026)';
+        ctx.fill(path);
+        if(z>.11){
+          ctx.strokeStyle=light?'rgba(104,113,84,.12)':'rgba(177,191,159,.14)';
+          ctx.lineWidth=(depth%3===0?1.15:.66)*size;
+          ctx.stroke(path);
+        }
+      }
+      ctx.restore();
+    }
+    const sea=ctx.createLinearGradient(-480*sunlight[0],-480*sunlight[1],630*sunlight[0],630*sunlight[1]);
+    sea.addColorStop(0,blend(water,light?'#D8E9DB':'#609383',.28));
+    sea.addColorStop(.52,water);
+    sea.addColorStop(1,blend(water,'#346582',light?.19:.33));
+    ctx.fillStyle=this.settings.access?water:sea;ctx.fill(this.waterArtwork);
     if(!this.settings.access){
       // The bank casts a shallow shadow into the water, not onto land.
       ctx.save();ctx.clip(this.waterArtwork);
-      for(const [distance,opacity] of [[6,.06],[3.5,.09],[1.7,.12]]){
-        ctx.save();ctx.translate(distance*.76*size,distance*size);
+      for(const [distance,opacity] of [[4.8,.19],[1.55,.13]]){
+        ctx.save();ctx.translate(sunlight[0]*distance*size,sunlight[1]*distance*size);
         ctx.fillStyle='rgba(23,43,51,'+opacity+')';
         ctx.fill(this.artworkLand,'evenodd');ctx.restore();
       }
-      ctx.translate(-.95*size,-1.25*size);
+      ctx.translate(-sunlight[0]*1.45*size,-sunlight[1]*1.45*size);
       ctx.fillStyle=light?'rgba(246,250,242,.23)':'rgba(190,215,222,.14)';
       ctx.fill(this.artworkLand,'evenodd');
       ctx.restore();

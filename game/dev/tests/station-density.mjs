@@ -70,7 +70,7 @@ restored.spawn();
 game.spawn();
 assert.deepEqual(positions(restored),positions(game),'resuming a save preserves deterministic future spawning');
 
-const creative=new Network(0,'Creative',15), custom={x:-281,y:-101};
+const creative=new Network(0,'Creative',15), custom={x:-281,y:-40};
 assert(creative.stationLocation(custom),'manual station validation stays independent');
 assert(!creative.stationLocation(creative.s.stations[0]),'manual station still rejects overlap');
 creative.addStation(custom.x,custom.y,0);

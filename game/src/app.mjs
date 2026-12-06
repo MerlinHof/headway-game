@@ -40,7 +40,7 @@ let cityPick=profile.cityPick??game?.s.city??0,modePick=profile.modePick??'Stand
 let noticeTimer, transitionTimer, atlasPreview, pausedBeforeMenu=false, lastFrame=performance.now(),saveClock=0;
 const simulationClock=new SimulationClock(STEP,lastFrame);
 let lastHud=0,frameAverage=16.7,framesSeen=0,hudKey='',rewardsKey='',dragPoint=null,tipIndex=-1,tipUntil=0,shapePick=0,keyboardStop=null;
-let selectedTrain=null,cameraGesture=null;
+let selectedTrain=null,cameraGesture=null,pendingRouteChoice=null;
 const touches=new Map();
 const systemTheme=matchMedia('(prefers-color-scheme:light)');
 
@@ -112,6 +112,7 @@ function exhibit(city,large){
 const demo=exhibit(0,true);
 function show(id){
   const previous=screen;screen=id;cancelDrag();hoverLine=null;selectedTrain=null;
+  if(id!=='route-choice')pendingRouteChoice=null;
   if(previous!==id)simulationClock.reset(performance.now());
   hideNotice();
   for(const el of all('.screen'))el.hidden=el.id!==screen;
@@ -394,12 +395,47 @@ function afterEdit(id,before){
   save();
 }
 function edit(id,ids,loop,extend=false){
-  const old=game.geo, previous=old.total,error=game.edit(id,ids,loop);
+  if(ids.length>=2){
+    const options=game.routeOptions(id,ids,loop);
+    if(options.base.error){reject(options.base.error);return false;}
+    if(options.detour&&options.bridge){
+      pendingRouteChoice={id,ids:ids.slice(),loop,extend,options};
+      show('route-choice');
+      const current=game.availableCross();
+      const detour=options.detour.length,bridge=options.bridge.length;
+      const shorter=Math.min(detour,bridge);
+      const describe=option=>{
+        const permits=current-option.remaining;
+        const extra=Math.round((option.length/shorter-1)*100);
+        const cost=permits>0?count(permits)+' '+(permits===1?strings.onePermit:strings.morePermits):
+          permits<0?'+'+count(-permits)+' '+strings.permitsFreed:strings.noPermits;
+        return cost+' · '+(extra?'+'+count(extra)+'% '+strings.routeLength:
+          Math.round(Math.abs(detour-bridge)/shorter*100)?strings.shorterRoute:strings.sameLength);
+      };
+      $('route-detour-label').textContent=describe(options.detour);
+      $('route-bridge-label').textContent=describe(options.bridge);
+      $('route-detour').focus();
+      return true;
+    }
+  }
+  return commitEdit(id,ids,loop,extend);
+}
+function commitEdit(id,ids,loop,extend,alignment=null){
+  const old=game.geo, previous=old.total,error=game.edit(id,ids,loop,alignment);
   if(error){reject(error);return false;}
   if(!settings.motion)view.trackChange={old,now:game.geo,start:performance.now()};
   if(extend)uiSound('extend');
   afterEdit(id,previous);return true;
 }
+function chooseRouteBuild(kind){
+  const choice=pendingRouteChoice;
+  if(!choice)return;
+  show('game');
+  if(kind)commitEdit(choice.id,choice.ids,choice.loop,choice.extend,choice.options[kind].alignment);
+}
+$('route-detour').onclick=()=>chooseRouteBuild('detour');
+$('route-bridge').onclick=()=>chooseRouteBuild('bridge');
+$('route-cancel').onclick=()=>chooseRouteBuild(null);
 function routeAtStation(p){
   const n=game,r=n.route(selected);
   if(r?.ids.includes(p.id))return r;
@@ -886,18 +922,27 @@ function back(){
   else if(screen==='settings')show(returnScreen);
   else if(screen==='help')show('pause');
   else if(screen==='statistics')show('game');
+  else if(screen==='route-choice')chooseRouteBuild(null);
   else if(screen==='atlas')show('home');
   else if(screen==='results')show('home');
   uiSound();
 }
 for(const button of all('[data-back]'))button.onclick=back;
-$('fullscreen').onclick=async()=>{
+const fullscreenButtons=[$('fullscreen'),$('home-fullscreen')];
+const toggleFullscreen=async()=>{
   try{
     if(document.fullscreenElement)await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();
     uiSound('confirm');
   }catch{reject('fsFail');}
 };
+function syncFullscreenButtons(){
+  for(const button of fullscreenButtons)button.setAttribute('aria-pressed',String(!!document.fullscreenElement));
+  $('home-fullscreen').setAttribute('aria-label',strings.fullscreen);
+  $('home-fullscreen').title=strings.fullscreen;
+}
+for(const button of fullscreenButtons)button.onclick=toggleFullscreen;
+document.addEventListener('fullscreenchange',syncFullscreenButtons);
 $('reset-tutorial').onclick=()=>{
   profile.taught=false;
   if(game){game.s.tutorial=0;game.s.crossTip=false;game.s.crowdTip=false;}
@@ -909,6 +954,7 @@ for(const id of Object.keys(settings)){
   el.addEventListener('input',()=>{
     settings[id]=el.type==='checkbox'?el.checked:el.type==='range'?Number(el.value):el.value;
     if(id==='language')translate();
+    if(id==='language')syncFullscreenButtons();
     if(id==='resolution')view.dprLimit=null;
     if(['theme','access','motion','resolution'].includes(id))theme();
     sound.apply();
@@ -978,7 +1024,7 @@ function loop(now){
       view.dprLimit=Math.max(1.45,view.dpr-.3);
     }
   }
-  const n=game&&['game','reward','pause','results','failure','statistics','help'].includes(screen)?game:demo;
+  const n=game&&['game','reward','pause','results','failure','statistics','help','route-choice'].includes(screen)?game:demo;
   let playing=Boolean(live&&!n.s.paused&&!document.hidden&&!n.s.reward&&n.s.failed===null);
   const attract=n===demo&&screen==='home'&&!settings.motion&&!document.hidden;
   const alpha=simulationClock.frame(now,attract?1:playing?simRate(n.s.speed):0,step=>{
@@ -1078,6 +1124,6 @@ if(debugging){
   };
   $('balance-copy').onclick=()=>navigator.clipboard.writeText(JSON.stringify(balanceOverrides,null,2));
 }
-translate();theme();show('home');
+translate();syncFullscreenButtons();theme();show('home');
 view.frame(demo,0,false,'home',true);
 requestAnimationFrame(loop);

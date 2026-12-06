@@ -33,7 +33,7 @@ No install, terminal, or internet connection is needed. Progress saves in the br
 
 ### How the city grows
 
-Headway has **ten fictional cities**, each with its own waterways, train characteristics, and synthesized sound palette. New games vary the three opening stops within each city’s familiar street-map layout. The Daily challenge keeps the same opening for everyone. Later stations cluster downtown and spread out in the suburbs. Growth slows as your network expands, with room for up to **144 stations through natural growth**.
+Headway has **ten fictional cities**, each with its own rivers or coastal waters, lakes, contour lines, train characteristics, and synthesized sound palette. New games vary the three opening stops within each city’s familiar street-map layout. The Daily challenge keeps the same opening for everyone. Later stations cluster downtown and spread out in the suburbs. Growth slows as your network expands, with room for up to **144 stations through natural growth**.
 
 Morning and evening bring a rush; nights are quieter. Those patterns follow the city clock regardless of your choice of Day, Night, or system appearance. **1×, 2×, and 4×** speed up the whole simulation together, not just the trains.
 On a phone, use **Settings → Game audio → Test sound** if you don’t hear music or effects. Check your media volume and Silent mode.
@@ -77,8 +77,10 @@ The map shows completed and failed journeys and the success rate. Journeys in pr
 | :--- | :--- |
 | **Build and extend a route** | Drag through stations. Retrace the drag to remove provisional stops. To start another line at a shared stop, select an empty route slot first. |
 | **Edit a route** | Pull track to insert a stop; pull away from a stop to bypass it. Option-click or right-click a stop to remove it from the route. |
+| **Cross or go around** | When both routes are viable, compare permit costs and length before choosing a bridge or a detour. |
 | **Move trains or carriages** | Drag to the receiving route or train. Drop onto the highlighted infrastructure dock to return equipment. |
 | **Pan and zoom** | Scroll or pinch to zoom. Middle-drag, Shift-drag, or use two fingers to pan. Press <kbd>0</kbd> to reset the view. |
+| **Fullscreen** | Use the top-right button on the main menu or the display control in Settings, where supported by your browser. |
 | **Control time** | Use the on-screen buttons, <kbd>Space</kbd> to pause, or <kbd>1</kbd>, <kbd>2</kbd>, <kbd>4</kbd> to change speed. <kbd>Esc</kbd> opens the pause menu. |
 | **Build by keyboard** | Focus the map, use the arrows to select a station, then press <kbd>Enter</kbd> to start or commit the route. |
 

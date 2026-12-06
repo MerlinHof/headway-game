@@ -1,3 +1,4 @@
+import {lakeOutline} from './terrain.mjs';
 import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {ridershipAt} from './commute.mjs';
@@ -7,7 +8,7 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
-export const RULES_VERSION=10;
+export const RULES_VERSION=11;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -68,6 +69,12 @@ export const CITIES=maps.map(([name,description,rawWater,palette,demand,bpm,unlo
   crowd:id===1?8:id===4?6:7,limit:id===4?52:58,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
 }));
+const newWater=CITIES.map(city=>{
+  // The added lake must be genuinely separate from the existing banks.
+  const lake=lakeOutline(city.id);
+  return lake.every(([x,y])=>shoreClear(city,{x,y},21))
+    ? [...city.water,naturalWater([lake],20)[0]] : city.water;
+});
 export function colors(city,light,safe){
   const palette=palettes[Number(light)+Number(safe)*2];
   return Array.from({length:7},(_,i)=>palette[(i+city.palette)%7]);
@@ -566,7 +573,10 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
   const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map();
   const classic=style==='classic',separated=!classic;
   const conflicts=new Set();
-  const choices=new Map(), rendered=[];
+  const choices=new Map(), rendered=[], alignment=new Map();
+  for(const route of routes)for(const [key,water] of Object.entries(route.alignment??{})){
+    alignment.set(key,water);
+  }
   let total=0;
   for(const route of routes)for(const [i,[a,b]] of edges(route).entries()){
     const k=pair(a,b);
@@ -600,7 +610,10 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
           const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
           const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
           const blocked=variants.every(points=>blocking(points)>0);
-          const shifts=blocked?[32,-32,52,-52,76,-76]:len>95?[28,-28,48,-48]:[];
+          const wetDirect=variants.some(points=>waterSpans(city,pathOf(points,style==='smooth')).length);
+          const shifts=blocked?[32,-32,52,-52,76,-76]:
+            len>95||wetDirect?[28,-28,48,-48]:[];
+          if(wetDirect)shifts.push(84,-84,118,-118);
           for(const d of shifts){
             const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
             const detour=cleanTrack([...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)]);
@@ -609,12 +622,15 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
               const length=distances.reduce((sum,d)=>sum+d,0);
               // Avoid a shortcut that has to run backward or adds a short
               // return jog. Still allow bigger bends to route around stations.
-              if(length>len*1.35||detour.slice(1).some((p,i)=>
+              if((!wetDirect&&length>len*1.35)||detour.slice(1).some((p,i)=>
                 (p.x-detour[i].x)*dx+(p.y-detour[i].y)*dy<-.03*len*distances[i])){variants.push(null);continue;}
             }
             variants.push(detour);
           }
         }
+        // Explicit bridges may take the direct chord where normal track
+        // geometry prefers to follow the bank. Keep legacy variant IDs.
+        if(alignment.get(key)===true&&!classic)variants[100]=[start,end];
         canonical.set(key,variants.flatMap((variant,index)=>{
           if(!variant)return [];
           const pts=cleanTrack(variant);
@@ -624,12 +640,17 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
           const cost=classic?used*10+Number(collision)*5+(index===0?0:1):
             used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.09+
             trackShapeCost(pts)+(index===0?0:.15);
-          return [{pts,cost,index}];
+          return [{pts,cost,index,used}];
         }));
       }
       const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*(separated?laneGap:8.5);
       const old=previous?.get(route.id)?.get(key);
-      const eligible=canonical.get(key).filter(o=>!shared.has(key)||o.index===shared.get(key));
+      let eligible=canonical.get(key).filter(o=>!shared.has(key)||o.index===shared.get(key));
+      const requested=alignment.get(key);
+      if(requested!==undefined){
+        const matching=eligible.filter(o=>Boolean(o.used)===requested);
+        if(matching.length)eligible=matching;
+      }
       return eligible.map(option=>{
         const pts=offset(option.pts,lane);
         const directed=a>b?pts.slice().reverse():pts;
@@ -660,14 +681,19 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
       if(separated&&groups.get(pair(a,b)).ids.length===1){
         final[i]=parallelPath(path,others);
         final[i].bounds??=pathBounds(final[i]);
+        const requested=alignment.get(pair(a,b));
         if(final[i]!==path&&(trackConflicts(final,route.loop).count>track.conflict.count||
+           (requested!==undefined&&Boolean(waterSpans(city,final[i]).length)!==requested)||
            others.some(other=>crossingCount(final[i],other,stations)>crossingCount(path,other,stations))))final[i]=path;
       }
     }
     if(trackConflicts(final,route.loop).count)conflicts.add(route.id);
     for(const [i,[a,b]] of legs.entries()){
       const path=final[i];
-      total+=waterSpans(city,path).length;
+      const permits=waterSpans(city,path).length;
+      const requested=alignment.get(pair(a,b));
+      if(requested!==undefined&&Boolean(permits)!==requested)conflicts.add(route.id);
+      total+=permits;
       rendered.push(path);
       paths.set(edgeKey(a,b),path);
       paths.set(edgeKey(b,a),{points:path.points.slice().reverse(),lengths:path.lengths.slice().reverse().map(d=>path.length-d),length:path.length,from:b,to:a});
@@ -717,7 +743,7 @@ const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
 const trackStyles=['smooth','angular','classic'];
 export class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
-    this.s=snapshot??{city,mode,seed,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
+    this.s=snapshot??{city,mode,seed,terrain:fixedOpening?0:1,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
       stock:{...CITIES[city].stock},spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
@@ -728,6 +754,7 @@ export class Network {
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
+    if(this.s.terrain===1)this.city.water=newWater[this.s.city];
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
     this.city.limit*=this.rules.grace;
@@ -922,7 +949,7 @@ export class Network {
     return [...retiring.values()].reduce((a,b)=>a+b,0);
   }
   availableCross(){return Math.max(0,this.s.stock.cross-this.geo.total-this.permitReservation(this.geo));}
-  validate(id,ids,loop){
+  validate(id,ids,loop,alignment=null){
     if(id==null||id<0||id>=this.s.stock.lines||this.linePending(id))return {error:'No route slots available'};
     if(new Set(ids).size!==ids.length||ids.some(i=>!this.s.stations[i])||(loop&&ids.length<3))return {error:'Choose a different stop'};
     const old=this.route(id);
@@ -931,7 +958,14 @@ export class Network {
       if(!retain||old.loop&&!loop)return {error:'Established track is permanent in Extreme'};
     }
     const routes=this.s.routes.filter(r=>r.id!==id);
-    if(ids.length>=2)routes.push({id,uid:old?.uid??null,ids,loop});
+    if(ids.length>=2){
+      const route={id,uid:old?.uid??null,ids,loop};
+      const recorded={...old?.alignment,...alignment};
+      const retained=Object.fromEntries(edges(route).map(([a,b])=>pair(a,b))
+        .filter(key=>Object.hasOwn(recorded,key)).map(key=>[key,recorded[key]]));
+      if(Object.keys(retained).length)route.alignment=retained;
+      routes.push(route);
+    }
     routes.sort((a,b)=>a.id-b.id);
     let invalid,uncrossed=false;
     const existingConflicts=this.geo.conflicts;
@@ -948,8 +982,37 @@ export class Network {
     return uncrossed?{...invalid,error:'No crossing permits available'}:
       {error:'This line would cross itself. Try a different stop order.'};
   }
-  edit(id,ids,loop=false){
-    const next=this.validate(id,ids,loop);
+  routeOptions(id,ids,loop=false){
+    const base=this.validate(id,ids,loop);
+    if(base.error)return {base};
+    const route=base.routes.find(r=>r.id===id);
+    if(!route||!this.city.water.length||base.remaining<1)return {base};
+    const existing=new Set(this.s.routes.flatMap(r=>edges(r).map(([a,b])=>pair(a,b))));
+    const routeLength=geo=>edges(route).reduce((sum,[a,b])=>sum+geo.lines.get(id).get(edgeKey(a,b)).length,0);
+    const candidates=edges(route).filter(([a,b])=>{
+      const key=pair(a,b),path=base.geo.lines.get(id).get(edgeKey(a,b));
+      if(existing.has(key)||waterSpans(this.city,path).length)return false;
+      const p=this.s.stations[a],q=this.s.stations[b];
+      return waterSpans(this.city,measuredPath([p,q])).length||
+        [0,.5,1].some(bend=>waterSpans(this.city,pathOf(schematic(p,q,bend))).length);
+    });
+    let best;
+    for(const [a,b] of candidates){
+      const key=pair(a,b),bridgeAlignment={[key]:true};
+      const bridge=this.validate(id,ids,loop,bridgeAlignment);
+      if(bridge.error||bridge.remaining>=base.remaining)continue;
+      const length=routeLength(bridge.geo);
+      if(!best||length<best.length)best={key,bridge,bridgeAlignment,length};
+    }
+    if(!best)return {base};
+    const detourAlignment={[best.key]:false};
+    const detour=this.validate(id,ids,loop,detourAlignment);
+    if(detour.error||detour.remaining<=best.bridge.remaining)return {base};
+    return {base,detour:{alignment:detourAlignment,length:routeLength(detour.geo),remaining:detour.remaining},
+      bridge:{alignment:best.bridgeAlignment,length:best.length,remaining:best.bridge.remaining}};
+  }
+  edit(id,ids,loop=false,alignment=null){
+    const next=this.validate(id,ids,loop,alignment);
     if(next.error)return next.error;
     const old=this.route(id);
     for(const train of this.s.trains){

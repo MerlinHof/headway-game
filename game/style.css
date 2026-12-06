@@ -69,7 +69,15 @@ small,.dock-label {font-size:11px;letter-spacing:.13em;text-transform:uppercase;
 .screen {position:absolute;inset:0;pointer-events:auto;animation:enter .33s ease-out;overflow:auto;overscroll-behavior:contain}
 @keyframes enter {from{opacity:0}to{opacity:1}}
 #home {display:flex;align-items:center;padding:clamp(30px,8vw,130px)}
-.home-content {width:max-content;max-width:100%;background:var(--land);padding:26px 34px 30px 0}
+.home-content {width:max-content;max-width:100%;padding:26px 34px 30px 0}
+/* Thin text halo, not an opaque panel, keeps type readable over the live map. */
+.home-content :is(h1,.home-subtitle,button:not(.primary)) {text-shadow:0 0 3px var(--land),0 0 7px var(--land)}
+#home-fullscreen {
+  position:absolute;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));
+  min-width:44px;min-height:44px;border:1px solid var(--rule);background:var(--land);color:var(--ink);
+  touch-action:manipulation;
+}
+#home-fullscreen:is(:hover,[aria-pressed=true]) {color:var(--accent);border-color:currentColor}
 .brand-mark {color:var(--accent);margin-bottom:20px}
 .brand-mark svg {width:74px;height:42px}
 h1,h2,h3,p {margin:0}

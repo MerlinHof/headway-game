@@ -3,6 +3,46 @@
 "use strict";
 const __headwayModules = Object.create(null);
 
+// terrain.mjs
+__headwayModules["terrain.mjs"] = (() => {
+// Named geographic features, authored independently of the track planner.
+const lakeSites=[
+  [-268,-148,65,41], [200,-167,52,40], [-360,-315,61,41],
+  [244,-150,74,45], [315,-35,53,30], [-305,-170,81,48],
+  [220,-189,65,45], [-258,-142,70,44], [248,-125,60,44],
+  [-230,-92,58,39]
+];
+function lakeOutline(city){
+  const [x,y,rx,ry]=lakeSites[city];
+  return Array.from({length:36},(_,i)=>{
+    const a=2*Math.PI*i/36;
+    const r=1+.14*Math.sin(a*3+city*.73)+.08*Math.sin(a*5-.87);
+    const u=Math.cos(a)*rx*r,v=Math.sin(a)*ry*r;
+    return [x+u*.955-v*.296,y+u*.296+v*.955];
+  });
+}
+const sunlight=[.64,.77]; // positive x and y is away from the sun
+const ridges=[
+  [[-280,-240,190,96],[465,280,255,140]], [[350,-190,175,141]],
+  [[-470,-455,259,155],[390,292,166,110]], [[410,-140,190,110]],
+  [[-420,-278,245,140],[345,340,185,90]], [[380,-255,220,125]],
+  [[-360,-218,225,129]], [[350,-190,180,118]],
+  [[-420,-255,230,139],[350,356,165,116]], [[400,-143,220,126]]
+];
+function reliefContours(city){
+  return ridges[city].flatMap(([x,y,rx,ry],k)=>Array.from({length:8},(_,level)=>{
+    const scale=1-level*.104;
+    return Array.from({length:64},(_,i)=>{
+      const a=i/64*Math.PI*2;
+      const r=scale*(1+.11*Math.cos(3*a+k+.17*level)+.055*Math.sin(5*a+city));
+      const u=rx*r*Math.cos(a),v=ry*r*Math.sin(a);
+      return [x+level*3+u*.924-v*.382,y-level*2+u*.382+v*.924];
+    });
+  }));
+}
+return {lakeOutline, reliefContours, sunlight};
+})();
+
 // opening.mjs
 __headwayModules["opening.mjs"] = (() => {
 // The atlas anchors define the starting neighborhoods, not fixed stations.
@@ -213,6 +253,7 @@ return {ridershipAt};
 
 // network.mjs
 __headwayModules["network.mjs"] = (() => {
+const {lakeOutline} = __headwayModules["terrain.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
 const {ridershipAt} = __headwayModules["commute.mjs"];
@@ -221,7 +262,7 @@ const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=144;
-const RULES_VERSION=10;
+const RULES_VERSION=11;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -282,6 +323,12 @@ const CITIES=maps.map(([name,description,rawWater,palette,demand,bpm,unlock],id)
   crowd:id===1?8:id===4?6:7,limit:id===4?52:58,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
 }));
+const newWater=CITIES.map(city=>{
+  // The added lake must be genuinely separate from the existing banks.
+  const lake=lakeOutline(city.id);
+  return lake.every(([x,y])=>shoreClear(city,{x,y},21))
+    ? [...city.water,naturalWater([lake],20)[0]] : city.water;
+});
 function colors(city,light,safe){
   const palette=palettes[Number(light)+Number(safe)*2];
   return Array.from({length:7},(_,i)=>palette[(i+city.palette)%7]);
@@ -780,7 +827,10 @@ function geometry(city,stations,routes,style='smooth',previous=null){
   const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map();
   const classic=style==='classic',separated=!classic;
   const conflicts=new Set();
-  const choices=new Map(), rendered=[];
+  const choices=new Map(), rendered=[], alignment=new Map();
+  for(const route of routes)for(const [key,water] of Object.entries(route.alignment??{})){
+    alignment.set(key,water);
+  }
   let total=0;
   for(const route of routes)for(const [i,[a,b]] of edges(route).entries()){
     const k=pair(a,b);
@@ -814,7 +864,10 @@ function geometry(city,stations,routes,style='smooth',previous=null){
           const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
           const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
           const blocked=variants.every(points=>blocking(points)>0);
-          const shifts=blocked?[32,-32,52,-52,76,-76]:len>95?[28,-28,48,-48]:[];
+          const wetDirect=variants.some(points=>waterSpans(city,pathOf(points,style==='smooth')).length);
+          const shifts=blocked?[32,-32,52,-52,76,-76]:
+            len>95||wetDirect?[28,-28,48,-48]:[];
+          if(wetDirect)shifts.push(84,-84,118,-118);
           for(const d of shifts){
             const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
             const detour=cleanTrack([...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)]);
@@ -823,12 +876,15 @@ function geometry(city,stations,routes,style='smooth',previous=null){
               const length=distances.reduce((sum,d)=>sum+d,0);
               // Avoid a shortcut that has to run backward or adds a short
               // return jog. Still allow bigger bends to route around stations.
-              if(length>len*1.35||detour.slice(1).some((p,i)=>
+              if((!wetDirect&&length>len*1.35)||detour.slice(1).some((p,i)=>
                 (p.x-detour[i].x)*dx+(p.y-detour[i].y)*dy<-.03*len*distances[i])){variants.push(null);continue;}
             }
             variants.push(detour);
           }
         }
+        // Explicit bridges may take the direct chord where normal track
+        // geometry prefers to follow the bank. Keep legacy variant IDs.
+        if(alignment.get(key)===true&&!classic)variants[100]=[start,end];
         canonical.set(key,variants.flatMap((variant,index)=>{
           if(!variant)return [];
           const pts=cleanTrack(variant);
@@ -838,12 +894,17 @@ function geometry(city,stations,routes,style='smooth',previous=null){
           const cost=classic?used*10+Number(collision)*5+(index===0?0:1):
             used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.09+
             trackShapeCost(pts)+(index===0?0:.15);
-          return [{pts,cost,index}];
+          return [{pts,cost,index,used}];
         }));
       }
       const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*(separated?laneGap:8.5);
       const old=previous?.get(route.id)?.get(key);
-      const eligible=canonical.get(key).filter(o=>!shared.has(key)||o.index===shared.get(key));
+      let eligible=canonical.get(key).filter(o=>!shared.has(key)||o.index===shared.get(key));
+      const requested=alignment.get(key);
+      if(requested!==undefined){
+        const matching=eligible.filter(o=>Boolean(o.used)===requested);
+        if(matching.length)eligible=matching;
+      }
       return eligible.map(option=>{
         const pts=offset(option.pts,lane);
         const directed=a>b?pts.slice().reverse():pts;
@@ -874,14 +935,19 @@ function geometry(city,stations,routes,style='smooth',previous=null){
       if(separated&&groups.get(pair(a,b)).ids.length===1){
         final[i]=parallelPath(path,others);
         final[i].bounds??=pathBounds(final[i]);
+        const requested=alignment.get(pair(a,b));
         if(final[i]!==path&&(trackConflicts(final,route.loop).count>track.conflict.count||
+           (requested!==undefined&&Boolean(waterSpans(city,final[i]).length)!==requested)||
            others.some(other=>crossingCount(final[i],other,stations)>crossingCount(path,other,stations))))final[i]=path;
       }
     }
     if(trackConflicts(final,route.loop).count)conflicts.add(route.id);
     for(const [i,[a,b]] of legs.entries()){
       const path=final[i];
-      total+=waterSpans(city,path).length;
+      const permits=waterSpans(city,path).length;
+      const requested=alignment.get(pair(a,b));
+      if(requested!==undefined&&Boolean(permits)!==requested)conflicts.add(route.id);
+      total+=permits;
       rendered.push(path);
       paths.set(edgeKey(a,b),path);
       paths.set(edgeKey(b,a),{points:path.points.slice().reverse(),lengths:path.lengths.slice().reverse().map(d=>path.length-d),length:path.length,from:b,to:a});
@@ -931,7 +997,7 @@ const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
 const trackStyles=['smooth','angular','classic'];
 class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
-    this.s=snapshot??{city,mode,seed,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
+    this.s=snapshot??{city,mode,seed,terrain:fixedOpening?0:1,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
       stock:{...CITIES[city].stock},spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
@@ -942,6 +1008,7 @@ class Network {
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
+    if(this.s.terrain===1)this.city.water=newWater[this.s.city];
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
     this.city.limit*=this.rules.grace;
@@ -1136,7 +1203,7 @@ class Network {
     return [...retiring.values()].reduce((a,b)=>a+b,0);
   }
   availableCross(){return Math.max(0,this.s.stock.cross-this.geo.total-this.permitReservation(this.geo));}
-  validate(id,ids,loop){
+  validate(id,ids,loop,alignment=null){
     if(id==null||id<0||id>=this.s.stock.lines||this.linePending(id))return {error:'No route slots available'};
     if(new Set(ids).size!==ids.length||ids.some(i=>!this.s.stations[i])||(loop&&ids.length<3))return {error:'Choose a different stop'};
     const old=this.route(id);
@@ -1145,7 +1212,14 @@ class Network {
       if(!retain||old.loop&&!loop)return {error:'Established track is permanent in Extreme'};
     }
     const routes=this.s.routes.filter(r=>r.id!==id);
-    if(ids.length>=2)routes.push({id,uid:old?.uid??null,ids,loop});
+    if(ids.length>=2){
+      const route={id,uid:old?.uid??null,ids,loop};
+      const recorded={...old?.alignment,...alignment};
+      const retained=Object.fromEntries(edges(route).map(([a,b])=>pair(a,b))
+        .filter(key=>Object.hasOwn(recorded,key)).map(key=>[key,recorded[key]]));
+      if(Object.keys(retained).length)route.alignment=retained;
+      routes.push(route);
+    }
     routes.sort((a,b)=>a.id-b.id);
     let invalid,uncrossed=false;
     const existingConflicts=this.geo.conflicts;
@@ -1162,8 +1236,37 @@ class Network {
     return uncrossed?{...invalid,error:'No crossing permits available'}:
       {error:'This line would cross itself. Try a different stop order.'};
   }
-  edit(id,ids,loop=false){
-    const next=this.validate(id,ids,loop);
+  routeOptions(id,ids,loop=false){
+    const base=this.validate(id,ids,loop);
+    if(base.error)return {base};
+    const route=base.routes.find(r=>r.id===id);
+    if(!route||!this.city.water.length||base.remaining<1)return {base};
+    const existing=new Set(this.s.routes.flatMap(r=>edges(r).map(([a,b])=>pair(a,b))));
+    const routeLength=geo=>edges(route).reduce((sum,[a,b])=>sum+geo.lines.get(id).get(edgeKey(a,b)).length,0);
+    const candidates=edges(route).filter(([a,b])=>{
+      const key=pair(a,b),path=base.geo.lines.get(id).get(edgeKey(a,b));
+      if(existing.has(key)||waterSpans(this.city,path).length)return false;
+      const p=this.s.stations[a],q=this.s.stations[b];
+      return waterSpans(this.city,measuredPath([p,q])).length||
+        [0,.5,1].some(bend=>waterSpans(this.city,pathOf(schematic(p,q,bend))).length);
+    });
+    let best;
+    for(const [a,b] of candidates){
+      const key=pair(a,b),bridgeAlignment={[key]:true};
+      const bridge=this.validate(id,ids,loop,bridgeAlignment);
+      if(bridge.error||bridge.remaining>=base.remaining)continue;
+      const length=routeLength(bridge.geo);
+      if(!best||length<best.length)best={key,bridge,bridgeAlignment,length};
+    }
+    if(!best)return {base};
+    const detourAlignment={[best.key]:false};
+    const detour=this.validate(id,ids,loop,detourAlignment);
+    if(detour.error||detour.remaining<=best.bridge.remaining)return {base};
+    return {base,detour:{alignment:detourAlignment,length:routeLength(detour.geo),remaining:detour.remaining},
+      bridge:{alignment:best.bridgeAlignment,length:best.length,remaining:best.bridge.remaining}};
+  }
+  edit(id,ids,loop=false,alignment=null){
+    const next=this.validate(id,ids,loop,alignment);
     if(next.error)return next.error;
     const old=this.route(id);
     for(const train of this.s.trains){
@@ -1994,6 +2097,7 @@ return {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater
 
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
+const {reliefContours, sunlight} = __headwayModules["terrain.mjs"];
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
 const {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
@@ -2065,6 +2169,20 @@ function glyph(ctx,shape,x,y,r,fill,stroke,width=1){
   }
   if(fill){ctx.fillStyle=fill;ctx.fill();}
   if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
+}
+// Soften the quays and join even the decorative shoreline continuously.
+function shorePath(path,poly){
+  const joins=poly.map((p,i)=>{
+    const a=poly[(i-1+poly.length)%poly.length],b=poly[(i+1)%poly.length];
+    const d=Math.hypot(p[0]-a[0],p[1]-a[1]),e=Math.hypot(p[0]-b[0],p[1]-b[1]);
+    const cut=Math.min(d*.34,e*.34,5);
+    return {p,before:p.map((v,j)=>mix(v,a[j],cut/(d||1))),after:p.map((v,j)=>mix(v,b[j],cut/(e||1)))};
+  });
+  path.moveTo(...joins.at(-1).after);
+  for(const {p,before,after} of joins){
+    path.lineTo(...before);path.quadraticCurveTo(...p,...after);
+  }
+  path.closePath();
 }
 function polyline(ctx,points){
   ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
@@ -2331,7 +2449,8 @@ class MapView {
     ctx.save();
     // Light comes from the top left. The shadow offset stays in map space
     // instead of rotating with the locomotive as it goes around a bend.
-    for(const [dx,dy,padding,alpha] of [[4.5,5.1,1.35,.095],[3.1,3.8,.55,.16],[1.35,1.7,0,.18]]){
+    for(const [distance,padding,alpha] of [[6.2,.15,.25],[2.5,0,.19]]){
+      const [dx,dy]=sunlight.map(v=>v*distance);
       ctx.fillStyle='rgba(15,24,27,'+alpha+')';
       ctx.beginPath();
       for(const [i,p] of poses.entries()){
@@ -2370,8 +2489,8 @@ class MapView {
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);
       ctx.globalAlpha=(t.pending||t.carMove?.coach===coach) ? .66 : 1;
-      const lx=Math.cos(angle)+Math.sin(angle),ly=Math.cos(angle)-Math.sin(angle);
-      const shading=ctx.createLinearGradient(-7*lx,-7*ly,7*lx,7*ly);
+      const lx=c*sunlight[0]+s*sunlight[1],ly=-s*sunlight[0]+c*sunlight[1];
+      const shading=ctx.createLinearGradient(-13*lx,-13*ly,13*lx,13*ly);
       shading.addColorStop(0,blend(stroke,'#F9F4E7',.18));
       shading.addColorStop(.47,stroke);
       shading.addColorStop(1,blend(stroke,'#172227',.18));
@@ -2443,25 +2562,43 @@ class MapView {
       }
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
-      for(const poly of detailedWater(n.city)){
-        this.waterArtwork.moveTo(...poly[0]);
-        for(let i=1;i<poly.length;i++)this.waterArtwork.lineTo(...poly[i]);
-        this.waterArtwork.closePath();
-      }
+      for(const poly of detailedWater(n.city))shorePath(this.waterArtwork,poly);
+      this.reliefPaths=reliefContours(n.city.id).map(poly=>{
+        const path=new Path2D();shorePath(path,poly);return path;
+      });
       this.artworkLand=new Path2D();
       this.artworkLand.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
       this.artworkLand.addPath(this.waterArtwork);
     }
-    ctx.fillStyle=water;ctx.fill(this.waterArtwork);
+    if(!this.settings.access){
+      // Softly tinted contour bands suggest uplands without obscuring tracks.
+      ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      for(const [i,path] of this.reliefPaths.entries()){
+        const depth=i%8;
+        ctx.fillStyle=light?'rgba(130,146,101,.026)':'rgba(125,149,123,.026)';
+        ctx.fill(path);
+        if(z>.11){
+          ctx.strokeStyle=light?'rgba(104,113,84,.12)':'rgba(177,191,159,.14)';
+          ctx.lineWidth=(depth%3===0?1.15:.66)*size;
+          ctx.stroke(path);
+        }
+      }
+      ctx.restore();
+    }
+    const sea=ctx.createLinearGradient(-480*sunlight[0],-480*sunlight[1],630*sunlight[0],630*sunlight[1]);
+    sea.addColorStop(0,blend(water,light?'#D8E9DB':'#609383',.28));
+    sea.addColorStop(.52,water);
+    sea.addColorStop(1,blend(water,'#346582',light?.19:.33));
+    ctx.fillStyle=this.settings.access?water:sea;ctx.fill(this.waterArtwork);
     if(!this.settings.access){
       // The bank casts a shallow shadow into the water, not onto land.
       ctx.save();ctx.clip(this.waterArtwork);
-      for(const [distance,opacity] of [[6,.06],[3.5,.09],[1.7,.12]]){
-        ctx.save();ctx.translate(distance*.76*size,distance*size);
+      for(const [distance,opacity] of [[4.8,.19],[1.55,.13]]){
+        ctx.save();ctx.translate(sunlight[0]*distance*size,sunlight[1]*distance*size);
         ctx.fillStyle='rgba(23,43,51,'+opacity+')';
         ctx.fill(this.artworkLand,'evenodd');ctx.restore();
       }
-      ctx.translate(-.95*size,-1.25*size);
+      ctx.translate(-sunlight[0]*1.45*size,-sunlight[1]*1.45*size);
       ctx.fillStyle=light?'rgba(246,250,242,.23)':'rgba(190,215,222,.14)';
       ctx.fill(this.artworkLand,'evenodd');
       ctx.restore();
@@ -3053,6 +3190,10 @@ const EN={
   Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
   abandoned:'Left the queue',best:'Best',day:'Day',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
   confirmReplace:'Replace the current saved service?',noCross:'No crossing permits available',noSlots:'No route slots available',
+  routeChoice:'Choose how to build',routeChoiceIntro:'Cross the water or keep this stretch on land.',
+  routeDetour:'Build the detour',routeBridge:'Build a bridge',routeCancel:'Cancel edit',
+  onePermit:'permit needed',morePermits:'permits needed',noPermits:'No extra permits',permitsFreed:'permits freed',
+  shorterRoute:'Shorter route',sameLength:'Similar length',routeLength:'route length',
   selfCross:'This line would cross itself. Try a different stop order.',
   chooseStop:'Choose a different stop',permanent:'Established track is permanent in Extreme',tryDrop:'Drop the item on a compatible target.',
   land:'Place stations on land, away from other stops.',resetDone:'Tutorial reset.',saved:'Map exported.',fsFail:'Fullscreen is unavailable.',
@@ -3093,6 +3234,10 @@ const DE={
   Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
   abandoned:'Warteschlange verlassen',best:'Rekord',day:'Tag',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
   confirmReplace:'Den aktuellen Spielstand ersetzen?',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
+  routeChoice:'Streckenführung wählen',routeChoiceIntro:'Über das Wasser oder auf dem Land bleiben?',
+  routeDetour:'Umfahrung bauen',routeBridge:'Brücke bauen',routeCancel:'Bearbeitung abbrechen',
+  onePermit:'Genehmigung nötig',morePermits:'Genehmigungen nötig',noPermits:'Keine zusätzlichen Genehmigungen',
+  permitsFreed:'Genehmigungen frei',shorterRoute:'Kürzere Strecke',sameLength:'Ähnliche Länge',routeLength:'Streckenlänge',
   selfCross:'Diese Linie würde sich selbst kreuzen. Versuche eine andere Reihenfolge der Haltestellen.',
   chooseStop:'Wähle eine andere Station',permanent:'Bestehende Gleise sind im Extremmodus dauerhaft',tryDrop:'Wähle ein geeignetes Ziel.',
   land:'Setze Stationen auf Land und mit Abstand zu anderen Stationen.',resetDone:'Einführung zurückgesetzt.',saved:'Netzplan exportiert.',fsFail:'Vollbild ist nicht verfügbar.',
@@ -3169,7 +3314,7 @@ let cityPick=profile.cityPick??game?.s.city??0,modePick=profile.modePick??'Stand
 let noticeTimer, transitionTimer, atlasPreview, pausedBeforeMenu=false, lastFrame=performance.now(),saveClock=0;
 const simulationClock=new SimulationClock(STEP,lastFrame);
 let lastHud=0,frameAverage=16.7,framesSeen=0,hudKey='',rewardsKey='',dragPoint=null,tipIndex=-1,tipUntil=0,shapePick=0,keyboardStop=null;
-let selectedTrain=null,cameraGesture=null;
+let selectedTrain=null,cameraGesture=null,pendingRouteChoice=null;
 const touches=new Map();
 const systemTheme=matchMedia('(prefers-color-scheme:light)');
 
@@ -3241,6 +3386,7 @@ function exhibit(city,large){
 const demo=exhibit(0,true);
 function show(id){
   const previous=screen;screen=id;cancelDrag();hoverLine=null;selectedTrain=null;
+  if(id!=='route-choice')pendingRouteChoice=null;
   if(previous!==id)simulationClock.reset(performance.now());
   hideNotice();
   for(const el of all('.screen'))el.hidden=el.id!==screen;
@@ -3523,12 +3669,47 @@ function afterEdit(id,before){
   save();
 }
 function edit(id,ids,loop,extend=false){
-  const old=game.geo, previous=old.total,error=game.edit(id,ids,loop);
+  if(ids.length>=2){
+    const options=game.routeOptions(id,ids,loop);
+    if(options.base.error){reject(options.base.error);return false;}
+    if(options.detour&&options.bridge){
+      pendingRouteChoice={id,ids:ids.slice(),loop,extend,options};
+      show('route-choice');
+      const current=game.availableCross();
+      const detour=options.detour.length,bridge=options.bridge.length;
+      const shorter=Math.min(detour,bridge);
+      const describe=option=>{
+        const permits=current-option.remaining;
+        const extra=Math.round((option.length/shorter-1)*100);
+        const cost=permits>0?count(permits)+' '+(permits===1?strings.onePermit:strings.morePermits):
+          permits<0?'+'+count(-permits)+' '+strings.permitsFreed:strings.noPermits;
+        return cost+' · '+(extra?'+'+count(extra)+'% '+strings.routeLength:
+          Math.round(Math.abs(detour-bridge)/shorter*100)?strings.shorterRoute:strings.sameLength);
+      };
+      $('route-detour-label').textContent=describe(options.detour);
+      $('route-bridge-label').textContent=describe(options.bridge);
+      $('route-detour').focus();
+      return true;
+    }
+  }
+  return commitEdit(id,ids,loop,extend);
+}
+function commitEdit(id,ids,loop,extend,alignment=null){
+  const old=game.geo, previous=old.total,error=game.edit(id,ids,loop,alignment);
   if(error){reject(error);return false;}
   if(!settings.motion)view.trackChange={old,now:game.geo,start:performance.now()};
   if(extend)uiSound('extend');
   afterEdit(id,previous);return true;
 }
+function chooseRouteBuild(kind){
+  const choice=pendingRouteChoice;
+  if(!choice)return;
+  show('game');
+  if(kind)commitEdit(choice.id,choice.ids,choice.loop,choice.extend,choice.options[kind].alignment);
+}
+$('route-detour').onclick=()=>chooseRouteBuild('detour');
+$('route-bridge').onclick=()=>chooseRouteBuild('bridge');
+$('route-cancel').onclick=()=>chooseRouteBuild(null);
 function routeAtStation(p){
   const n=game,r=n.route(selected);
   if(r?.ids.includes(p.id))return r;
@@ -4015,18 +4196,27 @@ function back(){
   else if(screen==='settings')show(returnScreen);
   else if(screen==='help')show('pause');
   else if(screen==='statistics')show('game');
+  else if(screen==='route-choice')chooseRouteBuild(null);
   else if(screen==='atlas')show('home');
   else if(screen==='results')show('home');
   uiSound();
 }
 for(const button of all('[data-back]'))button.onclick=back;
-$('fullscreen').onclick=async()=>{
+const fullscreenButtons=[$('fullscreen'),$('home-fullscreen')];
+const toggleFullscreen=async()=>{
   try{
     if(document.fullscreenElement)await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();
     uiSound('confirm');
   }catch{reject('fsFail');}
 };
+function syncFullscreenButtons(){
+  for(const button of fullscreenButtons)button.setAttribute('aria-pressed',String(!!document.fullscreenElement));
+  $('home-fullscreen').setAttribute('aria-label',strings.fullscreen);
+  $('home-fullscreen').title=strings.fullscreen;
+}
+for(const button of fullscreenButtons)button.onclick=toggleFullscreen;
+document.addEventListener('fullscreenchange',syncFullscreenButtons);
 $('reset-tutorial').onclick=()=>{
   profile.taught=false;
   if(game){game.s.tutorial=0;game.s.crossTip=false;game.s.crowdTip=false;}
@@ -4038,6 +4228,7 @@ for(const id of Object.keys(settings)){
   el.addEventListener('input',()=>{
     settings[id]=el.type==='checkbox'?el.checked:el.type==='range'?Number(el.value):el.value;
     if(id==='language')translate();
+    if(id==='language')syncFullscreenButtons();
     if(id==='resolution')view.dprLimit=null;
     if(['theme','access','motion','resolution'].includes(id))theme();
     sound.apply();
@@ -4107,7 +4298,7 @@ function loop(now){
       view.dprLimit=Math.max(1.45,view.dpr-.3);
     }
   }
-  const n=game&&['game','reward','pause','results','failure','statistics','help'].includes(screen)?game:demo;
+  const n=game&&['game','reward','pause','results','failure','statistics','help','route-choice'].includes(screen)?game:demo;
   let playing=Boolean(live&&!n.s.paused&&!document.hidden&&!n.s.reward&&n.s.failed===null);
   const attract=n===demo&&screen==='home'&&!settings.motion&&!document.hidden;
   const alpha=simulationClock.frame(now,attract?1:playing?simRate(n.s.speed):0,step=>{
@@ -4207,7 +4398,7 @@ if(debugging){
   };
   $('balance-copy').onclick=()=>navigator.clipboard.writeText(JSON.stringify(balanceOverrides,null,2));
 }
-translate();theme();show('home');
+translate();syncFullscreenButtons();theme();show('home');
 view.frame(demo,0,false,'home',true);
 requestAnimationFrame(loop);
 })();
