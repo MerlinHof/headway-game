@@ -331,6 +331,40 @@ export class MapView {
     ctx.beginPath();ctx.moveTo(-5,0);ctx.lineTo(5,0);ctx.moveTo(1,-4);ctx.lineTo(5,0);ctx.lineTo(1,4);ctx.stroke();
     ctx.restore();
   }
+  trainShadows(t,poses,size){
+    const ctx=this.ctx;
+    ctx.save();
+    // Light comes from the top left. The shadow offset stays in map space
+    // instead of rotating with the locomotive as it goes around a bend.
+    for(const [dx,dy,padding,alpha] of [[4.5,5.1,1.35,.095],[3.1,3.8,.55,.16],[1.35,1.7,0,.18]]){
+      ctx.fillStyle='rgba(15,24,27,'+alpha+')';
+      ctx.beginPath();
+      for(const [i,p] of poses.entries()){
+        const {length,height}=vehicleBody(i);
+        ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(p.angle);ctx.scale(size,size);
+        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,i===0?[2,4,4,2]:2);
+        ctx.restore();
+      }
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  terrainTexture(){
+    if(this.landTexture)return this.landTexture;
+    const tile=document.createElement('canvas');
+    tile.width=tile.height=128;
+    const ctx=tile.getContext('2d'), pixels=ctx.createImageData(128,128);
+    let r=3019;
+    for(let i=0;i<pixels.data.length;i+=4){
+      r=(Math.imul(r,1664525)+1013904223)>>>0;
+      const tone=r>>>31?255:24;
+      pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=tone;
+      pixels.data[i+3]=(r>>>25)&15;
+    }
+    ctx.putImageData(pixels,0,0);
+    this.landTexture=this.ctx.createPattern(tile,'repeat');
+    return this.landTexture;
+  }
   formation(n,t,poses,palette,land,z,dt,onboard){
     const ctx=this.ctx,bodyScale=vehicleScale(z);
     const stroke=palette[t.line],foreground=lineInk(stroke);
@@ -341,7 +375,12 @@ export class MapView {
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);
       ctx.globalAlpha=(t.pending||t.carMove?.coach===coach) ? .66 : 1;
-      ctx.fillStyle=stroke;ctx.strokeStyle=land;ctx.lineWidth=1.25;
+      const lx=Math.cos(angle)+Math.sin(angle),ly=Math.cos(angle)-Math.sin(angle);
+      const shading=ctx.createLinearGradient(-7*lx,-7*ly,7*lx,7*ly);
+      shading.addColorStop(0,blend(stroke,'#F9F4E7',.18));
+      shading.addColorStop(.47,stroke);
+      shading.addColorStop(1,blend(stroke,'#172227',.18));
+      ctx.fillStyle=this.settings.access?stroke:shading;ctx.strokeStyle=land;ctx.lineWidth=1.25;
       ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,i===0?[2,4,4,2]:2);ctx.fill();ctx.stroke();
       if(i===0){ctx.fillStyle=foreground;ctx.fillRect(11.25,-3.8,1.45,7.6);}
       ctx.restore();
@@ -378,7 +417,23 @@ export class MapView {
       const ids=new Set(n.s.trains.flatMap(t=>[t.id,...t.coaches]));
       for(const id of this.angles.keys())if(!ids.has(id))this.angles.delete(id);
     }
-    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=land;ctx.fillRect(0,0,w,h);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    if(this.settings.access){ctx.fillStyle=land;}
+    else{
+      const paper=ctx.createLinearGradient(0,0,w,h);
+      paper.addColorStop(0,blend(land,'#EEE2C5',light?.27:.055));
+      paper.addColorStop(.56,land);
+      paper.addColorStop(1,blend(land,'#63757B',light?.13:.10));
+      ctx.fillStyle=paper;
+    }
+    ctx.fillRect(0,0,w,h);
+    if(!this.settings.access){
+      const texture=this.terrainTexture();
+      if(texture){
+        ctx.save();ctx.translate((-this.cam.x*z)%128,(-this.cam.y*z)%128);
+        ctx.fillStyle=texture;ctx.fillRect(-128,-128,w+256,h+256);ctx.restore();
+      }
+    }
     ctx.save();ctx.translate(w*this.anchor[0],h*this.anchor[1]);ctx.scale(z,z);ctx.translate(-this.cam.x,-this.cam.y);
     ctx.lineJoin='round';ctx.lineCap='round';
     if(this.waterCity!==n.city.water){
@@ -398,8 +453,24 @@ export class MapView {
         for(let i=1;i<poly.length;i++)this.waterArtwork.lineTo(...poly[i]);
         this.waterArtwork.closePath();
       }
+      this.artworkLand=new Path2D();
+      this.artworkLand.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
+      this.artworkLand.addPath(this.waterArtwork);
     }
     ctx.fillStyle=water;ctx.fill(this.waterArtwork);
+    if(!this.settings.access){
+      // The bank casts a shallow shadow into the water, not onto land.
+      ctx.save();ctx.clip(this.waterArtwork);
+      for(const [distance,opacity] of [[6,.06],[3.5,.09],[1.7,.12]]){
+        ctx.save();ctx.translate(distance*.76*size,distance*size);
+        ctx.fillStyle='rgba(23,43,51,'+opacity+')';
+        ctx.fill(this.artworkLand,'evenodd');ctx.restore();
+      }
+      ctx.translate(-.95*size,-1.25*size);
+      ctx.fillStyle=light?'rgba(246,250,242,.23)':'rgba(190,215,222,.14)';
+      ctx.fill(this.artworkLand,'evenodd');
+      ctx.restore();
+    }
     const retiringSeen=new Set();
     for(const t of n.s.trains)for(const retired of n.retiredUnderTrain(t)){
       if(retiringSeen.has(retired.key))continue;
@@ -509,6 +580,7 @@ export class MapView {
       const d=mix(t.prev,t.distance,alpha),reverses=n.reversesNext(t),next=n.pathAfter(t);
       return {t,poses:visualFormation(t,path,d,reverses,next,z)};
     }).filter(Boolean).sort((a,b)=>a.t.id-b.t.id);
+    if(!this.settings.access&&z>.23)for(const {t,poses} of liveTrains)this.trainShadows(t,poses,stockSize);
     for(const {t,poses} of liveTrains){
       this.formation(n,t,poses,palette,land,z,renderDt,onboard);
       if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32);

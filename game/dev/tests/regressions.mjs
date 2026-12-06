@@ -174,6 +174,7 @@ check(crossing.speed===63&&crossing.space===Infinity,'oncoming trains do not aff
 const transforms=[];
 const paint=new Proxy({}, {get(target,key){
   if(key==='scale'||key==='translate')return (...values)=>transforms.push([key,...values]);
+  if(key==='createLinearGradient')return ()=>({addColorStop(){}});
   return target[key]??(()=>{});
 }});
 const renderer={ctx:paint,angles:new Map(),settings:{motion:true}};
