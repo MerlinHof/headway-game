@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#161e25">
+  <title>Headway</title>
+  <link rel="stylesheet" href="./game/style.css">
+  <script defer src="./game/game.js"></script>
+</head>
+<body>
+  <canvas id="map" aria-label="Interactive railway map"></canvas>
+  <header id="hud" hidden>
+    <div class="city-block">
+      <button id="pause-menu" class="icon-button" data-icon="menu" aria-label="Pause menu" title="Pause menu (Esc)"></button>
+      <div><strong id="hud-city"></strong><small id="hud-mode"></small></div>
+    </div>
+    <div class="score-block">
+      <button id="score-toggle" aria-label="Network statistics" aria-haspopup="dialog">
+        <output id="score">0</output><small data-t="journeys">Journeys completed</small>
+        <span class="score-outcomes"><span><span id="score-failed">0</span> <span data-t="failedShort">failed</span></span>
+          <span><span id="score-success">—</span> <span data-t="successShort">success</span></span></span>
+      </button>
+    </div>
+    <div class="time-block">
+      <div id="calendar"><span id="clock" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+        <circle cx="12" cy="12" r="10.6" stroke-width="1.25"/><path d="M12 3.9v1.2m0 13.8v1.2M3.9 12h1.2m13.8 0h1.2" stroke-width="1"/>
+        <path id="clock-hand" d="M12 12 12 6.7" stroke-width="1.6"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/>
+      </svg></span><time id="city-time">08:00</time><small id="week">W1</small></div>
+      <div class="speed-controls" aria-label="Time controls">
+        <button data-speed="0" data-icon="pause" aria-label="Pause" title="Pause / resume (Space)"></button>
+        <button data-speed="1" data-icon="play" aria-label="Normal speed" title="Normal speed (1)"></button>
+        <button data-speed="2" aria-label="Double speed" title="Double speed (2)">2×</button>
+        <button data-speed="4" aria-label="Quadruple speed" title="Quadruple speed (4)">4×</button>
+      </div>
+    </div>
+  </header>
+  <div id="bottom" hidden>
+    <div class="dock" id="line-dock">
+      <span class="dock-label" data-t="routes">Routes</span>
+      <div id="lines" class="dock-items"></div>
+      <button id="delete-line" data-icon="trash" aria-label="Remove selected route" title="Remove selected route (Delete)" hidden></button>
+    </div>
+    <p id="hint" role="status"></p>
+    <button id="cancel-train-move" class="text-button" data-t="cancelMove" hidden>Cancel train move</button>
+    <button id="camera-reset" aria-label="Reset map view" title="Reset map view (0)" data-icon="fit" hidden></button>
+    <div class="dock" id="stock-dock">
+      <span class="dock-label" data-t="stock">Infrastructure</span>
+      <div id="stock" class="dock-items"></div>
+      <button id="station-tool" data-icon="station" aria-label="Place a station" title="Place a station" hidden></button>
+    </div>
+  </div>
+  <div id="notice" role="status" hidden></div>
+  <aside id="balance-panel" hidden>
+    <details><summary>Balance settings</summary><div id="balance-fields"></div>
+      <button id="balance-apply">Apply to active non-daily run</button>
+      <button id="balance-default">Restore defaults</button><button id="balance-copy">Copy configuration</button>
+    </details>
+  </aside>
+  <main id="screens">
+    <section id="home" class="screen" aria-labelledby="brand" hidden>
+      <div class="home-content">
+        <div class="brand-mark" data-icon="brand" aria-hidden="true"></div>
+        <h1 id="brand">Headway</h1>
+        <p class="home-subtitle" data-t="subtitle">A game of railway networks</p>
+        <nav class="menu" aria-label="Main menu">
+          <button id="resume" class="primary" data-t="resume" hidden>Resume service</button>
+          <button id="atlas-open" class="primary" data-t="atlas">Choose a city</button>
+          <button id="daily" data-t="daily">Daily challenge</button>
+          <button id="settings-open" data-t="settings">Settings</button>
+        </nav>
+      </div>
+    </section>
+    <section id="atlas" class="screen sheet" aria-labelledby="atlas-title" hidden>
+      <header class="sheet-header"><button class="back" data-back data-icon="back" aria-label="Back"></button><h2 id="atlas-title" data-t="atlas">Choose a city</h2></header>
+      <div class="atlas-body">
+        <div id="cities" aria-label="Cities"></div>
+        <article class="city-preview">
+          <canvas id="preview" aria-label="City map preview"></canvas>
+          <div class="city-meta"><h3 id="city-name"></h3><span id="city-best"></span></div>
+          <p id="city-desc"></p>
+          <div id="modes" aria-label="Game modes"></div>
+          <p id="mode-desc"></p>
+          <button class="primary" id="start" data-t="start">Start service</button>
+        </article>
+      </div>
+    </section>
+    <section id="settings" class="screen sheet" aria-labelledby="settings-title" hidden>
+      <header class="sheet-header"><button class="back" data-back data-icon="back" aria-label="Back"></button><h2 id="settings-title" data-t="settings">Settings</h2></header>
+      <div class="settings-grid">
+        <label><span data-t="volume">Master volume</span><input id="volume" type="range" min="0" max="1" step=".01"></label>
+        <label><span data-t="music">Network music</span><input id="music" type="checkbox" role="switch"></label>
+        <label><span data-t="effects">Sound effects</span><input id="effects" type="checkbox" role="switch"></label>
+        <label><span data-t="theme">Appearance</span><select id="theme"><option value="dark" data-t="dark">Night</option><option value="light" data-t="light">Day</option><option value="system" data-t="system">System</option></select></label>
+        <label><span data-t="access">Accessible route markings</span><input id="access" type="checkbox" role="switch"></label>
+        <label><span data-t="motion">Reduce motion</span><input id="motion" type="checkbox" role="switch"></label>
+        <label><span data-t="language">Language</span><select id="language"><option value="en">English</option><option value="de">Deutsch</option></select></label>
+        <label><span data-t="resolution">Render resolution</span><select id="resolution"><option value="auto" data-t="native">Native</option><option value="1">1×</option><option value="2">2×</option></select></label>
+        <div><span data-t="display">Display mode</span><button id="fullscreen" class="text-button" data-t="fullscreen">Toggle fullscreen</button></div>
+        <div><span data-t="tutorial">Tutorial</span><button id="reset-tutorial" class="text-button" data-t="reset">Reset</button></div>
+      </div>
+      <p class="save-warning" id="save-warning" data-t="saveWarning" role="status" hidden>Browser autosave is unavailable. Progress won’t be saved here.</p>
+    </section>
+    <section id="pause" class="screen overlay" aria-labelledby="pause-title" hidden>
+      <div><h2 id="pause-title" data-t="paused">Service paused</h2>
+      <nav class="menu" aria-label="Pause">
+        <button class="primary" id="continue" data-t="continue">Continue</button>
+        <button id="help-open" data-t="controls">Controls</button>
+        <button id="pause-settings" data-t="settings">Settings</button>
+        <button id="pause-home" data-t="home">Main menu</button>
+      </nav></div>
+    </section>
+    <section id="help" class="screen overlay" aria-labelledby="help-title" hidden>
+      <div class="help-content"><h2 id="help-title" data-t="controls">Controls</h2><dl id="help-list"></dl>
+      <button data-back class="primary" data-t="back">Back</button></div>
+    </section>
+    <section id="reward" class="screen overlay" aria-labelledby="reward-title" hidden>
+      <div><small class="eyebrow" id="reward-week"></small><h2 id="reward-title" data-t="upgrade">Expand service</h2>
+      <div id="grant-summary"><span data-icon="loco"></span><span id="grant-label"></span></div>
+      <p data-t="grant">Choose another upgrade.</p><p id="completed-week"></p>
+      <div id="rewards"></div></div>
+    </section>
+    <section id="statistics" class="screen overlay" role="dialog" aria-modal="true" aria-labelledby="statistics-title" hidden>
+      <div class="statistics-body">
+        <h2 id="statistics-title" data-t="statistics">Network performance</h2>
+        <div class="statistics-lead">
+          <div><small data-t="thisWeek">This service week</small><output id="stat-delivered"></output><p id="stat-comparison"></p></div>
+          <div><small data-t="dailyAverage">Deliveries per city day</small><output id="stat-average"></output></div>
+        </div>
+        <div id="stat-chart" aria-label="Deliveries by service day"></div>
+        <p data-t="statsClock">Waits and trips use city time. The chart and grants use the separate service calendar.</p>
+        <dl id="stat-numbers"></dl>
+        <div id="stat-line" hidden><h3 id="stat-line-name"></h3><dl id="stat-line-numbers"></dl></div>
+        <button id="stats-close" class="primary" data-t="continue">Continue</button>
+      </div>
+    </section>
+    <section id="results" class="screen overlay" aria-labelledby="results-title" hidden>
+      <div><small class="eyebrow" id="results-city"></small><h2 id="results-title" data-t="ended">Service ended</h2>
+      <output id="final-score"></output><small class="eyebrow" data-t="journeys">Journeys completed</small>
+      <p id="final-detail"></p>
+      <nav class="menu" aria-label="Results">
+        <button class="primary" id="retry" data-t="retry">Run again</button>
+        <button id="freeplay" data-t="freeplay">Continue in Endless</button>
+        <button id="export" data-t="export">Export network map</button>
+        <button id="results-home" data-t="home">Main menu</button>
+      </nav></div>
+    </section>
+  </main>
+</body>
+</html>

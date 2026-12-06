@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import {Network} from '../../src/network.mjs';
+import {journeyOutcomes} from '../../src/service.mjs';
+
+assert.deepEqual(journeyOutcomes(0,0),{delivered:0,failed:0,success:null});
+assert.equal(journeyOutcomes(3,0).success,1);
+assert.equal(journeyOutcomes(0,3).success,0);
+const run=new Network(0,'Creative',499);
+const [first,second]=run.s.stations;
+run.s.score=3;
+first.queue[0].patience=1;
+second.queue[0].patience=90;
+run.s.time=2;
+run.expireWaiting(first);
+run.expireWaiting(second);
+assert.equal(first.queue.length,0);
+assert.equal(second.queue.length,1);
+assert.deepEqual(journeyOutcomes(run.s.score,run.s.records.abandoned),{delivered:3,failed:1,success:.75});
+run.expireWaiting(first);
+assert.equal(run.s.records.abandoned,1);
+const reloaded=new Network(0,'Creative',1,JSON.parse(JSON.stringify(run.s)));
+assert.deepEqual(journeyOutcomes(reloaded.s.score,reloaded.s.records.abandoned),{delivered:3,failed:1,success:.75});
+console.log('PASS expired riders count once, waiting riders are excluded, and the success rate survives reload.');

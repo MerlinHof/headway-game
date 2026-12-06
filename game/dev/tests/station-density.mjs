@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import {Network,CITIES,STATION_LIMIT,dist,shoreClear,edgeKey,edges,project} from '../../src/network.mjs';
+
+const radius=(p,city)=>Math.hypot(p.x/1.17,p.y/(.83*city.spread));
+const nearest=(p,others)=>Math.min(...others.filter(q=>q!==p).map(q=>dist(p,q)));
+const positions=n=>n.s.stations.map(({x,y,shape,born})=>({x,y,shape,born}));
+const average=values=>values.reduce((sum,n)=>sum+n,0)/values.length;
+
+for(const city of CITIES){
+  const center=[],outskirts=[];
+  let misses=0;
+  for(let seed=1;seed<=12;seed++){
+    const game=new Network(city.id,'Endless',seed*7127);
+    for(let k=0;k<30;k++){
+      game.s.time=31+k*city.spawn;
+      const previous=game.s.stations.length;
+      game.spawn();
+      if(game.s.stations.length===previous){misses++;continue;}
+      const station=game.s.stations.at(-1);
+      assert(shoreClear(game.city,station),city.name+' spawned on its riverbank');
+      assert(nearest(station,game.s.stations)>=66-1e-6,city.name+' spawned stations too close');
+      assert(station.born===game.s.time && game.events.at(-1)?.type==='station');
+    }
+    // Both the denser core and the wide fringe remain visible on every map.
+    for(const p of game.s.stations.slice(3)){
+      const r=radius(p,game.city);
+      const spacing=nearest(p,game.s.stations);
+      if(r<=260)center.push(spacing);
+      if(r>=400)outskirts.push(spacing);
+    }
+    assert(game.s.stations.length<=33,'at most one station per spawn request');
+  }
+  assert(center.length>=65 && outskirts.length>=65,city.name+' should grow in both zones');
+  assert(average(center)<.68*average(outskirts),city.name+' should have a meaningful density gradient');
+  assert(misses<25,city.name+' should still place at least 93% of scheduled stations');
+  console.log(`PASS ${city.name}: center ${Math.round(average(center))}, outskirts ${Math.round(average(outskirts))}; ${misses} occupied spawn slots`);
+}
+
+const game=new Network(0,'Standard',38572);
+const sameSeed=new Network(0,'Standard',38572);
+for(const n of [game,sameSeed]){
+  n.s.spawnAt=.01;
+  n.tick();
+  assert(n.s.stations.length===4,'first automatic station enters through the gameplay tick');
+  assert(n.edit(0,[0,1,2])==='','active line for occupied-land test');
+}
+assert.deepEqual(positions(game),positions(sameSeed),'same map seed and actions produce same first placement');
+for(let i=0;i<16;i++){
+  const phase=65+game.city.spawn*i;
+  for(const n of [game,sameSeed]){
+    n.s.time=phase;
+    const old=n.s.stations.length;
+    n.spawn();
+    assert(n.s.stations.length===old+1,'route does not prevent reasonable later growth');
+    const station=n.s.stations.at(-1);
+    for(const line of n.s.routes)for(const [a,b] of edges(line)){
+      const path=n.geo.lines.get(line.id).get(edgeKey(a,b));
+      for(let j=1;j<path.points.length;j++)
+        assert(project(station,path.points[j-1],path.points[j]).gap>=24-1e-6,
+          'new station should not snap into an existing route');
+    }
+  }
+}
+assert.deepEqual(positions(game),positions(sameSeed),'same seed must reproduce later growth');
+const snapshot=JSON.parse(JSON.stringify(game.s)), restored=new Network(0,'Standard',0,snapshot);
+assert.deepEqual(positions(restored),positions(game),'loading a saved layout never moves an established station');
+restored.s.time+=restored.city.spawn;
+game.s.time+=game.city.spawn;
+restored.spawn();
+game.spawn();
+assert.deepEqual(positions(restored),positions(game),'resuming a save preserves deterministic future spawning');
+
+const creative=new Network(0,'Creative',15), custom={x:-281,y:-101};
+assert(creative.stationLocation(custom),'manual station validation stays independent');
+assert(!creative.stationLocation(creative.s.stations[0]),'manual station still rejects overlap');
+creative.addStation(custom.x,custom.y,0);
+assert(creative.s.stations.length===4);
+console.log('PASS seeded gameplay entry, route clearance, save/reload and Creative placement.');
+
+
+assert.equal(STATION_LIMIT,144);
+for(const city of CITIES){
+  // Exercise authored coastlines, including the narrow Lantern Bay land
+  // strip, with seeded normal delays instead of forced hourly expansion.
+  for(let seed=1;seed<=4;seed++){
+    const n=new Network(city.id,['Standard','Extreme','Daily','Endless'][seed-1],seed*7127);
+    for(let i=0;i<230&&n.s.stations.length<STATION_LIMIT;i++){
+      n.s.time=n.s.spawnAt;
+      const before=n.s.stations.length;
+      n.spawn();
+      n.s.spawnAt+=n.spawnDelay();
+      if(n.s.stations.length===before)continue;
+      const p=n.s.stations.at(-1),ymax=city.id===8?710:city.id===5?550:790;
+      assert(shoreClear(n.city,p),city.name+' late growth must stay on the land');
+      assert(nearest(p,n.s.stations)>=66-1e-6,city.name+' late growth keeps the minimum spacing');
+      assert(Math.abs(p.x)<=1220&&p.y>=(city.id===8?-710:-790)&&p.y<=ymax,
+        city.name+' late growth remains inside playable camera bounds');
+    }
+    assert.equal(n.s.stations.length,STATION_LIMIT,city.name+' has room all the way to the large-network cap');
+    const before=n.s.rng;
+    n.spawn();
+    assert.equal(n.s.stations.length,STATION_LIMIT);
+    assert.equal(n.s.rng,before,'reaching the automatic cap should not consume new spawn randomness');
+  }
+  console.log(`PASS ${city.name}: all four modes can grow beyond 33 to ${STATION_LIMIT} playable stops.`);
+}
+
+const cadence=new Network(0,'Standard',38572);
+cadence.rand=()=>.5;
+const opening=cadence.city.spawn*(.76+.5*.63);
+assert.equal(cadence.spawnDelay(),opening,'opening cadence remains exact');
+cadence.s.stations.length=25;
+assert.equal(cadence.spawnDelay(),opening,'small network keeps the opening cadence');
+cadence.s.stations.length=60;
+const middle=cadence.spawnDelay();
+cadence.s.stations.length=120;
+const mature=cadence.spawnDelay();
+assert(middle>2*opening&&mature>5*opening&&mature>middle,'late expansion is spaced much further apart');
+console.log('PASS unchanged opening cadence and gradual large-network slowdown.');

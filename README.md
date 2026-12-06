@@ -1,2 +1,99 @@
-# headway-game
-A railway network puzzle you can play in your browser.
+<div align="center">
+
+# Headway
+
+**Three stations. A growing city. How long can you keep it moving?**
+
+Draw a railway across the river. Give the busiest line another carriage. Try to get everyone home before the evening rush catches up with you.
+
+[**Download Headway**](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) · [How to play](#how-to-play) · [Gameplay gallery](#gameplay-gallery) · [Modes](#modes)
+
+<br>
+
+<a href="game/docs/images/headway-desktop.png"><img src="game/docs/images/headway-desktop.png" width="960" alt="Four colored railway routes connecting a growing city around a broad, winding river in Bracken Ferry."></a>
+
+<sub>BRACKEN FERRY · DESKTOP · DAY APPEARANCE</sub>
+
+</div>
+
+## Play
+
+1. [Download the ZIP](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) and unzip it.
+2. Double-click **`index.html`** at the top of the extracted folder. Keep the `game/` folder next to it.
+
+No install, terminal, or internet connection is needed. Progress saves in the browser when local storage is available. Reopen the same file in the same browser to continue.
+
+## How to play
+
+**Draw between stations.** Drag through stops to lay track. Extend either end, pull a track segment toward a stop to insert it, or join the ends to make a loop. A water crossing costs a permit.
+
+**Read the shapes.** The symbol on each passenger tells you what kind of station they're trying to reach. They can transfer, but they won't wait forever. Give a transfer station enough trains in both directions.
+
+**Move capacity where it matters.** Add a locomotive, snap a carriage onto a train, or make a busy stop an interchange. Drag rolling stock to another route or return it to the infrastructure dock; riders can get off before the move takes effect.
+
+### How the city grows
+
+Headway has **ten fictional cities**, each with its own waterways, train characteristics, and synthesized sound palette. New stations cluster downtown and spread out in the suburbs. Growth slows as your network expands, with room for up to **144 stations through natural growth**.
+
+Morning and evening bring a rush; nights are quieter. Those patterns follow the city clock regardless of your choice of Day, Night, or system appearance. **1×, 2×, and 4×** speed up the whole simulation together, not just the trains.
+
+### Know when it’s working
+
+The map shows completed and failed journeys and the success rate. Journeys in progress don’t count yet. Tap the score to see average queue time, including transfers and journeys passengers gave up on, plus delivery history and route statistics. Waits and round trips use city time; the chart and infrastructure grants use the service calendar.
+
+## Gameplay gallery
+
+| Gull Sound · Night | Rainport · Day |
+| :---: | :---: |
+| <a href="game/docs/images/headway-gull-sound.webp"><img src="game/docs/images/headway-gull-sound.webp" width="520" alt="Four pastel rail routes weave across two channels in Gull Sound. Trains and carriages are visible on the dark map."></a> | <a href="game/docs/images/headway-rainport.webp"><img src="game/docs/images/headway-rainport.webp" width="520" alt="Four rail routes meet near the center of Rainport between a river and the harbor, with trains and carriages on the tracks."></a> |
+
+<a href="game/docs/images/headway-mobile.png"><img src="game/docs/images/headway-mobile.png" width="265" alt="A portrait view of Siltgate in Night appearance, with a purple shuttle crossing the river to join two lines."></a>
+
+<sub>SILTGATE · PHONE VIEW · NIGHT APPEARANCE</sub>
+
+<details>
+<summary>City atlas and network statistics</summary>
+
+| City atlas | Network performance |
+| :---: | :---: |
+| <a href="game/docs/images/headway-atlas.png"><img src="game/docs/images/headway-atlas.png" width="520" alt="The city atlas with ten maps, a preview of Bracken Ferry, and five modes."></a> | <a href="game/docs/images/headway-statistics.png"><img src="game/docs/images/headway-statistics.png" width="520" alt="The statistics panel showing delivery history, completed and failed journeys, and average queue time."></a> |
+
+</details>
+
+## Modes
+
+| Mode | The challenge |
+| :--- | :--- |
+| **Standard** | Expand the network before prolonged overcrowding ends the run. |
+| **Extreme** | Established track is permanent. You can extend a route or close its loop. |
+| **Endless** | Keep refining an expanding network without losing to overcrowding. |
+| **Creative** | Build with a generous inventory and place new stations yourself. |
+| **Daily** | Play the same seeded scenario throughout the UTC day. Your record stays local. |
+
+## Controls
+
+| Action | How |
+| :--- | :--- |
+| **Build and extend a route** | Drag through stations. Retrace the drag to remove provisional stops. To start another line at a shared stop, select an empty route slot first. |
+| **Edit a route** | Pull track to insert a stop; pull away from a stop to bypass it. Option-click or right-click a stop to remove it from the route. |
+| **Move trains or carriages** | Drag to the receiving route or train. Drop onto the highlighted infrastructure dock to return equipment. |
+| **Pan and zoom** | Scroll or pinch to zoom. Middle-drag, Shift-drag, or use two fingers to pan. Press <kbd>0</kbd> to reset the view. |
+| **Control time** | Use the on-screen buttons, <kbd>Space</kbd> to pause, or <kbd>1</kbd>, <kbd>2</kbd>, <kbd>4</kbd> to change speed. <kbd>Esc</kbd> opens the pause menu. |
+| **Build by keyboard** | Focus the map, use the arrows to select a station, then press <kbd>Enter</kbd> to start or commit the route. |
+
+<details>
+<summary>Development</summary>
+
+The game is HTML, CSS, and JavaScript. Source modules live in `game/src/`. To refresh the separate browser bundle after editing them, run `node game/dev/build.mjs`. Node is only needed for development.
+
+```sh
+for test in game/dev/tests/*.mjs; do node "$test" || exit; done
+```
+
+Open `?debug=balance` for the developer tuning panel.
+
+</details>
+
+---
+
+<sub>Headway was developed entirely by GPT-6.2 Sol in December 2026. See [LICENSE](LICENSE) for terms.</sub>

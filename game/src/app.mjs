@@ -1,0 +1,1048 @@
+import {CITIES, MODES, SHAPES, DAY, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet} from './network.mjs';
+import {MapView,previewLink,lineInk} from './map.mjs';
+import {cityHour,clockLabel,cityMinutes} from './daylight.mjs';
+import {SimulationClock,simRate} from './sim-clock.mjs';
+import {journeyOutcomes} from './service.mjs';
+import {Sound} from './sound.mjs';
+import {snapTrack,snapCoach,inInventory} from './drop.mjs';
+import {EN,DE,icon,cityGerman} from './ui.mjs';
+
+const $=id=>document.getElementById(id);
+const all=s=>[...document.querySelectorAll(s)];
+const version=2,cacheKey='headway.save.v2';
+const defaults={volume:.66,music:true,effects:true,theme:'light',access:false,motion:false,language:'en',resolution:'auto'};
+const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
+function preferences(saved){
+  const result={...defaults};
+  for(const key of Object.keys(defaults))if(typeof saved?.[key]===typeof defaults[key])result[key]=saved[key];
+  if(!['light','dark','system'].includes(result.theme))result.theme=defaults.theme;
+  if(!['auto','1','2'].includes(result.resolution))result.resolution=defaults.resolution;
+  if(!['en','de'].includes(result.language))result.language=defaults.language;
+  result.volume=clamp(result.volume,0,1);
+  return result;
+}
+function readLocal(){
+  try{const state=JSON.parse(localStorage.getItem(cacheKey));return state?.version===version?state:null;}catch{return null;}
+}
+const saved=readLocal();
+const debugging=typeof location!=='undefined'&&new URLSearchParams(location.search).get('debug')==='balance';
+let balanceOverrides={};
+const settings=preferences(saved?.settings);
+const profile={...defaultProfile(),...saved?.profile};
+let game=null;
+try{if(saved?.run&&CITIES[saved.run.city])game=new Network(0,'Standard',1,saved.run);}catch{game=null;}
+const sound=new Sound(settings);
+const view=new MapView($('map'),settings);
+const previewView=new MapView($('preview'),settings);
+let strings=settings.language==='de'?DE:EN,screen='home',returnScreen='home';
+let cityPick=profile.cityPick??game?.s.city??0,modePick=profile.modePick??'Standard',selected=null,hoverLine=null,armed=null,gesture=null;
+let noticeTimer, transitionTimer, atlasPreview, pausedBeforeMenu=false, lastFrame=performance.now(),saveClock=0;
+const simulationClock=new SimulationClock(STEP,lastFrame);
+let lastHud=0,frameAverage=16.7,framesSeen=0,hudKey='',rewardsKey='',dragPoint=null,tipIndex=-1,tipUntil=0,shapePick=0,keyboardStop=null;
+let selectedTrain=null,cameraGesture=null;
+const touches=new Map();
+const systemTheme=matchMedia('(prefers-color-scheme:light)');
+
+function save(){
+  const state={version,settings,profile,run:game?.s??null};
+  let stored=true;
+  try{localStorage.setItem(cacheKey,JSON.stringify(state));}catch{stored=false;}
+  $('save-warning').hidden=stored;
+}
+let idleSavePending=false;
+function saveInIdle(){
+  if(idleSavePending)return;
+  idleSavePending=true;
+  const flush=()=>{idleSavePending=false;save();};
+  if(window.requestIdleCallback)window.requestIdleCallback(flush,{timeout:1700});
+  else setTimeout(flush,0);
+}
+function code(text){
+  return {'No crossing permits available':'noCross','No route slots available':'noSlots','Choose a different stop':'chooseStop',
+    'Established track is permanent in Extreme':'permanent',
+    'This line would cross itself. Try a different stop order.':'selfCross'}[text]??text;
+}
+function say(text){
+  clearTimeout(noticeTimer);
+  const el=$('notice');
+  el.textContent=strings[code(text)]??text;el.hidden=false;
+  noticeTimer=setTimeout(()=>{el.hidden=true;},2600);
+}
+function uiSound(type='nav'){sound.event({type},game?.city??CITIES[0]);}
+function reject(text){uiSound('invalid');say(text);}
+function hideNotice(){clearTimeout(noticeTimer);$('notice').hidden=true;}
+function theme(){
+  const root=document.documentElement;
+  root.dataset.theme=settings.theme==='system'?(systemTheme.matches?'light':'dark'):settings.theme;
+  root.dataset.reduce=String(settings.motion);
+  view.theme();previewView.theme();hudKey='';
+}
+function translate(){
+  strings=settings.language==='de'?DE:EN;
+  document.documentElement.lang=settings.language;
+  $('city-time').title=strings.cityTime;
+  for(const node of all('[data-t]'))node.textContent=strings[node.dataset.t];
+  const list=$('help-list');list.replaceChildren();
+  for(const [term,description] of strings.help){
+    const dt=document.createElement('dt'),dd=document.createElement('dd');
+    dt.textContent=term;dd.textContent=description;list.append(dt,dd);
+  }
+  $('pause-menu').title=strings.paused+' (Esc)';
+  $('delete-line').title=strings.help[2][0]+' (Delete)';
+  $('station-tool').title=strings.help[5][0];
+  hudKey='';rewardsKey='';
+}
+function exhibit(city,large){
+  const n=new Network(city,'Creative',432+city);
+  n.s.stations.forEach(p=>{p.queue=[];p.demand=1e9;});
+  const sites=large?[[-290,-12],[-185,-147],[-24,-161],[130,-108],[265,-136],[-228,95],[-89,188],[69,222],[210,140],[276,50],[100,91],[-14,-36]]:
+    [[-253,-3],[-97,-129],[110,-128],[228,12],[-173,126],[-5,155],[133,133]];
+  sites.forEach(([x,originalY],i)=>{
+    let y=originalY;
+    while(wet(n.city,x,y)||n.s.stations.some(p=>dist(p,{x,y})<39))y-=28;
+    n.addStation(x,y,i%SHAPES.length,0);n.s.stations.at(-1).demand=1e9;
+  });
+  const ids=large?[[3,4,0,14,2,7,12],[5,14,1,13,11,12],[8,9,10,13,6,7],[4,5,6,13]]:[[3,0,4,5,2,6],[0,1,8,7],[4,1,2,9]];
+  ids.forEach((sequence,i)=>n.edit(i,sequence));
+  n.events.length=0;
+  n.s.time=6;
+  return n;
+}
+const demo=exhibit(0,true);
+function show(id){
+  const previous=screen;screen=id;cancelDrag();hoverLine=null;selectedTrain=null;
+  if(previous!==id)simulationClock.reset(performance.now());
+  hideNotice();
+  for(const el of all('.screen'))el.hidden=el.id!==screen;
+  const hasHud=['game','pause','reward','results','failure','statistics'].includes(screen)&&game;
+  $('hud').hidden=!hasHud;$('bottom').hidden=!hasHud;
+  if(screen==='game'&&previous==='home')view.frame(game,0,false,'game',true);
+  if(screen==='home')$('resume').hidden=!game;
+  if(screen==='atlas')renderAtlas();
+  if(screen==='settings')for(const [id,value] of Object.entries(settings)){
+    const el=$(id);
+    if(el?.type==='checkbox')el.checked=value;else if(el)el.value=value;
+  }
+  if(screen==='reward')renderReward();
+  if(screen==='results')renderResults();
+  if(screen==='statistics'){renderStatistics();$('stats-close').focus();}
+  if(screen==='game')$('map').focus({preventScroll:true});
+  hudKey='';
+}
+
+function dailyRecord(day,rules){
+  return rules===1?day:day+'/'+rules;
+}
+function progress(){
+  if(!game)return;
+  const {s}=game;
+  if(s.mode==='Creative'||s.mode==='Endless')return;
+  const key=s.city+'/'+s.mode;
+  profile.scores[key]=Math.max(s.score,profile.scores[key]??0);
+  if(s.mode==='Daily'&&s.challenge){
+    const dailyKey=dailyRecord(s.challenge,s.challengeRules??1);
+    const old=profile.daily[dailyKey]??{best:0,completed:false};
+    profile.daily[dailyKey]={best:Math.max(s.score,old.best),completed:old.completed||s.failed!==null};
+  }
+  const record=Math.max(0,...Object.values(profile.scores));
+  profile.unlocks=CITIES.filter(c=>c.unlock<=record).map(c=>c.id);
+  if(s.score>=100)profile.achievements.firstHundred=true;
+  if(s.records.transfers>=20)profile.achievements.transitHub=true;
+  if(s.week>=5)profile.achievements.fiveWeeks=true;
+}
+function dailyScenario(){
+  const day=new Date().toISOString().slice(0,10);
+  let seed=2166136261;
+  for(const ch of day+'/headway/'+RULES_VERSION){seed=Math.imul(seed^ch.charCodeAt(0),16777619)>>>0;}
+  return {day,seed,city:seed%CITIES.length};
+}
+function renderAtlas(){
+  const daily=dailyScenario(),city=CITIES[modePick==='Daily'?daily.city:cityPick];
+  const available=profile.unlocks.includes(city.id)||modePick==='Daily'||modePick==='Creative';
+  const list=$('cities');list.replaceChildren();
+  for(const c of CITIES){
+    const button=document.createElement('button'),name=document.createElement('span'),unlock=document.createElement('small');
+    name.textContent=c.name;
+    unlock.textContent=profile.unlocks.includes(c.id)?'':c.unlock.toLocaleString(settings.language);
+    if(unlock.textContent)unlock.title=strings.locked+' '+unlock.textContent;
+    button.append(name,unlock);button.setAttribute('aria-pressed',String(c.id===city.id));
+    button.onclick=()=>{uiSound();cityPick=c.id;if(modePick==='Daily')modePick='Standard';profile.cityPick=cityPick;profile.modePick=modePick;save();renderAtlas();};
+    list.append(button);
+  }
+  $('city-name').textContent=city.name;
+  $('city-desc').textContent=settings.language==='de'?cityGerman[city.id]:city.description;
+  const best=modePick==='Daily'?profile.daily[dailyRecord(daily.day,RULES_VERSION)]?.best:profile.scores[city.id+'/'+modePick];
+  $('city-best').textContent=modePick==='Daily'?daily.day+' · '+strings.best+' '+(best??0):best===undefined?'':strings.best+' '+best;
+  const modes=$('modes');modes.replaceChildren();
+  for(const mode of MODES){
+    const button=document.createElement('button');button.textContent=strings[mode];button.setAttribute('aria-pressed',String(mode===modePick));
+    button.onclick=()=>{uiSound();modePick=mode;if(mode!=='Daily')profile.modePick=mode;save();renderAtlas();};modes.append(button);
+  }
+  $('mode-desc').textContent=strings.modes[MODES.indexOf(modePick)];
+  $('start').disabled=!available;
+  $('start').textContent=available?strings.start:strings.locked+' '+city.unlock;
+  atlasPreview=exhibit(city.id,false);
+  previewView.frame(atlasPreview,0,false,'preview',true);
+  previewView.draw(atlasPreview,1,{noQueues:true});
+}
+function begin(city,mode,replace=true,seed=null,challenge=null,challengeRules=RULES_VERSION){
+  if(replace&&game&&game.s.failed===null&&game.s.routes.length&&!confirm(strings.confirmReplace))return;
+  clearTimeout(transitionTimer);
+  const scenario=mode==='Daily'?(seed===null?dailyScenario():{city,day:challenge,seed}):null;
+  game=new Network(scenario?.city??city,mode,scenario?.seed??seed??(Date.now()>>>0),null,
+    debugging&&mode!=='Daily'?balanceOverrides:{});
+  if(scenario){
+    game.s.challenge=scenario.day;
+    game.s.challengeRules=challengeRules;
+  }
+  game.events=[];rewardsKey='';
+  view.manual=false;view.trackChange=null;view.flights=[];view.placements=[];selected=null;tipIndex=-1;tipUntil=0;
+  view.frame(game,0,false,'game',true);
+  show('game');uiSound('confirm');save();
+}
+function renderReward(){
+  if(!game?.s.reward)return;
+  const key=game.s.week+'/'+settings.language;
+  if(rewardsKey===key)return;
+  rewardsKey=key;$('reward-week').textContent=strings.week+' '+(game.s.week+1);
+  $('grant-label').textContent='+1 '+strings.loco;
+  const completed=game.statistics().previous;
+  $('completed-week').textContent=completed?strings.lastWeek+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
+
+  const container=$('rewards');container.replaceChildren();
+  for(const kind of game.s.reward){
+    const button=document.createElement('button'),label=document.createElement('span');
+    button.innerHTML=icon(kind);label.textContent='+'+(kind==='cross'?2:1)+' '+strings[kind];button.append(label);
+    button.onclick=()=>{if(game.reward(kind)){show('game');save();}};
+    container.append(button);
+  }
+}
+const count=(n,digits=0)=>n.toLocaleString(settings.language,{maximumFractionDigits:digits});
+const percent=n=>n===null?'—':n.toLocaleString(settings.language,{style:'percent',maximumFractionDigits:1});
+function appendMetrics(list,metrics){
+  list.replaceChildren();
+  for(const [label,value] of metrics){
+    const name=document.createElement('dt'),data=document.createElement('dd');
+    name.textContent=strings[label];data.textContent=value;list.append(name,data);
+  }
+}
+function renderStatistics(){
+  const stats=game.statistics(),total=stats.current.delivered;
+  const outcome=journeyOutcomes(game.s.score,game.s.records.abandoned);
+  $('stat-delivered').textContent=count(total);
+  const showRate=value=>value===null?'—':count(value,1);
+  $('stat-average').textContent=showRate(stats.currentRate);
+  const rate=stats.currentRate!==null&&stats.previousRate>0?
+    Math.round((stats.currentRate/stats.previousRate-1)*100):null;
+  $('stat-comparison').textContent=rate===null?'':(rate>0?'+':'')+rate+'% '+strings.vsWeek;
+  const chart=$('stat-chart');chart.setAttribute('aria-label',strings.serviceChart);chart.replaceChildren();
+  const max=Math.max(1,...stats.dates.map(day=>day.delivered));
+  stats.dates.forEach((entry,i)=>{
+    const col=document.createElement('div'),bar=document.createElement('div'),label=document.createElement('small');
+    col.className='stat-column';
+    bar.className='stat-bar';
+    bar.style.setProperty('--value',entry.delivered/max);
+    label.textContent=count(i+1);
+    bar.title=strings.serviceDay+' '+label.textContent+' · '+count(entry.delivered);
+    bar.setAttribute('aria-label',bar.title);
+    col.append(bar,label);chart.append(col);
+  });
+  const waiting=game.s.stations.reduce((sum,p)=>sum+p.queue.length,0);
+  const onboard=game.s.trains.reduce((sum,t)=>sum+t.people.length,0);
+  const averageWait=stats.overallWait.average;
+  const waitLabel=stats.overallWait.complete?'avgWaitOverall':'avgWaitMeasured';
+  const durationUnit=(value,unit)=>value.toLocaleString(settings.language,
+    {style:'unit',unit,unitDisplay:'short'});
+  const showDuration=simDuration=>{
+    if(simDuration===null)return '—';
+    const elapsed=cityMinutes(simDuration),minutes=Math.round(elapsed);
+    if(elapsed>0&&!minutes)return '<'+durationUnit(1,'minute');
+    if(minutes<60)return durationUnit(minutes,'minute');
+    const hours=durationUnit(Math.floor(minutes/60),'hour');
+    return minutes%60?hours+' '+durationUnit(minutes%60,'minute'):hours;
+  };
+  appendMetrics($('stat-numbers'),[
+    ['journeys',count(outcome.delivered)],['journeysFailed',count(outcome.failed)],['journeySuccess',percent(outcome.success)],
+    ['waiting',count(waiting)],['onboard',count(onboard)],
+    [waitLabel,showDuration(averageWait)],['avgWaitWeek',showDuration(total?stats.current.waitSeconds/total:null)],['rolling',showRate(stats.rolling)]
+  ]);
+  const line=game.lineStatistics(selected);
+  $('stat-line').hidden=!line;
+  if(line){
+    $('stat-line-name').textContent=strings.lineName+' '+String.fromCharCode(65+selected);
+    appendMetrics($('stat-line-numbers'),[
+      ['deliveredToday',count(line.entry.delivered??0)],['boardedToday',count(line.entry.boarded??0)],
+      ['transfersToday',count(line.entry.transfers??0)],['occupancy',count(line.occupancy*100)+'%'],
+      ['activeTrains',count(line.trains)],['capacity',count(line.capacity)],['stops',count(line.stops)],
+      ['cycle',showDuration(line.cycle)]
+    ]);
+  }
+}
+function renderResults(){
+  const {s,city}=game;
+  const outcome=journeyOutcomes(s.score,s.records.abandoned);
+  $('results-city').textContent=city.name+' · '+strings[s.mode];
+  $('final-score').textContent=s.score.toLocaleString(settings.language);
+  const best=profile.scores[s.city+'/'+s.mode]??s.score;
+  $('final-detail').textContent=strings.survived+' '+(Math.floor(s.time/DAY)+1)+' · '+strings.best+' '+best+
+    ' · '+strings.journeysFailed+' '+count(outcome.failed)+' · '+strings.journeySuccess+' '+percent(outcome.success);
+}
+function exportMap(){
+  view.draw(game,1,{focus:null,noQueues:true});
+  $('map').toBlob(blob=>{
+    if(!blob)return;
+    const url=URL.createObjectURL(blob),link=document.createElement('a');
+    link.href=url;link.download='Headway-'+game.city.name.replaceAll(' ','-')+'.png';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  },'image/png');
+}
+function hud(){
+  if(!game)return;
+  const {s,city}=game;
+  $('hud-city').textContent=city.name;
+  $('hud-mode').textContent=strings[s.mode];
+  const outcome=journeyOutcomes(s.score,s.records.abandoned);
+  $('score').textContent=count(outcome.delivered);
+  $('score-failed').textContent=count(outcome.failed);
+  $('score-success').textContent=percent(outcome.success);
+  $('city-time').textContent=clockLabel(s.time);
+  $('week').textContent='W'+(s.week+1);
+  $('clock').style.setProperty('--turn',(cityHour(s.time)*30).toFixed(1)+'deg');
+  for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(s.paused?0:s.speed)));
+  const selectedLine=game.route(selected);
+  $('cancel-train-move').hidden=screen!=='game'||!game.s.trains.some(t=>t.id===selectedTrain&&t.pending);
+  $('delete-line').hidden=!selectedLine||s.mode==='Extreme';
+  $('station-tool').hidden=s.mode!=='Creative';
+  $('station-tool').setAttribute('aria-pressed',String(armed==='station'));
+  if(screen==='game'&&s.mode!=='Creative'&&!profile.taught){
+    let text='';
+    if(!s.routes.length)text=strings.tips[0];
+    else if(s.tutorial===1&&s.time<58)text=strings.tips[1];
+    if(performance.now()<tipUntil)text=strings.tips[tipIndex]??text;
+    $('hint').textContent=text;
+  }else if(screen==='game'&&armed==='station'){
+    $('hint').textContent=settings.language==='de'?'Form '+(shapePick+1)+' · Pfeiltasten ändern die Form':'Shape '+(shapePick+1)+' · Arrow keys change shape';
+  }else $('hint').textContent='';
+  const qty={loco:s.stock.loco,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
+  const palette=colors(city,document.documentElement.dataset.theme==='light',settings.access);
+  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
+  if(key===hudKey)return;
+  hudKey=key;
+  const routeBar=$('lines');
+  for(let i=0;i<7;i++){
+    let b=routeBar.children[i];
+    if(!b){
+      b=document.createElement('button');b.className='line-button';
+      const span=document.createElement('span');span.textContent=String.fromCharCode(65+i);b.append(span);
+      b.addEventListener('pointerenter',()=>hoverLine=i);
+      b.addEventListener('pointerleave',()=>hoverLine=null);
+      b.onclick=()=>{if(screen!=='game')return;selected=selected===i?null:i;armed=null;uiSound();};
+      routeBar.append(b);
+    }
+    const active=!!game.route(i);
+    b.disabled=i>=s.stock.lines||game.linePending(i);b.dataset.pending=String(game.linePending(i));b.dataset.live=String(active);
+    b.style.setProperty('--line',palette[i]);b.style.setProperty('--line-ink',lineInk(palette[i]));b.setAttribute('aria-pressed',String(selected===i));
+    b.setAttribute('aria-label',strings.routes+' '+String.fromCharCode(65+i));
+    b.title=b.getAttribute('aria-label');
+  }
+  const stock=$('stock');
+  for(const [i,[kind,count]] of Object.entries(Object.entries(qty))){
+    let b=stock.children[i];
+    if(!b){
+      b=document.createElement('button');b.className='stock-item';b.innerHTML=icon(kind)+'<span></span>';
+      if(kind!=='cross'){
+        b.addEventListener('pointerdown',event=>resourceDown(event,kind,b));
+        b.addEventListener('click',event=>{if(event.detail===0&&screen==='game'){armed=armed===kind?null:kind;uiSound();}});
+      }
+      stock.append(b);
+    }
+    if(b.lastElementChild.textContent!==String(count)){
+      b.lastElementChild.textContent=count;
+      b.lastElementChild.animate?.([{opacity:.42},{opacity:1}],{duration:140});
+    }
+    b.dataset.kind=kind;
+    b.dataset.invalid=String(kind==='cross'&&gesture?.remaining<0);
+    b.dataset.tip=stockTip(kind);
+    b.disabled=count<1||kind==='cross';
+    b.title=strings[kind]+' · '+count;
+    b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(armed===kind));
+  }
+}
+
+function tutorial(i){
+  if(profile.taught||i<2)return;
+  tipIndex=i;tipUntil=performance.now()+7600;
+}
+function afterEdit(id,before){
+  const n=game,s=n.s,r=n.route(id);
+  if(r){
+    selected=id;
+    if(s.tutorial===0)s.tutorial=1;
+    if(s.tutorial===1&&r.ids.length>=3){
+      s.tutorial=2;tutorial(2);
+    }
+    if(s.tutorial===2&&s.routes.length>=2){
+      s.tutorial=3;tutorial(3);
+    }
+    if(n.geo.total>before&&!s.crossTip){
+      s.crossTip=true;tutorial(4);
+    }
+  }else if(selected===id)selected=null;
+  save();
+}
+function edit(id,ids,loop,extend=false){
+  const old=game.geo, previous=old.total,error=game.edit(id,ids,loop);
+  if(error){reject(error);return false;}
+  if(!settings.motion)view.trackChange={old,now:game.geo,start:performance.now()};
+  if(extend)uiSound('extend');
+  afterEdit(id,previous);return true;
+}
+function routeAtStation(p){
+  const n=game,r=n.route(selected);
+  if(r?.ids.includes(p.id))return r;
+  return n.s.routes.find(line=>line.ids.includes(p.id));
+}
+function removeStop(p){
+  const r=routeAtStation(p);
+  if(!r)return;
+  const ids=r.ids.filter(id=>id!==p.id);
+  edit(r.id,ids,r.loop&&ids.length>=3);
+}
+function removeRoute(){
+  const r=game?.route(selected);
+  if(r&&screen==='game')edit(r.id,[],false);
+}
+function stationGesture(p,line=null){
+  const n=game,explicitNew=selected!==null&&!n.route(selected);
+  const terminal=r=>!r.loop&&(r.ids[0]===p.id||r.ids.at(-1)===p.id);
+  const route=line!==null?n.route(line):explicitNew?null:n.s.routes.find(r=>r.id===selected&&terminal(r))??n.s.routes.find(terminal);
+  const g={kind:'route',id:route?.id??(explicitNew?selected:n.freeLine()),from:p,at:p,ids:route?.ids.slice()??[p.id],
+    loop:false,original:route,side:route?.ids[0]===p.id?'start':'end',changed:false,preview:null,invalid:null,seen:p.id};
+  return g;
+}
+function updateDraft(g,p){
+  if(!p||g.seen===p.id)return;
+  g.seen=p.id;
+  const prior=g.steps??=[];
+  let ids=g.ids.slice(),loop=g.loop;
+  const backtracked=prior.length&&prior.at(-1).at?.id===p.id;
+  if(backtracked){
+    ({ids,loop}=prior.pop());
+  }else if(g.kind==='insert'){
+    if(g.at?.id===p.id)return;
+    if(g.original.ids.includes(p.id)){
+      if(p.id===g.fromId||p.id===g.toId)return;
+      const skip=shortcutStop(g,p.id);
+      if(skip===null){g.invalid='chooseStop';return;}
+      ids=ids.filter(id=>id!==skip);
+      loop=g.original.loop&&ids.length>=3;
+      g.removing=skip;
+    }else{
+      const index=ids.indexOf(g.at?.id??g.fromId);
+      if(index<0)return;
+      ids.splice(index+1,0,p.id);
+    }
+  }else{
+    const first=g.side==='start',end=first?0:ids.length-1,other=first?ids.length-1:0;
+    const visited=ids.indexOf(p.id);
+    if(visited===end)return;
+    if(loop){
+      if(p.id!==g.at?.id){g.invalid='chooseStop';return;}
+      loop=false;
+    }else if(visited===other&&ids.length>=3&&!g.retract){
+      loop=true;
+    }else if(visited>=0&&g.original?.ids.includes(p.id)){
+      g.retract=true;
+      ids=first?ids.slice(visited):ids.slice(0,visited+1);
+    }else if(visited<0){
+      if(first)ids.unshift(p.id);else ids.push(p.id);
+    }else{
+      g.invalid='chooseStop';return;
+    }
+  }
+  const plan=game.validate(g.id,ids,loop);
+  g.invalid=plan.error??null;
+  g.remaining=plan.remaining;
+  if(plan.geo)g.preview={...plan.geo,routes:plan.routes,line:g.id,invalid:!!plan.error,
+    removing:g.original?.ids.find(id=>!ids.includes(id))};
+  if(plan.error)return;
+  if(!backtracked)prior.push({ids:g.ids,loop:g.loop,at:g.at});
+  g.ids=ids;g.loop=loop;g.at=p;
+  g.changed=loop!==Boolean(g.original?.loop)||ids.join('/')!==(g.original?.ids??[g.from?.id]).join('/');
+  uiSound('contact');
+}
+function outerNeighbor(g,stop){
+  const {ids,loop}=g.original;
+  const i=ids.indexOf(stop);
+  if(i<0||!loop&&(i===0||i===ids.length-1))return null;
+  return stop===g.fromId?ids[(i-1+ids.length)%ids.length]:ids[(i+1)%ids.length];
+}
+function shortcutStop(g,destination){
+  if(g.changed)return null;
+  for(const stop of [g.fromId,g.toId])if(outerNeighbor(g,stop)===destination)return stop;
+  return null;
+}
+function pullOffStop(g,p){
+  if(g.kind!=='insert'||g.changed||g.hover!=null)return null;
+  const radius=g.touch?42:36;
+  const options=[g.fromId,g.toId].filter(id=>outerNeighbor(g,id)!==null)
+    .map(id=>({id,stop:game.s.stations[id]})).sort((a,b)=>dist(g.anchor,a.stop)-dist(g.anchor,b.stop));
+  const nearest=g.detachGrip??options[0];
+  if(!nearest)return null;
+  const anchor=nearest.anchor??g.anchor;
+  if(dist(anchor,nearest.stop)*view.cam.z>radius)return null;
+  const dx=p.x-anchor.x,dy=p.y-anchor.y;
+  const lateral=Math.abs(dx*Math.sin(anchor.angle)-dy*Math.cos(anchor.angle))*view.cam.z;
+  if(lateral<(g.touch?30:24)||dist(p,nearest.stop)<dist(anchor,nearest.stop)+12/view.cam.z)return null;
+  const ids=g.original.ids.filter(id=>id!==nearest.id);
+  const loop=g.original.loop&&ids.length>=3;
+  return {id:nearest.id,ids,loop,plan:game.validate(g.id,ids,loop)};
+}
+function attachGesture(event,g,capture){
+  gesture={...g,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,capture,samples:[]};
+  if(g.kind==='route'&&event.pointerType==='touch'){
+    const current=gesture;
+    current.hold=setTimeout(()=>{
+      if(gesture===current&&!current.changed&&!current.moved){
+        removeStop(current.from);gesture=null;dragPoint=null;
+      }
+    },565);
+  }
+  gesture.client={x:event.clientX,y:event.clientY};
+  gesture.snapLine=g.train?.line??selected;
+  dragPoint=view.world(event.clientX,event.clientY);
+  capture.setPointerCapture(event.pointerId);
+  uiSound('contact');
+}
+function resourceDown(event,kind,button){
+  if(screen!=='game'||event.button!==0||gesture)return;
+  sound.activate();event.preventDefault();
+  attachGesture(event,{kind:'stock',resource:kind,touch:event.pointerType==='touch'},button);
+}
+function resourceKind(g){
+  return g.kind==='stock'?g.resource:g.kind==='coach'?'car':'loco';
+}
+function validSource(g){
+  if(g?.kind!=='train'&&g?.kind!=='coach')return true;
+  return game.s.mode!=='Extreme'&&game.s.trains.includes(g.train)&&!g.train.retiring&&
+    !g.train.pending&&!g.train.carMove&&(g.kind!=='coach'||g.train.coaches.includes(g.coach));
+}
+function targetFor(kind,p,g=null,track=null){
+  if(!p||!validSource(g))return null;
+  if(kind==='hub')return view.stationHit(game,p,26);
+  const hit=track??snapTrack(view,game,p,{touch:g?.touch,line:g?.snapLine??selected,coach:kind==='car'});
+  if(kind==='car')return snapCoach(view,game,p,hit,g?.train,g?.touch);
+  if(kind!=='loco'||!hit)return null;
+  const reverse=g?.direction?.line===hit.line&&g.direction.reverse;
+  const from=reverse?hit.to:hit.from,to=reverse?hit.from:hit.to;
+  const train=g?.kind==='train'?g.train:null;
+  const fraction=game.placement(hit.line,from,to,reverse?1-hit.fraction:hit.fraction,train);
+  if(fraction==null)return null;
+  const path=game.geo.lines.get(hit.line)?.get(from+':'+to);
+  if(!path)return null;
+  return {...hit,from,to,fraction,point:atDistance(path,fraction*path.length)};
+}
+function resourceDrop(g,p){
+  if(!validSource(g))return null;
+  if(g.kind!=='stock'&&inInventory(g.client,$('stock-dock').getBoundingClientRect(),g.touch))
+    return {storage:true};
+  return targetFor(resourceKind(g),p,g);
+}
+function applyStock(kind,p,g=null,hit=targetFor(kind,p,g)){
+  const success=hit&&(kind==='loco'?game.addTrain(hit.line,hit.from,hit.to,hit.fraction,true):game.upgrade(kind,hit));
+  if(!success){reject('tryDrop');return;}
+  if(kind==='car')uiSound('car');
+  if(kind==='loco'&&game.s.tutorial===3){game.s.tutorial=4;tutorial(4);}
+  armed=null;save();
+}
+function placeStation(p){
+  if(!game.stationLocation(p)){reject('land');return;}
+  game.addStation(Math.round(p.x),Math.round(p.y),shapePick);
+  game.events.push({type:'station',station:game.s.stations.length-1,shape:shapePick});
+  save();
+}
+$('map').tabIndex=0;
+const canvas=$('map');
+function pinchMeasure(){
+  const [a,b]=[...touches.values()];
+  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,gap:Math.max(4,dist(a,b))};
+}
+function beginPinch(){
+  cancelDrag(false);
+  const mid=pinchMeasure();
+  cameraGesture={kind:'pinch',previous:mid};
+}
+canvas.addEventListener('pointerdown',event=>{
+  if(screen!=='game')return;
+  if(event.pointerType==='touch'){
+    touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if(touches.size>=2){
+      canvas.setPointerCapture(event.pointerId);
+      beginPinch();return;
+    }
+  }
+  if(gesture||cameraGesture)return;
+  if(event.button===1||event.button===0&&event.shiftKey){
+    event.preventDefault();
+    cameraGesture={kind:'pan',pointer:event.pointerId,x:event.clientX,y:event.clientY};
+    canvas.setPointerCapture(event.pointerId);return;
+  }
+  if(event.button!==0)return;
+  sound.activate();
+  const touch=event.pointerType==='touch';
+  const p=view.world(event.clientX,event.clientY);
+  if(armed==='station'){placeStation(p);return;}
+  if(armed){applyStock(armed,p,{touch});return;}
+  const arrow=view.directionHit(game,p,selectedTrain,touch?22:14);
+  if(arrow&&game.reverseTrain(arrow)){uiSound('confirm');save();return;}
+  const endpoint=view.endpointHit(game,p,touch?22:13);
+  const station=view.stationHit(game,p,touch?33:21);
+  const hit=view.vehicleHit(game,p,touch?27:17);
+  const track=view.trackHit(game,p,touch?22:12);
+  if(event.altKey&&station){removeStop(station);return;}
+  if(endpoint&&(!station||dist(p,station)*view.cam.z>12)&&!hit){
+    attachGesture(event,{...stationGesture(game.s.stations[endpoint.stop],endpoint.line),touch},canvas);
+  }else if(hit&&(!station||hit.gap<8||dist(station,p)*view.cam.z>11)){
+    const carriage=hit.coach&&(!hit.lead||event.altKey)&&game.s.mode!=='Extreme';
+    attachGesture(event,{kind:carriage?'coach':'train',...hit,touch},canvas);
+  }else if(station){
+    const g=stationGesture(station);
+    if(g.id==null){reject('noSlots');return;}
+    attachGesture(event,{...g,touch},canvas);
+  }else if(track){
+    const route=game.route(track.line);
+    attachGesture(event,{kind:'insert',id:route.id,original:route,fromId:track.from,toId:track.to,
+      at:null,anchor:track.point,ids:route.ids.slice(),loop:route.loop,touch},canvas);
+  }else{
+    selected=null;selectedTrain=null;
+    if(!touch)canvas.focus({preventScroll:true});
+  }
+});
+canvas.addEventListener('contextmenu',event=>{
+  if(screen!=='game')return;
+  event.preventDefault();
+  const station=view.stationHit(game,view.world(event.clientX,event.clientY));
+  if(station)removeStop(station);
+});
+canvas.addEventListener('wheel',event=>{
+  if(screen!=='game')return;
+  event.preventDefault();
+  view.zoomAt(event.clientX,event.clientY,Math.exp(clamp(-event.deltaY*(event.deltaMode===1?.036:.0027),-.5,.5)));
+},{passive:false});
+function dragMove(event){
+  if(touches.has(event.pointerId))touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if(cameraGesture?.kind==='pinch'){
+    if(touches.size<2)return;
+    const now=pinchMeasure(),old=cameraGesture.previous;
+    view.pan(now.x-old.x,now.y-old.y);
+    view.zoomAt(now.x,now.y,now.gap/old.gap);
+    cameraGesture.previous=now;
+    return;
+  }
+  if(cameraGesture?.kind==='pan'&&event.pointerId===cameraGesture.pointer){
+    view.pan(event.clientX-cameraGesture.x,event.clientY-cameraGesture.y);
+    cameraGesture.x=event.clientX;cameraGesture.y=event.clientY;
+    return;
+  }
+  const g=gesture;
+  if(!g||event.pointerId!==g.pointer||screen!=='game'){
+    if(event.pointerType==='mouse'&&screen==='game'&&event.target===canvas){
+      canvas.style.cursor=view.trackHit(game,view.world(event.clientX,event.clientY),10)?'grab':'';
+    }
+    return;
+  }
+  g.client={x:event.clientX,y:event.clientY};
+  if(Math.hypot(event.clientX-g.startX,event.clientY-g.startY)>(g.touch?8:4)){
+    g.moved=true;clearTimeout(g.hold);
+  }
+  if(!g.moved)return;
+  const samples=[...(event.getCoalescedEvents?.()??[])];
+  const last=samples.at(-1);
+  if(!last||last.clientX!==event.clientX||last.clientY!==event.clientY)samples.push(event);
+  for(const sample of samples){
+    const p=view.world(sample.clientX,sample.clientY), previous=dragPoint??p;
+    const time=sample.timeStamp??performance.now();
+    g.samples=g.samples.filter(s=>time-s.time<160);
+    g.samples.push({...p,time});
+    dragPoint=p;
+    if(g.kind==='train'||g.kind==='coach'||g.kind==='stock'&&['loco','car'].includes(g.resource)){
+      const kind=resourceKind(g);
+      const hit=snapTrack(view,game,p,{touch:g.touch,line:g.snapLine,coach:kind==='car'});
+      if(hit)g.snapLine=hit.line;
+      else g.snapLine=null;
+      if(hit&&kind==='loco'){
+        const origin=g.samples[0],dx=p.x-origin.x,dy=p.y-origin.y;
+        const projection=dx*Math.cos(hit.point.angle)+dy*Math.sin(hit.point.angle);
+        const moved=dist(p,previous)*view.cam.z>.55;
+        if(moved&&Math.abs(projection)*view.cam.z>6){
+          g.direction={line:hit.line,reverse:projection<0};
+        }else if(g.direction?.line!==hit.line){
+          g.direction={line:hit.line,reverse:g.direction===undefined&&g.kind==='train'&&g.train.line===hit.line&&g.train.dir<0};
+        }
+      }
+    }
+    if(g.kind!=='route'&&g.kind!=='insert')continue;
+    const held=game.s.stations[g.hover];
+    if(held&&dist(p,held)*view.cam.z<(g.touch?42:30)){g.unhook=null;continue;}
+    g.hover=null;g.seen=null;
+    for(const found of view.stationsAlong(game,previous,p,g.touch?28:20,g.at?.id)){
+      if(found.id===g.from?.id&&!g.changed)continue;
+      updateDraft(g,found);
+    }
+    const near=view.stationHit(game,p,g.touch?28:20);
+    if(near){
+      if(g.kind==='insert'&&!g.changed&&(near.id===g.fromId||near.id===g.toId)&&outerNeighbor(g,near.id)!==null){
+        const path=game.geo.lines.get(g.id).get(g.fromId+':'+g.toId);
+        const along=near.id===g.fromId?8:Math.max(0,path.length-8);
+        g.detachGrip={id:near.id,stop:near,anchor:atDistance(path,along)};
+      }
+      g.hover=near.id;updateDraft(g,near);
+    }else if(g.invalid){
+      g.invalid=null;g.remaining=null;
+      g.preview=g.changed?validPreview(g):null;
+    }
+    if(g.kind==='insert')g.unhook=pullOffStop(g,p);
+  }
+}
+function validPreview(g){
+  const plan=game.validate(g.id,g.ids,g.loop);
+  return plan.geo?{...plan.geo,routes:plan.routes,line:g.id}:null;
+}
+function dragEnd(event){
+  touches.delete(event.pointerId);
+  if(cameraGesture?.kind==='pinch'){
+    if(!touches.size)cameraGesture=null;
+    return;
+  }
+  if(cameraGesture?.pointer===event.pointerId){
+    cameraGesture=null;return;
+  }
+  const g=gesture;
+  if(!g||event.pointerId!==g.pointer)return;
+  if(event.type==='pointerup')dragMove(event);
+  const p=dragPoint;
+  const drop=g.moved&&event.type==='pointerup'&&['stock','train','coach'].includes(g.kind)?resourceDrop(g,p):null;
+  clearTimeout(g.hold);gesture=null;dragPoint=null;
+  $('stock-dock').classList.remove('inventory-drop');
+  if(g.capture.hasPointerCapture?.(event.pointerId))g.capture.releasePointerCapture(event.pointerId);
+  if(event.type!=='pointerup'||screen!=='game')return;
+  if(g.kind==='stock'){
+    if(g.moved)applyStock(g.resource,p,g,drop);
+    else{
+      armed=armed===g.resource?null:g.resource;
+      if(g.touch)say(stockTip(g.resource));
+    }
+  }else if(g.kind==='coach'&&g.moved){
+    if(drop&&game.moveCoach(g.train,g.coach,drop.storage?null:drop)){uiSound('car');save();}
+    else reject('tryDrop');
+  }else if(g.kind==='train'&&g.moved){
+    if(drop&&game.moveTrain(g.train,drop)){
+      selectedTrain=g.train.id;save();
+    }else reject('tryDrop');
+  }else if(g.kind==='coach'||g.kind==='train'){
+    selectedTrain=g.train.id;selected=g.train.line;
+  }else if(g.unhook){
+    const {plan,ids,loop}=g.unhook;
+    if(plan.error)reject(plan.error);else edit(g.id,ids,loop,true);
+  }else if(g.invalid){
+    reject(g.invalid);
+  }else if(g.changed){
+    edit(g.id,g.ids,g.loop,!!g.original);
+  }else if(g.kind==='insert'||g.original){
+    selected=g.id;
+  }
+}
+window.addEventListener('pointermove',dragMove);
+window.addEventListener('pointerup',dragEnd);
+window.addEventListener('pointercancel',dragEnd);
+window.addEventListener('lostpointercapture',event=>{
+  if(gesture?.pointer===event.pointerId)cancelDrag();
+});
+window.addEventListener('resize',()=>cancelDrag());
+window.addEventListener('blur',()=>{simulationClock.reset(performance.now());cancelDrag();});
+function cancelDrag(resetPointers=true){
+  const previous=gesture;
+  clearTimeout(previous?.hold);
+  gesture=null;dragPoint=null;armed=null;keyboardStop=null;cameraGesture=null;
+  $('stock-dock').classList.remove('inventory-drop');
+  if(resetPointers)touches.clear();
+  if(previous?.capture?.hasPointerCapture?.(previous.pointer))previous.capture.releasePointerCapture(previous.pointer);
+}
+function stockTip(kind){
+  return strings.stockTips?.[kind]??strings[kind];
+}
+function mapOptions(){
+  const g=gesture;
+  let hoverStation=keyboardStop,track=null,ghost=null,preview=null,resourceTarget=null;
+  if(g&&(g.kind==='insert'||g.kind==='route')&&g.moved){
+    preview=g.preview??null;hoverStation=preview?.removing??g.hover??keyboardStop;
+    const target=g.hover!=null?game.s.stations[g.hover]:dragPoint&&{x:dragPoint.x,y:dragPoint.y-(g.touch?9/view.cam.z:0)};
+    if(g.unhook?.plan.geo){
+      const {id,plan}=g.unhook;
+      preview={...plan.geo,routes:plan.routes,line:g.id,invalid:!!plan.error,removing:id};
+      hoverStation=id;
+    }else if(target&&g.kind==='insert'&&(g.hover==null||g.invalid)){
+      const a=g.at??game.s.stations[g.fromId],b=game.s.stations[g.toId];
+      ghost=previewLink(a,target,b);
+    }else if(target&&g.at&&!g.loop&&(g.hover===null||g.invalid||!preview)){
+      ghost=previewLink(g.at,target);
+    }
+  }
+  if(g&&dragPoint&&g.moved&&['stock','train','coach'].includes(g.kind)){
+    const kind=resourceKind(g),drop=resourceDrop(g,dragPoint);
+    $('stock-dock').classList.toggle('inventory-drop',!!drop?.storage);
+    if(drop?.storage)return {focus:hoverLine??selected,selectedTrain};
+    resourceTarget=drop;
+    if(kind==='loco')track=resourceTarget;
+    if(kind==='hub')hoverStation=resourceTarget?.id;
+    return {focus:hoverLine??selected,hoverStation,track,resource:kind,resourceTarget,dragPoint,
+      selectedTrain,trainGhost:g.kind==='train'?g.train:null,
+      dragAngle:g.samples.length>1?Math.atan2(g.samples.at(-1).y-g.samples[0].y,g.samples.at(-1).x-g.samples[0].x):0};
+  }
+  return {focus:hoverLine??selected,hoverStation,track,ghost,ghostLine:g?.id,preview,invalid:g?.invalid,selectedTrain,
+    suggested:armed==='loco'&&selected!==null?game.serviceGap(selected):null};
+}
+function pauseMenu(){
+  if(!game)return;
+  pausedBeforeMenu=game.s.paused;show('pause');uiSound();
+}
+function speed(value){
+  if(!game||screen!=='game')return;
+  const now=performance.now();
+  // Close the previous speed segment at the click, not at the next frame.
+  if(value!==0&&!game.s.paused&&!document.hidden)simulationClock.account(now,simRate(game.s.speed));
+  else simulationClock.reset(now);
+  if(value===0)game.s.paused=!game.s.paused;
+  else{game.s.paused=false;game.s.speed=simRate(value);}
+  uiSound();save();
+}
+for(const button of all('[data-speed]'))button.onclick=()=>speed(Number(button.dataset.speed));
+$('pause-menu').onclick=pauseMenu;
+$('delete-line').onclick=removeRoute;
+$('camera-reset').onclick=()=>{view.manual=false;uiSound();};
+$('score-toggle').onclick=()=>{if(screen==='game')show('statistics');};
+$('stats-close').onclick=()=>show('game');
+$('cancel-train-move').onclick=()=>{
+  const train=game?.s.trains.find(t=>t.id===selectedTrain);
+  if(game?.cancelTrainMove(train)){uiSound();save();}
+};
+const picker=document.createElement('select');
+picker.id='shape-picker';picker.hidden=true;picker.setAttribute('aria-label','Station shape');
+for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⬡'].entries()){
+  const option=document.createElement('option');option.value=i;option.textContent=mark;picker.append(option);
+}
+picker.onchange=()=>{shapePick=Number(picker.value);};
+$('stock-dock').append(picker);
+$('station-tool').onclick=()=>{
+  armed=armed==='station'?null:'station';picker.hidden=armed!=='station';uiSound();
+};
+$('atlas-open').onclick=()=>{progress();modePick=profile.modePick??'Standard';show('atlas');uiSound();};
+$('daily').onclick=()=>{modePick='Daily';show('atlas');uiSound();};
+$('start').onclick=()=>begin(cityPick,modePick);
+$('resume').onclick=()=>{show(game.s.failed!==null?'results':game.s.reward?'reward':'game');uiSound();};
+$('continue').onclick=()=>{game.s.paused=pausedBeforeMenu;show('game');uiSound();};
+$('pause-home').onclick=()=>{progress();save();show('home');uiSound();};
+$('settings-open').onclick=()=>{returnScreen='home';show('settings');uiSound();};
+$('pause-settings').onclick=()=>{returnScreen='pause';show('settings');uiSound();};
+$('help-open').onclick=()=>{show('help');uiSound();};
+$('retry').onclick=()=>begin(game.s.city,game.s.mode,false,game.s.mode==='Daily'?game.s.seed:null,game.s.challenge,game.s.challengeRules??1);
+$('freeplay').onclick=()=>{
+  game.s.mode='Endless';game.s.failed=null;game.s.paused=false;
+  for(const p of game.s.stations)p.crowd=Math.min(p.crowd,game.city.limit*.85);
+  show('game');uiSound('confirm');save();
+};
+$('results-home').onclick=()=>{show('home');uiSound();};
+$('export').onclick=exportMap;
+function back(){
+  if(screen==='pause')$('continue').click();
+  else if(screen==='settings')show(returnScreen);
+  else if(screen==='help')show('pause');
+  else if(screen==='statistics')show('game');
+  else if(screen==='atlas')show('home');
+  else if(screen==='results')show('home');
+  uiSound();
+}
+for(const button of all('[data-back]'))button.onclick=back;
+$('fullscreen').onclick=async()=>{
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+    uiSound('confirm');
+  }catch{reject('fsFail');}
+};
+$('reset-tutorial').onclick=()=>{
+  profile.taught=false;
+  if(game){game.s.tutorial=0;game.s.crossTip=false;game.s.crowdTip=false;}
+  save();say('resetDone');
+};
+for(const id of Object.keys(settings)){
+  const el=$(id);
+  if(!el)continue;
+  el.addEventListener('input',()=>{
+    settings[id]=el.type==='checkbox'?el.checked:el.type==='range'?Number(el.value):el.value;
+    if(id==='language')translate();
+    if(id==='resolution')view.dprLimit=null;
+    if(['theme','access','motion','resolution'].includes(id))theme();
+    sound.apply();
+  });
+  el.addEventListener('change',save);
+}
+systemTheme.addEventListener('change',theme);
+document.addEventListener('pointerdown',()=>sound.activate(),{passive:true});
+document.addEventListener('keydown',event=>{
+  sound.activate();
+  if(event.key==='Escape'){
+    if(gesture||armed){cancelDrag();return;}
+    if(screen==='game'){
+      const train=game.s.trains.find(t=>t.id===selectedTrain);
+      if(game.cancelTrainMove(train)){uiSound();save();}
+      else pauseMenu();
+    }else back();
+    return;
+  }
+  if(screen!=='game'||event.metaKey||event.ctrlKey||['INPUT','SELECT'].includes(document.activeElement.tagName))return;
+  const key=event.key;
+  if(key===' '&&document.activeElement.tagName!=='BUTTON'){event.preventDefault();speed(0);}
+  if(['1','2','4'].includes(key))speed(Number(key));
+  if(key.toLowerCase()==='r'&&selectedTrain!==null){
+    const train=game.s.trains.find(t=>t.id===selectedTrain);
+    if(game.reverseTrain(train))save();
+  }
+  if(key==='0')view.manual=false;
+  if(key==='Delete'||key==='Backspace'){event.preventDefault();removeRoute();}
+  if(key.startsWith('Arrow')&&document.activeElement===$('map')){
+    event.preventDefault();
+    const d=key==='ArrowLeft'||key==='ArrowUp'?-1:1;
+    if(armed==='station'){
+      shapePick=(shapePick+d+SHAPES.length)%SHAPES.length;picker.value=shapePick;
+      return;
+    }
+    const length=game.s.stations.length;
+    keyboardStop=keyboardStop===null?0:(keyboardStop+d+length)%length;
+    if(gesture?.keyboard)updateDraft(gesture,game.s.stations[keyboardStop]);
+  }
+  if(key==='Enter'&&document.activeElement===$('map')&&keyboardStop!==null){
+    const p=game.s.stations[keyboardStop];
+    if(armed)applyStock(armed,p);
+    else if(gesture?.keyboard){
+      const g=gesture;gesture=null;
+      if(g.invalid)reject(g.invalid);else if(g.changed)edit(g.id,g.ids,g.loop,!!g.original);
+    }else{
+      const g=stationGesture(p);
+      if(g.id==null)reject('noSlots');else gesture={...g,keyboard:true,hover:p.id};
+    }
+  }
+});
+
+function loop(now){
+  const dt=clamp((now-lastFrame)/1000,0,.09);lastFrame=now;
+  const live=screen==='game'&&game;
+  if(live&&!document.hidden&&dt>0&&dt<.05){
+    frameAverage=frameAverage*.981+dt*19;
+    if(++framesSeen%120===0&&frameAverage>21&&view.dpr>1.45&&settings.resolution==='auto'){
+      view.dprLimit=Math.max(1.45,view.dpr-.3);
+    }
+  }
+  const n=game&&['game','reward','pause','results','failure','statistics','help'].includes(screen)?game:demo;
+  let playing=Boolean(live&&!n.s.paused&&!document.hidden&&!n.s.reward&&n.s.failed===null);
+  const attract=n===demo&&screen==='home'&&!settings.motion&&!document.hidden;
+  const alpha=simulationClock.frame(now,attract?1:playing?simRate(n.s.speed):0,step=>{
+    n.tick(step);
+    return !n.s.reward&&n.s.failed===null;
+  });
+  if(n.s.reward||n.s.failed!==null)playing=false;
+  if(n===game){
+    for(const action of n.events.splice(0)){
+      const p=n.s.stations[action.station];
+      if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
+      if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
+      sound.event(action,n.city);view.event(n,action);
+      if(action.type==='week'){show('reward');save();}
+      if(action.type==='failure'){
+        progress();show('failure');save();
+        transitionTimer=setTimeout(()=>{if(screen==='failure')show('results');},settings.motion?30:1020);
+      }
+    }
+    if(live){
+      if(!n.s.crowdTip&&n.s.stations.some(p=>p.crowd>2)){
+        n.s.crowdTip=true;tutorial(5);
+        if(n.s.tutorial>=4)setTimeout(()=>{if(game===n&&!profile.taught){profile.taught=true;save();}},8200);
+      }
+      saveClock+=dt;
+      if(saveClock>3.5){saveClock=0;progress();saveInIdle();}
+    }
+    if(screen!=='help'&&now-lastHud>=40){hud();lastHud=now;}
+  }else if(demo.events.length)demo.events.length=0;
+  if(['home','game','pause','reward','results','failure','statistics','help'].includes(screen)){
+    view.frame(n,dt,Boolean(gesture||cameraGesture),n===demo?'home':'game');
+    if(screen==='failure'&&!settings.motion){
+      const p=game.s.stations[game.s.failed];
+      view.cam.x+=(p.x-view.cam.x)*dt*1.7;view.cam.y+=(p.y-view.cam.y)*dt*1.7;
+    }
+    const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||
+      now-view.themeStart<230||now-(view.trackChange?.start??-Infinity)<220||screen==='failure';
+    const stamp=[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
+      selected,hoverLine,selectedTrain,keyboardStop,armed,n.geo,settings.access,settings.motion,game?.s.paused,
+      n.s.trains.map(t=>t.id+':'+t.distance+':'+t.cars+':'+t.dir+':'+t.pending?.line+':'+t.carMove?.coach).join(',')];
+    if(activeDraw||!view.drawStamp||stamp.some((value,i)=>value!==view.drawStamp[i])){
+      view.draw(n,playing||attract?alpha:1,screen==='game'?mapOptions():{noQueues:n===demo});
+      view.drawStamp=stamp;
+    }
+  }
+  if(screen==='atlas'&&atlasPreview){
+    const w=previewView.w,h=previewView.h;
+    previewView.resize();
+    if(w!==previewView.w||h!==previewView.h){
+      previewView.frame(atlasPreview,0,false,'preview',true);previewView.draw(atlasPreview,1,{noQueues:true});
+    }
+  }
+  $('camera-reset').hidden=screen!=='game'||!view.manual;
+  if(screen==='game')picker.hidden=armed!=='station';else picker.hidden=true;
+  sound.update(n,playing,view.cam);
+  requestAnimationFrame(loop);
+}
+document.addEventListener('visibilitychange',()=>{
+  simulationClock.reset(performance.now());
+  if(document.hidden){cancelDrag();sound.ctx?.suspend().catch(()=>{});save();}
+  else if(sound.ctx)sound.activate();
+});
+window.addEventListener('pagehide',save);
+window.addEventListener('pageshow',event=>{
+  if(event.persisted)simulationClock.reset(performance.now());
+});
+for(const el of all('[data-icon]'))el.innerHTML=icon(el.dataset.icon);
+if(debugging){
+  const panel=$('balance-panel'),controls=$('balance-fields');
+  panel.hidden=false;
+  for(const [key,name,min,max,step] of [
+    ['demand','Demand',.35,2.4,.05],['patience','Patience',.25,2.5,.05],
+    ['firstSpawn','First station (s)',12,90,1],['seats','Locomotive capacity',.5,2,.1],
+    ['grace','Crowding window',.35,2.3,.05],['speed','Train speed',.45,1.9,.05]
+  ]){
+    const row=document.createElement('label'),slider=document.createElement('input'),value=document.createElement('output');
+    row.append(name,slider,value);controls.append(row);
+    slider.type='range';slider.min=min;slider.max=max;slider.step=step;
+    slider.value=BALANCE[key];value.textContent=slider.value;
+    slider.oninput=()=>{balanceOverrides[key]=Number(slider.value);value.textContent=slider.value;};
+  }
+  $('balance-apply').onclick=()=>{
+    if(!game||game.s.mode==='Daily')return;
+    if('firstSpawn' in balanceOverrides&&game.s.stations.length===3){
+      game.s.spawnAt=Math.max(game.s.time+.5,balanceOverrides.firstSpawn);
+    }
+    const safe={...balanceOverrides};
+    if(game.s.trains.length)delete safe.seats;
+    game=new Network(game.s.city,game.s.mode,game.s.seed,game.s,{...game.s.balance,...safe});
+    game.dirty=true;save();
+  };
+  $('balance-default').onclick=()=>{
+    balanceOverrides=Object.fromEntries(['demand','patience','firstSpawn','seats','grace','speed'].map(key=>[key,BALANCE[key]]));
+    const sliders=controls.querySelectorAll('input');
+    sliders.forEach((slider,i)=>{slider.value=Object.values(balanceOverrides)[i];slider.oninput();});
+    $('balance-apply').click();
+  };
+  $('balance-copy').onclick=()=>navigator.clipboard.writeText(JSON.stringify(balanceOverrides,null,2));
+}
+translate();theme();show('home');
+view.frame(demo,0,false,'home',true);
+requestAnimationFrame(loop);

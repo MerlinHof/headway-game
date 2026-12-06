@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import {Network,DAY,STEP} from '../../src/network.mjs';
+import {cityHour} from '../../src/daylight.mjs';
+import {ridershipAt,ridershipAtHour} from '../../src/commute.mjs';
+
+const near=(a,b,tolerance=1e-8)=>Math.abs(a-b)<=tolerance;
+assert(near(cityHour(0),8)&&near(cityHour(90),8),'clock and commute cycle agree');
+assert(DAY===20,'operating-day calendar and upgrade pacing remain independent');
+assert(near(ridershipAtHour(0),ridershipAtHour(24))&&
+       near(ridershipAtHour(-.001),ridershipAtHour(.001),.00001),'no jump at midnight');
+const points=Array.from({length:1440},(_,i)=>ridershipAtHour(i/60));
+assert(near(points.reduce((sum,p)=>sum+p,0)/points.length,1,.00001),'daylong average remains one');
+assert(ridershipAtHour(8)>1.30&&ridershipAtHour(17.5)>1.33,'two rush-hour peaks');
+assert(ridershipAtHour(3)<.60&&ridershipAtHour(12)>1,'quieter overnight with a useful midday baseline');
+assert(Math.max(...points)<1.45&&Math.min(...points)>.53,'avoid exaggerated peaks or dead stops');
+assert(points.every((n,i)=>near(n,points[(i+1)%points.length],.009)),'commute changes gradually');
+assert(ridershipAt(0)>1 && ridershipAt(0)<1.14,'opening rush is gently eased in');
+assert(near(ridershipAt(90),ridershipAtHour(8)),'following cycles use the full profile');
+
+function atHour(hour){
+  return 90*4+((hour-8+24)%24)/24*90;
+}
+function countTrips(hour){
+  let count=0;
+  for(let seed=1;seed<=12;seed++){
+    // Isolate normal trip generation while keeping the actual gameplay tick.
+    const n=new Network(0,'Creative',seed*723);
+    n.s.time=atHour(hour)-4;
+    for(const station of n.s.stations)station.demand=.2+((seed*19+station.id*31)%120)*.1;
+    const before=n.s.records.generated;
+    for(let i=0;i<480;i++)n.tick(STEP);
+    count+=n.s.records.generated-before;
+  }
+  return count;
+}
+
+const overnight=countTrips(3),morning=countTrips(8),evening=countTrips(17.5);
+assert(overnight>0 && morning>1.2*overnight && evening>1.2*overnight,
+       'trips continue overnight but both rushes are substantially busier');
+const original=new Network(0,'Creative',17);
+original.s.time=atHour(10);
+const snapshot=JSON.parse(JSON.stringify(original.s));
+const resumed=new Network(0,'Creative',17,snapshot);
+const initial=resumed.s.stations[0].demand;
+resumed.tick(STEP);
+assert(near(initial-resumed.s.stations[0].demand,STEP*ridershipAt(resumed.s.time)),
+       'existing save retains its fractional demand timer and advances gradually');
+resumed.s.paused=true;
+const waiting=resumed.s.stations[0].demand;
+resumed.tick(10);
+assert(resumed.s.stations[0].demand===waiting,'pausing does not consume any demand time');
+console.log(`PASS gradual averaged commute, saved timers, and gameplay trips overnight ${overnight} vs AM ${morning} / PM ${evening}.`);
