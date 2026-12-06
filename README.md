@@ -6,7 +6,7 @@
 
 Draw a railway across the river. Give the busiest line another carriage. Try to get everyone home before the evening rush catches up with you.
 
-[**Download Headway**](https://github.com/MerlinHof/Headway/archive/refs/heads/main.zip) · [How to play](#how-to-play) · [Gameplay gallery](#gameplay-gallery) · [Modes](#modes)
+[**Download Headway**](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) · [How to play](#how-to-play) · [Gameplay gallery](#gameplay-gallery) · [Modes](#modes)
 
 <br>
 
@@ -18,7 +18,7 @@ Draw a railway across the river. Give the busiest line another carriage. Try to 
 
 ## Play
 
-1. [Download the ZIP](https://github.com/MerlinHof/Headway/archive/refs/heads/main.zip) and unzip it.
+1. [Download the ZIP](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) and unzip it.
 2. Double-click **`index.html`** at the top of the extracted folder. Keep the `game/` folder next to it.
 
 No install, terminal, or internet connection is needed. Progress saves in the browser when local storage is available. Reopen the same file in the same browser to continue.
