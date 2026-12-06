@@ -376,12 +376,33 @@ function offset(pts,amount){
     return point(p.x+m*(a.x+b.x),p.y+m*(a.y+b.y));
   });
 }
-function pathOf(pts){
+function pathOf(pts,smooth=true){
   const points=[pts[0]];
   for(let i=1;i<pts.length-1;i++){
-    const a=pts[i-1],p=pts[i],b=pts[i+1],r=Math.min(9,dist(a,p)*.33,dist(p,b)*.33);
-    const before=point(mix(p.x,a.x,r/dist(a,p)),mix(p.y,a.y,r/dist(a,p)));
-    const after=point(mix(p.x,b.x,r/dist(p,b)),mix(p.y,b.y,r/dist(p,b)));
+    const a=pts[i-1],p=pts[i],b=pts[i+1];
+    const incoming=heading(a,p),outgoing=heading(p,b);
+    const turn=Math.atan2(Math.sin(outgoing-incoming),Math.cos(outgoing-incoming));
+    const abs=Math.abs(turn),lenIn=dist(a,p),lenOut=dist(p,b);
+    if(abs<.001){points.push(p);continue;}
+    if(smooth&&abs<Math.PI*.93){
+      // A true circular fillet keeps curvature uniform and matches both
+      // tangents. Use more of the available run than the old 9-unit nib.
+      // The .42 cap leaves room for a second fillet at the other end.
+      const tangent=Math.tan(abs/2);
+      const cut=Math.min(34,58*tangent,lenIn*.42,lenOut*.42);
+      const start=point(p.x-Math.cos(incoming)*cut,p.y-Math.sin(incoming)*cut);
+      const radius=cut/tangent;
+      const count=Math.max(4,Math.ceil(abs/.065),Math.ceil(radius*abs/4));
+      for(let j=0;j<=count;j++){
+        const step=turn*j/count,mid=incoming+step/2;
+        const chord=2*radius*Math.sin(Math.abs(step)/2);
+        points.push(point(start.x+Math.cos(mid)*chord,start.y+Math.sin(mid)*chord));
+      }
+      continue;
+    }
+    const r=Math.min(9,lenIn*.33,lenOut*.33);
+    const before=point(mix(p.x,a.x,r/lenIn),mix(p.y,a.y,r/lenIn));
+    const after=point(mix(p.x,b.x,r/lenOut),mix(p.y,b.y,r/lenOut));
     points.push(before);
     for(let j=1;j<=4;j++){
       const t=j/4,u=1-t;
@@ -601,7 +622,9 @@ function parallelPath(path,others){
   if(!neighbors.length||path.length<30)return path;
   const marks=[...new Set([...path.lengths,...Array.from({length:Math.ceil(path.length/7)},(_,i)=>i*7)])].sort((a,b)=>a-b);
   const projections=marks.map(s=>{
-    const p=atDistance(path,s),sin=Math.sin(p.angle),cos=Math.cos(p.angle),occupied=[];
+    const p=atDistance(path,s);
+    const angle=heading(atDistance(path,s-4),atDistance(path,s+4));
+    const sin=Math.sin(angle),cos=Math.cos(angle),occupied=[];
     for(const other of neighbors){
       const [x0,x1,y0,y1]=other.bounds;
       if(p.x<x0-52||p.x>x1+52||p.y<y0-52||p.y>y1+52)continue;
@@ -708,7 +731,7 @@ function buildTrack(plan,legs,loop,smooth){
     const core=pts.slice();
     if(entry)core[0]=entry.in.at(-1);
     if(exit)core[core.length-1]=exit.out[0];
-    const path={...measuredPath([...(entry?.in.slice(0,-1)??[]),...pathOf(cleanTrack(core)).points,...(exit?.out.slice(1)??[])]),from,to};
+    const path={...measuredPath([...(entry?.in.slice(0,-1)??[]),...pathOf(cleanTrack(core),smooth).points,...(exit?.out.slice(1)??[])]),from,to};
     path.bounds=pathBounds(path);
     return path;
   });
@@ -809,7 +832,7 @@ function geometry(city,stations,routes,style='smooth',previous=null){
         canonical.set(key,variants.flatMap((variant,index)=>{
           if(!variant)return [];
           const pts=cleanTrack(variant);
-          const path=pathOf(pts),spans=waterSpans(city,path);
+          const path=pathOf(pts,style==='smooth'),spans=waterSpans(city,path);
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
           const cost=classic?used*10+Number(collision)*5+(index===0?0:1):
@@ -824,7 +847,7 @@ function geometry(city,stations,routes,style='smooth',previous=null){
       return eligible.map(option=>{
         const pts=offset(option.pts,lane);
         const directed=a>b?pts.slice().reverse():pts;
-        const path={...pathOf(directed),from:a,to:b};
+        const path={...pathOf(directed,style==='smooth'),from:a,to:b};
         path.bounds=pathBounds(path);
         const overlap=classic||group.ids.length>1?0:overlapCost(path,rendered,stations);
         const stability=old!=null&&old!==option.index?7:0;
@@ -1893,37 +1916,63 @@ return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance
 
 // camera.mjs
 __headwayModules["camera.mjs"] = (() => {
-// The geographic art closes water polygons well beyond the playable area.
-// Keep their artificial closures outside the canvas, including while resizing.
+// The camera center stays near the city, but its viewport may show the
+// surrounding land and water. This is separate from buildable geography.
 const regular={left:-1320,right:1320,top:-900,bottom:900};
 const charts=new Map([
-  [5,{...regular,bottom:610}],       // Lantern Bay's offshore closure at y=650
-  [8,{...regular,top:-760,bottom:760}], // Siltgate's north/south caps at ±850
-  [9,{...regular,bottom:850}]       // Rainport's offshore closure at y=900
+  [5,{...regular,bottom:610}],
+  [8,{...regular,top:-760,bottom:760}],
+  [9,{...regular,bottom:850}]
 ]);
+const WATER_EXTENT=131072;
 function chartBounds(city){
   return charts.get(city?.id)??regular;
 }
-function cameraZoomMin(width,height,bounds){
-  return Math.max(.18,width/(bounds.right-bounds.left),height/(bounds.bottom-bounds.top));
+function cameraZoomMin(width,height){
+  // Numerical/readability floor, not a crop to the authored map boundaries.
+  return Math.max(.075,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
 }
 function withinChart(p,city,padding=0){
   const b=chartBounds(city);
   return p.x>=b.left+padding&&p.x<=b.right-padding&&p.y>=b.top+padding&&p.y<=b.bottom-padding;
 }
-function constrainCamera(cam,width,height,anchor,bounds){
-  const z=Math.max(cameraZoomMin(width,height,bounds),cam.z);
-  const xMin=bounds.left+width*anchor[0]/z,xMax=bounds.right-width*(1-anchor[0])/z;
-  const yMin=bounds.top+height*anchor[1]/z,yMax=bounds.bottom-height*(1-anchor[1])/z;
-  return {x:Math.max(xMin,Math.min(xMax,cam.x)),y:Math.max(yMin,Math.min(yMax,cam.y)),z};
+function constrainCamera(cam,width,height,_anchor,bounds){
+  const z=Math.max(cameraZoomMin(width,height),cam.z);
+  return {x:Math.max(bounds.left,Math.min(bounds.right,cam.x)),
+    y:Math.max(bounds.top,Math.min(bounds.bottom,cam.y)),z};
 }
-return {chartBounds, cameraZoomMin, constrainCamera};
+const waterDisplayCache=new WeakMap();
+function displayWater(city){
+  if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
+  const {left,right,top,bottom}=chartBounds(city);
+  const sides=city.id===8?[[1,top,-850],[1,bottom,850]]:
+    [[0,left,-1400],[0,right,1400],...([5,9].includes(city.id)?[[1,bottom,city.id===5?650:900]]:[])];
+  const polys=city.water.map(poly=>poly.flatMap((p,i)=>{
+    const q=poly[(i+1)%poly.length], cuts=[0];
+    for(const [axis,seam] of sides){
+      const t=(seam-p[axis])/(q[axis]-p[axis]);
+      if(t>0&&t<1)cuts.push(t);
+    }
+    // Preserve all bank segments inside the chart unchanged. Extend only
+    // the outermost tails; permit calculations still use city.water.
+    return cuts.sort((a,b)=>a-b).map(t=>{
+      const point=p.map((v,axis)=>v+t*(q[axis]-v));
+      for(const [axis,seam,oldEnd] of sides){
+        const fraction=(point[axis]-seam)/(oldEnd-seam);
+        if(fraction>1e-10)point[axis]=seam+fraction*(Math.sign(oldEnd)*WATER_EXTENT-seam);
+      }
+      return point;
+    });
+  }));
+  waterDisplayCache.set(city.water,polys);return polys;
+}
+return {chartBounds, cameraZoomMin, constrainCamera, displayWater, WATER_EXTENT};
 })();
 
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
-const {chartBounds, cameraZoomMin, constrainCamera} = __headwayModules["camera.mjs"];
+const {chartBounds, cameraZoomMin, constrainCamera, displayWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
 const polygon=(sides,rotation=-Math.PI/2)=>Array.from({length:sides},(_,i)=>{
@@ -2074,7 +2123,7 @@ class MapView {
   }
   zoomAt(x,y,factor){
     const pinned=this.world(x,y);
-    const min=cameraZoomMin(this.w,this.h,this.bounds),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
+    const min=cameraZoomMin(this.w,this.h),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
     this.cam=this.constrain({x:pinned.x-(x-this.w*this.anchor[0])/z,y:pinned.y-(y-this.h*this.anchor[1])/z,z});
     this.manual=true;this.wasManual=true;
   }
@@ -2095,7 +2144,7 @@ class MapView {
     }
     const maxW=Math.max(410,Math.max(...xs)-Math.min(...xs)+162);
     const maxH=Math.max(235,Math.max(...ys)-Math.min(...ys)+90);
-    const z=clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),.17,kind==='preview'?1.1:1.55);
+    const z=clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
     const mapping=[n,kind,this.w,this.h,points.length];
     const change=!this.mapping||mapping.some((value,i)=>value!==this.mapping[i]);
     if(change||instant||this.wasManual){
@@ -2308,8 +2357,8 @@ class MapView {
       this.waterCity=n.city.water;
       this.waterPath=new Path2D();
       this.landPath=new Path2D();
-      this.landPath.rect(-10000,-10000,20000,20000);
-      for(const poly of n.city.water){
+      this.landPath.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
+      for(const poly of displayWater(n.city)){
         this.waterPath.moveTo(...poly[0]);
         for(const p of poly.slice(1))this.waterPath.lineTo(...p);
         this.waterPath.closePath();

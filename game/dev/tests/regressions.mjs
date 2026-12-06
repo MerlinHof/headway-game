@@ -1,4 +1,4 @@
-import {Network,CITIES,geometry,atDistance,project,trackConflicts,edges,edgeKey,STEP} from '../../src/network.mjs';
+import {Network,CITIES,geometry,atDistance,pathOf,project,trackConflicts,edges,edgeKey,STEP} from '../../src/network.mjs';
 import {following,intervalGap} from '../../src/service.mjs';
 import {MapView} from '../../src/map.mjs';
 
@@ -104,6 +104,17 @@ const diagonal=fixture([[0,0],[105,96]]);
 const almostAligned={id:0,ids:[0,1],loop:false};
 check(routePaths(geometry(land,diagonal,[almostAligned]),almostAligned)[0].points.length===2,
   'an almost diagonal local track avoids two unnecessary corrective bends');
+const yellowStops=fixture([[100,70],[172,204]]);
+const yellowRoute={id:0,ids:[0,1],loop:false};
+const yellow=routePaths(geometry(land,yellowStops,[yellowRoute]),yellowRoute)[0];
+const photographed=pathOf([yellowStops[0],{x:154,y:122},yellowStops[1]]);
+function maximumKink(path){
+  const angles=path.points.slice(1).map((b,i)=>Math.atan2(b.y-path.points[i].y,b.x-path.points[i].x));
+  return Math.max(...angles.slice(1).map((b,i)=>Math.abs(Math.atan2(Math.sin(b-angles[i]),Math.cos(b-angles[i])))));
+}
+check([yellow,photographed].every(path=>path.points.length>=11&&maximumKink(path)<.085&&
+  path.points[0].x===100&&path.points[0].y===70&&path.points.at(-1).x===172&&path.points.at(-1).y===204),
+  'the photographed yellow leg keeps both endpoints and turns continuously, without a sudden correction');
 for(const city of CITIES){
   check(city.water.every((poly,i)=>poly.length>city.rawWater[i].length),city.name+' uses curved banks');
 }

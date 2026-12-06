@@ -162,12 +162,33 @@ function offset(pts,amount){
     return point(p.x+m*(a.x+b.x),p.y+m*(a.y+b.y));
   });
 }
-export function pathOf(pts){
+export function pathOf(pts,smooth=true){
   const points=[pts[0]];
   for(let i=1;i<pts.length-1;i++){
-    const a=pts[i-1],p=pts[i],b=pts[i+1],r=Math.min(9,dist(a,p)*.33,dist(p,b)*.33);
-    const before=point(mix(p.x,a.x,r/dist(a,p)),mix(p.y,a.y,r/dist(a,p)));
-    const after=point(mix(p.x,b.x,r/dist(p,b)),mix(p.y,b.y,r/dist(p,b)));
+    const a=pts[i-1],p=pts[i],b=pts[i+1];
+    const incoming=heading(a,p),outgoing=heading(p,b);
+    const turn=Math.atan2(Math.sin(outgoing-incoming),Math.cos(outgoing-incoming));
+    const abs=Math.abs(turn),lenIn=dist(a,p),lenOut=dist(p,b);
+    if(abs<.001){points.push(p);continue;}
+    if(smooth&&abs<Math.PI*.93){
+      // A true circular fillet keeps curvature uniform and matches both
+      // tangents. Use more of the available run than the old 9-unit nib.
+      // The .42 cap leaves room for a second fillet at the other end.
+      const tangent=Math.tan(abs/2);
+      const cut=Math.min(34,58*tangent,lenIn*.42,lenOut*.42);
+      const start=point(p.x-Math.cos(incoming)*cut,p.y-Math.sin(incoming)*cut);
+      const radius=cut/tangent;
+      const count=Math.max(4,Math.ceil(abs/.065),Math.ceil(radius*abs/4));
+      for(let j=0;j<=count;j++){
+        const step=turn*j/count,mid=incoming+step/2;
+        const chord=2*radius*Math.sin(Math.abs(step)/2);
+        points.push(point(start.x+Math.cos(mid)*chord,start.y+Math.sin(mid)*chord));
+      }
+      continue;
+    }
+    const r=Math.min(9,lenIn*.33,lenOut*.33);
+    const before=point(mix(p.x,a.x,r/lenIn),mix(p.y,a.y,r/lenIn));
+    const after=point(mix(p.x,b.x,r/lenOut),mix(p.y,b.y,r/lenOut));
     points.push(before);
     for(let j=1;j<=4;j++){
       const t=j/4,u=1-t;
@@ -387,7 +408,9 @@ function parallelPath(path,others){
   if(!neighbors.length||path.length<30)return path;
   const marks=[...new Set([...path.lengths,...Array.from({length:Math.ceil(path.length/7)},(_,i)=>i*7)])].sort((a,b)=>a-b);
   const projections=marks.map(s=>{
-    const p=atDistance(path,s),sin=Math.sin(p.angle),cos=Math.cos(p.angle),occupied=[];
+    const p=atDistance(path,s);
+    const angle=heading(atDistance(path,s-4),atDistance(path,s+4));
+    const sin=Math.sin(angle),cos=Math.cos(angle),occupied=[];
     for(const other of neighbors){
       const [x0,x1,y0,y1]=other.bounds;
       if(p.x<x0-52||p.x>x1+52||p.y<y0-52||p.y>y1+52)continue;
@@ -494,7 +517,7 @@ function buildTrack(plan,legs,loop,smooth){
     const core=pts.slice();
     if(entry)core[0]=entry.in.at(-1);
     if(exit)core[core.length-1]=exit.out[0];
-    const path={...measuredPath([...(entry?.in.slice(0,-1)??[]),...pathOf(cleanTrack(core)).points,...(exit?.out.slice(1)??[])]),from,to};
+    const path={...measuredPath([...(entry?.in.slice(0,-1)??[]),...pathOf(cleanTrack(core),smooth).points,...(exit?.out.slice(1)??[])]),from,to};
     path.bounds=pathBounds(path);
     return path;
   });
@@ -595,7 +618,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
         canonical.set(key,variants.flatMap((variant,index)=>{
           if(!variant)return [];
           const pts=cleanTrack(variant);
-          const path=pathOf(pts),spans=waterSpans(city,path);
+          const path=pathOf(pts,style==='smooth'),spans=waterSpans(city,path);
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
           const cost=classic?used*10+Number(collision)*5+(index===0?0:1):
@@ -610,7 +633,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
       return eligible.map(option=>{
         const pts=offset(option.pts,lane);
         const directed=a>b?pts.slice().reverse():pts;
-        const path={...pathOf(directed),from:a,to:b};
+        const path={...pathOf(directed,style==='smooth'),from:a,to:b};
         path.bounds=pathBounds(path);
         const overlap=classic||group.ids.length>1?0:overlapCost(path,rendered,stations);
         const stability=old!=null&&old!==option.index?7:0;

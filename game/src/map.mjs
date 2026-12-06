@@ -1,5 +1,5 @@
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
-import {chartBounds,cameraZoomMin,constrainCamera} from './camera.mjs';
+import {chartBounds,cameraZoomMin,constrainCamera,displayWater,WATER_EXTENT} from './camera.mjs';
 
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
@@ -151,7 +151,7 @@ export class MapView {
   }
   zoomAt(x,y,factor){
     const pinned=this.world(x,y);
-    const min=cameraZoomMin(this.w,this.h,this.bounds),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
+    const min=cameraZoomMin(this.w,this.h),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
     this.cam=this.constrain({x:pinned.x-(x-this.w*this.anchor[0])/z,y:pinned.y-(y-this.h*this.anchor[1])/z,z});
     this.manual=true;this.wasManual=true;
   }
@@ -172,7 +172,7 @@ export class MapView {
     }
     const maxW=Math.max(410,Math.max(...xs)-Math.min(...xs)+162);
     const maxH=Math.max(235,Math.max(...ys)-Math.min(...ys)+90);
-    const z=clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),.17,kind==='preview'?1.1:1.55);
+    const z=clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
     const mapping=[n,kind,this.w,this.h,points.length];
     const change=!this.mapping||mapping.some((value,i)=>value!==this.mapping[i]);
     if(change||instant||this.wasManual){
@@ -385,8 +385,8 @@ export class MapView {
       this.waterCity=n.city.water;
       this.waterPath=new Path2D();
       this.landPath=new Path2D();
-      this.landPath.rect(-10000,-10000,20000,20000);
-      for(const poly of n.city.water){
+      this.landPath.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
+      for(const poly of displayWater(n.city)){
         this.waterPath.moveTo(...poly[0]);
         for(const p of poly.slice(1))this.waterPath.lineTo(...p);
         this.waterPath.closePath();
