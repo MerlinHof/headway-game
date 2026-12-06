@@ -12,7 +12,8 @@ const photographed=paths[1];
 const tangents=photographed.points.slice(1).map((b,i)=>{
   const a=photographed.points[i];return Math.atan2(b.y-a.y,b.x-a.x);
 });
-assert(tangents.every(angle=>angle>-Math.PI*.48&&angle<0),'reject the screenshot-like vertical detour and little return jog');
+assert.equal(geo.choices.get(0).get('1:2'),2,'the old dogleg becomes a standard axial and diagonal elbow');
+assert(tangents.filter(angle=>Math.abs(angle+Math.PI/4)<.001).length>0,'route keeps a 45-degree straight');
 assert(photographed.length<180,'choose the broad, shorter connection even when the save remembers the old dogleg');
 const a={x:0,y:0},c={x:100,y:0};
 let previous;

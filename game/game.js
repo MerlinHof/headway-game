@@ -746,7 +746,11 @@ function trackShapeCost(points){
     const turn=Math.abs(signed),stub=Math.min(dist(a,b),dist(b,c));
     cost+=turn*turn*1.5+Math.max(0,32-stub)*turn*.34;
     // A rapid reversal reads as a kink, even with fillets on both corners.
-    if(lastTurn*signed<0)cost+=Math.min(-lastTurn*signed,2)*Math.max(0,60-dist(a,b))*.25;
+    if(lastTurn*signed<0){
+      const run=dist(a,b);
+      cost+=Math.min(-lastTurn*signed,2)*Math.max(0,60-run)*.25;
+      if(Math.max(Math.abs(lastTurn),turn)>1.5)cost+=Math.max(0,85-run)*.52;
+    }
     lastTurn=signed;
   }
   return cost;
@@ -890,10 +894,6 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         const nearby=stations.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<95);
         const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<23)?1:0),0);
         const variants=[.5,0,1].map(bend=>schematic(start,end,bend,!classic));
-        // Make a single broad elbow available before trying multiple bends.
-        // On very short axial stubs, a shallow direct stroke reads cleaner.
-        const stub=Math.abs(Math.abs(end.x-start.x)-Math.abs(end.y-start.y));
-
         if(!classic){
           const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
           const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
@@ -906,14 +906,23 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
           // room than the small offsets used for clearing a station.
           if(wetDirect&&(preferDry.has(key)||alignment.get(key)===false))shifts.push(156,-156,200,-200,250,-250);
           for(const [j,d] of shifts.entries()){
-            // A wide, forward-moving shoulder avoids the little right-angle
-            // S-bends from joining two independent schematic legs at a waypoint.
-            const bank=(f,h)=>point(start.x+dx*f-dy*h/len,start.y+dy*f+dx*h/len);
-            variants[40+j]=[start,bank(.30,.9*d),bank(.70,.9*d),end];
-          }
-          for(const [j,d] of shifts.entries()){
             const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
-            const detour=cleanTrack([...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)]);
+            if(wetDirect){
+              // A long lake bypass can run parallel to a map axis, with
+              // short 45° shoulders. A single waypoint cannot clear a wide bank.
+              const horizontal=Math.abs(dx)>=Math.abs(dy);
+              const axis=p=>horizontal?p.x:p.y, normal=p=>horizontal?p.y:p.x;
+              const from=(u,v)=>horizontal?point(u,v):point(v,u);
+              const p=axis(start),q=axis(end),level=normal(via),direction=Math.sign(q-p);
+              const heightA=level-normal(start),heightB=level-normal(end);
+              const cut=Math.min(Math.abs(q-p)*.23,Math.abs(heightA),Math.abs(heightB),42);
+              if(cut>2&&heightA*heightB>0){
+                variants[60+j]=[start,from(p,level-Math.sign(heightA)*cut),
+                  from(p+direction*cut,level),from(q-direction*cut,level),
+                  from(q,level-Math.sign(heightB)*cut),end];
+              }
+            }
+            const detour=cleanTrack([...schematic(start,via,0,false).slice(0,-1),...schematic(via,end,1,false)]);
             if(!blocked){
               const distances=detour.slice(1).map((p,i)=>dist(p,detour[i]));
               const length=distances.reduce((sum,d)=>sum+d,0);
@@ -925,7 +934,6 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
             variants[3+j]=detour;
           }
         }
-        if(!classic&&stub<30&&!blocking([start,end]))variants[99]=[start,end];
         // Explicit bridges may take the direct chord where normal track
         // geometry prefers to follow the bank. Keep legacy variant IDs.
         if(alignment.get(key)===true&&!classic)variants[100]=[start,end];
@@ -937,7 +945,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
           const cost=classic?used*420+Number(collision)*75+(index===0?0:1):
             used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.09+
-            trackShapeCost(pts)+(index===99?3:index===0?0:.15);
+            trackShapeCost(pts)+(index===0?0:.15);
           return [{pts,cost,index,used}];
         }));
       }
@@ -2081,7 +2089,7 @@ class Network {
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }
 }
-return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet, edgeKey, edges, measuredPath, mix, pathOf, project, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance};
+return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance};
 })();
 
 // camera.mjs
@@ -2165,7 +2173,7 @@ return {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
 const {reliefContours, sunlight} = __headwayModules["terrain.mjs"];
-const {atDistance, clamp, colors, dist, edgeKey, edges, measuredPath, mix, pathOf, project, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
+const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
 const {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
@@ -2873,29 +2881,11 @@ class MapView {
   }
 }
 
-function previewLink(a,b,c=null,track=null){
-  if(!c){
-    const dx=b.x-a.x,dy=b.y-a.y;
-    // Fixed topology while the cursor moves. A schematic heading quantizes
-    // near the diagonals and made the free end visibly jump.
-    if(Math.hypot(dx,dy)<.01)return pathOf([a]);
-    return pathOf([a,b]);
-  }
-  const span=dist(a,c);
-  if(span<.01)return pathOf([a,b]);
-  const start=track?atDistance(track,0):a,end=track?atDistance(track,track.length):c;
-  const dx=end.x-start.x,dy=end.y-start.y;
-  // Bend a single continuous preview through the pointer. Away from the
-  // cursor it relaxes to the existing track instead of flipping four elbows.
-  const projected=project(b,start,end).t,mid=clamp(projected,.12,.88);
-  const local=b=>track?atDistance(track,b*track.length):{x:start.x+dx*b,y:start.y+dy*b};
-  const reference=local(mid),ox=b.x-reference.x,oy=b.y-reference.y;
-  const marks=[...Array.from({length:25},(_,i)=>i/24),mid].sort((a,b)=>a-b);
-  return measuredPath(marks.map(f=>{
-    const p=local(f),u=f<mid?f/mid:(1-f)/(1-mid);
-    const falloff=u*u*(3-2*u);
-    return {x:p.x+ox*falloff,y:p.y+oy*falloff};
-  }));
+function previewLink(a,b,c=null){
+  // Use the same directions as built track, without the near-diagonal
+  // shortcut while the pointer is moving. Tiny legs shrink to zero smoothly.
+  if(!c)return pathOf(schematic(a,b,.5,false));
+  return pathOf([...schematic(a,b,0,false).slice(0,-1),...schematic(b,c,1,false)]);
 }
 return {MapView, previewLink, lineInk};
 })();
@@ -4135,7 +4125,7 @@ function mapOptions(){
       hoverStation=id;
     }else if(target&&g.kind==='insert'&&(g.hover==null||g.invalid)){
       const a=g.at??game.s.stations[g.fromId],b=game.s.stations[g.toId];
-      ghost=previewLink(a,target,b,preview?.lines.get(g.id)?.get(a.id+':'+b.id)??game.geo.lines.get(g.id)?.get(a.id+':'+b.id));
+      ghost=previewLink(a,target,b);
     }else if(target&&g.at&&!g.loop&&(g.hover===null||g.invalid||!preview)){
       ghost=previewLink(g.at,target);
     }

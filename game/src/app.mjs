@@ -793,7 +793,7 @@ function mapOptions(){
       hoverStation=id;
     }else if(target&&g.kind==='insert'&&(g.hover==null||g.invalid)){
       const a=g.at??game.s.stations[g.fromId],b=game.s.stations[g.toId];
-      ghost=previewLink(a,target,b,preview?.lines.get(g.id)?.get(a.id+':'+b.id)??game.geo.lines.get(g.id)?.get(a.id+':'+b.id));
+      ghost=previewLink(a,target,b);
     }else if(target&&g.at&&!g.loop&&(g.hover===null||g.invalid||!preview)){
       ghost=previewLink(g.at,target);
     }

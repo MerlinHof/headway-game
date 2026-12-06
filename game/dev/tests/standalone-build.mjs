@@ -14,7 +14,7 @@ try {
   const generate=()=>execFileSync(process.execPath,[generator],{cwd:tmp});
   const html=readFileSync(new URL('index.html',root),'utf8');
   assert.match(html,/<link rel="stylesheet" href="\.\/game\/style\.css">/);
-  assert.match(html,/<script defer src="\.\/game\/game\.js(?:\?v=\d+)?"><\/script>/);
+  assert.match(html,/<script defer src="\.\/game\/game\.js(?:\?v=\d+(?:\.\d+)?)?"><\/script>/);
   assert.doesNotMatch(html,/<script type="module"|<style>|save-import|save-export/);
   generate();
   const script=readFileSync(join(tmp,'game.js'),'utf8');

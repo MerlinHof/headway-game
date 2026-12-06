@@ -1,5 +1,5 @@
 import {reliefContours,sunlight} from './terrain.mjs';
-import {atDistance,clamp,colors,dist,edgeKey,edges,measuredPath,mix,pathOf,project,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
+import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
 const TAU=Math.PI*2;
@@ -708,27 +708,9 @@ export class MapView {
   }
 }
 
-export function previewLink(a,b,c=null,track=null){
-  if(!c){
-    const dx=b.x-a.x,dy=b.y-a.y;
-    // Fixed topology while the cursor moves. A schematic heading quantizes
-    // near the diagonals and made the free end visibly jump.
-    if(Math.hypot(dx,dy)<.01)return pathOf([a]);
-    return pathOf([a,b]);
-  }
-  const span=dist(a,c);
-  if(span<.01)return pathOf([a,b]);
-  const start=track?atDistance(track,0):a,end=track?atDistance(track,track.length):c;
-  const dx=end.x-start.x,dy=end.y-start.y;
-  // Bend a single continuous preview through the pointer. Away from the
-  // cursor it relaxes to the existing track instead of flipping four elbows.
-  const projected=project(b,start,end).t,mid=clamp(projected,.12,.88);
-  const local=b=>track?atDistance(track,b*track.length):{x:start.x+dx*b,y:start.y+dy*b};
-  const reference=local(mid),ox=b.x-reference.x,oy=b.y-reference.y;
-  const marks=[...Array.from({length:25},(_,i)=>i/24),mid].sort((a,b)=>a-b);
-  return measuredPath(marks.map(f=>{
-    const p=local(f),u=f<mid?f/mid:(1-f)/(1-mid);
-    const falloff=u*u*(3-2*u);
-    return {x:p.x+ox*falloff,y:p.y+oy*falloff};
-  }));
+export function previewLink(a,b,c=null){
+  // Use the same directions as built track, without the near-diagonal
+  // shortcut while the pointer is moving. Tiny legs shrink to zero smoothly.
+  if(!c)return pathOf(schematic(a,b,.5,false));
+  return pathOf([...schematic(a,b,0,false).slice(0,-1),...schematic(b,c,1,false)]);
 }
