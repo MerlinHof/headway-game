@@ -67,11 +67,48 @@ const otherStops=[
 const partial=geometry(land,otherStops,[{id:0,ids:[0,1],loop:false},{id:1,ids:[2,3],loop:false}]);
 check(separation(partial.lines.get(0).get('0:1'),partial.lines.get(1).get('2:3'),.76)>9,
   'coincident portions between different stations get separate lanes');
+function externalCrossings(a,b,shared){
+  let count=0;
+  a.points.slice(1).forEach((q,i)=>{
+    const p=a.points[i],ax=q.x-p.x,ay=q.y-p.y;
+    b.points.slice(1).forEach((s,j)=>{
+      const r=b.points[j],bx=s.x-r.x,by=s.y-r.y;
+      const den=ax*by-ay*bx,dx=r.x-p.x,dy=r.y-p.y;
+      if(Math.abs(den)<1e-6)return;
+      const t=(dx*by-dy*bx)/den,u=(dx*ay-dy*ax)/den;
+      if(t>=-1e-6&&t<=1+1e-6&&u>=-1e-6&&u<=1+1e-6&&
+         Math.hypot(p.x+t*ax-shared.x,p.y+t*ay-shared.y)>21)count++;
+    });
+  });
+  return count;
+}
+const approaches=fixture([[0,0],[-220,60],[-125,155]]);
+const red={id:0,uid:0,ids:[1,0],loop:false},cyan={id:1,uid:1,ids:[2,0],loop:false};
+const approachGame=new Network(0,'Creative',233);
+approachGame.city=land;approachGame.s.stations=approaches.map(stop=>({...stop,queue:[]}));
+approachGame.s.routes=[red];
+approachGame.geo=geometry(land,approaches,[red],'smooth',new Map([[0,new Map([['0:1',1]])]]));
+approachGame.geo.choices.set(1,new Map([['0:2',1]])); // formerly crossed; loading must reconsider
+check(approachGame.edit(1,cyan.ids)===''&&
+  externalCrossings(...[red,cyan].map(route=>routePaths(approachGame.geo,route)[0]),approaches[0])===0,
+  'a remembered bend cannot force a crossover well before a shared station');
+
+const forks=fixture([[0,0],[150,0],[-90,75],[-90,-75]]);
+const fromSouth={id:0,ids:[2,0,1],loop:false},fromNorth={id:1,ids:[1,0,3],loop:false};
+const fan=geometry(land,forks,[fromSouth,fromNorth]);
+const south=fan.lines.get(0).get('0:1'),north=fan.lines.get(1).get('0:1');
+check(atDistance(south,60).y>0&&atDistance(north,60).y<0&&
+  separation(south,north,.6)>9,'shared lane order follows the approach side, including reversed routes');
+
+const diagonal=fixture([[0,0],[105,96]]);
+const almostAligned={id:0,ids:[0,1],loop:false};
+check(routePaths(geometry(land,diagonal,[almostAligned]),almostAligned)[0].points.length===2,
+  'an almost diagonal local track avoids two unnecessary corrective bends');
 for(const city of CITIES){
   check(city.water.every((poly,i)=>poly.length>city.rawWater[i].length),city.name+' uses curved banks');
 }
 
-let session=new Network(0,'Creative',121);
+let session=new Network(0,'Creative',121,null,{},true);
 session.addStation(253,12,4);
 pauseDemand(session);
 session.edit(0,[0,1,2,3]);
@@ -96,7 +133,7 @@ check(persisted.s.trains[0].id===id&&persisted.s.trains[0].coaches[0]===coach&&
   persisted.s.stock.loco===stock&&JSON.stringify(persisted.city.water)===JSON.stringify(session.city.water),
   'train identity, carriage, inventory and coastline persist across a current save reload');
 
-session=new Network(0,'Creative',122);
+session=new Network(0,'Creative',122,null,{},true);
 session.addStation(225,14,4);
 pauseDemand(session);
 session.edit(0,[0,1,2,3]);

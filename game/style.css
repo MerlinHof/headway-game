@@ -192,7 +192,8 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
 #balance-fields input {width:100%}
 #balance-fields output {text-align:right}
 #balance-panel button {display:block;margin:7px 0;font-weight:650}
-#score-toggle {pointer-events:auto;border-radius:5px;padding:2px 6px}
+#score-toggle {pointer-events:auto;touch-action:manipulation;border-radius:5px;padding:2px 6px}
+#score-toggle * {pointer-events:none}
 #score-toggle:hover {background:var(--surface)}
 #cancel-train-move {position:absolute;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--land);font-size:12px;white-space:nowrap}
 .statistics-body {width:min(625px,100%);padding:16px 0}

@@ -6,11 +6,12 @@ import {journeyOutcomes} from './service.mjs';
 import {Sound} from './sound.mjs';
 import {snapTrack,snapCoach,inInventory} from './drop.mjs';
 import {EN,DE,icon,cityGerman} from './ui.mjs';
+import {freshCitySeed} from './opening.mjs';
 
 const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=2,cacheKey='headway.save.v2';
-const defaults={volume:.66,music:true,effects:true,theme:'light',access:false,motion:false,language:'en',resolution:'auto'};
+const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
   const result={...defaults};
@@ -93,7 +94,7 @@ function translate(){
   hudKey='';rewardsKey='';
 }
 function exhibit(city,large){
-  const n=new Network(city,'Creative',432+city);
+  const n=new Network(city,'Creative',432+city,null,{},true);
   n.s.stations.forEach(p=>{p.queue=[];p.demand=1e9;});
   const sites=large?[[-290,-12],[-185,-147],[-24,-161],[130,-108],[265,-136],[-228,95],[-89,188],[69,222],[210,140],[276,50],[100,91],[-14,-36]]:
     [[-253,-3],[-97,-129],[110,-128],[228,12],[-173,126],[-5,155],[133,133]];
@@ -189,7 +190,7 @@ function begin(city,mode,replace=true,seed=null,challenge=null,challengeRules=RU
   if(replace&&game&&game.s.failed===null&&game.s.routes.length&&!confirm(strings.confirmReplace))return;
   clearTimeout(transitionTimer);
   const scenario=mode==='Daily'?(seed===null?dailyScenario():{city,day:challenge,seed}):null;
-  game=new Network(scenario?.city??city,mode,scenario?.seed??seed??(Date.now()>>>0),null,
+  game=new Network(scenario?.city??city,mode,scenario?.seed??seed??freshCitySeed(),null,
     debugging&&mode!=='Daily'?balanceOverrides:{});
   if(scenario){
     game.s.challenge=scenario.day;
@@ -302,9 +303,11 @@ function hud(){
   $('hud-city').textContent=city.name;
   $('hud-mode').textContent=strings[s.mode];
   const outcome=journeyOutcomes(s.score,s.records.abandoned);
-  $('score').textContent=count(outcome.delivered);
-  $('score-failed').textContent=count(outcome.failed);
-  $('score-success').textContent=percent(outcome.success);
+  for(const [id,value] of [['score',count(outcome.delivered)],['score-failed',count(outcome.failed)],
+    ['score-success',percent(outcome.success)]]){
+    const target=$(id);
+    if(target.textContent!==value)target.textContent=value;
+  }
   $('city-time').textContent=clockLabel(s.time);
   $('week').textContent=strings.day+' '+count(serviceDay(s.time)+1);
   $('clock').style.setProperty('--turn',(cityHour(s.time)*30).toFixed(1)+'deg');
@@ -421,38 +424,39 @@ function stationGesture(p,line=null){
   return g;
 }
 function updateDraft(g,p){
-  if(!p||g.seen===p.id)return;
+  if(!p||g.seen===p.id||g.at?.id===p.id)return;
   g.seen=p.id;
   const prior=g.steps??=[];
-  let ids=g.ids.slice(),loop=g.loop;
-  const backtracked=prior.length&&prior.at(-1).at?.id===p.id;
-  if(backtracked){
-    ({ids,loop}=prior.pop());
+  let ids=g.ids.slice(),loop=g.loop,retract=g.retract;
+  const first=g.side==='start',end=first?0:ids.length-1,other=first?ids.length-1:0;
+  // Passing back over a draft station removes everything added after it.
+  // Leave the opposite end available to deliberately close an open loop.
+  let rewind=prior.findLastIndex(step=>step.at?.id===p.id);
+  if(rewind>=0&&rewind!==prior.length-1&&g.kind==='route'&&!loop&&!retract&&p.id===ids[other]&&ids.length>=3)
+    rewind=-1;
+  if(rewind>=0){
+    ({ids,loop,retract}=prior[rewind]);
   }else if(g.kind==='insert'){
-    if(g.at?.id===p.id)return;
     if(g.original.ids.includes(p.id)){
       if(p.id===g.fromId||p.id===g.toId)return;
       const skip=shortcutStop(g,p.id);
       if(skip===null){g.invalid='chooseStop';return;}
       ids=ids.filter(id=>id!==skip);
       loop=g.original.loop&&ids.length>=3;
-      g.removing=skip;
     }else{
       const index=ids.indexOf(g.at?.id??g.fromId);
       if(index<0)return;
       ids.splice(index+1,0,p.id);
     }
   }else{
-    const first=g.side==='start',end=first?0:ids.length-1,other=first?ids.length-1:0;
     const visited=ids.indexOf(p.id);
     if(visited===end)return;
     if(loop){
-      if(p.id!==g.at?.id){g.invalid='chooseStop';return;}
-      loop=false;
-    }else if(visited===other&&ids.length>=3&&!g.retract){
+      g.invalid='chooseStop';return;
+    }else if(visited===other&&ids.length>=3&&!retract){
       loop=true;
     }else if(visited>=0&&g.original?.ids.includes(p.id)){
-      g.retract=true;
+      retract=true;
       ids=first?ids.slice(visited):ids.slice(0,visited+1);
     }else if(visited<0){
       if(first)ids.unshift(p.id);else ids.push(p.id);
@@ -466,8 +470,9 @@ function updateDraft(g,p){
   if(plan.geo)g.preview={...plan.geo,routes:plan.routes,line:g.id,invalid:!!plan.error,
     removing:g.original?.ids.find(id=>!ids.includes(id))};
   if(plan.error)return;
-  if(!backtracked)prior.push({ids:g.ids,loop:g.loop,at:g.at});
-  g.ids=ids;g.loop=loop;g.at=p;
+  if(rewind>=0)prior.length=rewind;
+  else prior.push({ids:g.ids,loop:g.loop,retract:g.retract,at:g.at});
+  g.ids=ids;g.loop=loop;g.at=p;g.retract=retract;
   g.changed=loop!==Boolean(g.original?.loop)||ids.join('/')!==(g.original?.ids??[g.from?.id]).join('/');
   uiSound('contact');
 }
@@ -684,13 +689,16 @@ function dragMove(event){
     }
     if(g.kind!=='route'&&g.kind!=='insert')continue;
     const held=game.s.stations[g.hover];
-    if(held&&dist(p,held)*view.cam.z<(g.touch?42:30)){g.unhook=null;continue;}
+    const radius=g.touch?28:20,near=view.stationHit(game,p,radius);
+    // Keep a little hysteresis around the station but never let it hide a
+    // closer stop on a busy map, especially when retracing the latest leg.
+    if(held&&dist(p,held)*view.cam.z<(g.touch?42:30)&&
+      (!near||near.id===held.id||(dist(p,near)+3/view.cam.z)>=dist(p,held))){g.unhook=null;continue;}
     g.hover=null;g.seen=null;
-    for(const found of view.stationsAlong(game,previous,p,g.touch?28:20,g.at?.id)){
+    for(const found of view.stationsAlong(game,previous,p,radius,g.at?.id)){
       if(found.id===g.from?.id&&!g.changed)continue;
       updateDraft(g,found);
     }
-    const near=view.stationHit(game,p,g.touch?28:20);
     if(near){
       if(g.kind==='insert'&&!g.changed&&(near.id===g.fromId||near.id===g.toId)&&outerNeighbor(g,near.id)!==null){
         const path=game.geo.lines.get(g.id).get(g.fromId+':'+g.toId);
@@ -821,7 +829,26 @@ for(const button of all('[data-speed]'))button.onclick=()=>speed(Number(button.d
 $('pause-menu').onclick=pauseMenu;
 $('delete-line').onclick=removeRoute;
 $('camera-reset').onclick=()=>{view.manual=false;uiSound();};
-$('score-toggle').onclick=()=>{if(screen==='game')show('statistics');};
+const scoreToggle=$('score-toggle');
+const openStatistics=()=>{if(screen==='game')show('statistics');};
+let scorePress=null;
+scoreToggle.addEventListener('pointerdown',event=>{
+  if(screen!=='game'||gesture||event.button!==0||!event.isPrimary)return;
+  scorePress={id:event.pointerId,x:event.clientX,y:event.clientY};
+  scoreToggle.setPointerCapture(event.pointerId);
+});
+scoreToggle.addEventListener('pointerup',event=>{
+  if(scorePress?.id!==event.pointerId)return;
+  const press=scorePress;scorePress=null;
+  const b=scoreToggle.getBoundingClientRect();
+  if(Math.hypot(event.clientX-press.x,event.clientY-press.y)<=(event.pointerType==='touch'?14:8)&&
+      event.clientX>=b.left-5&&event.clientX<=b.right+5&&event.clientY>=b.top-5&&event.clientY<=b.bottom+5)
+    openStatistics();
+});
+for(const event of ['pointercancel','lostpointercapture'])scoreToggle.addEventListener(event,e=>{
+  if(scorePress?.id===e.pointerId)scorePress=null;
+});
+scoreToggle.addEventListener('click',event=>{if(event.detail===0)openStatistics();});
 $('stats-close').onclick=()=>show('game');
 $('cancel-train-move').onclick=()=>{
   const train=game?.s.trains.find(t=>t.id===selectedTrain);

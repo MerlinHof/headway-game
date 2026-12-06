@@ -12,26 +12,6 @@ const outline=[
   [[-.31,-.92],[.31,-.92],[.31,-.31],[.92,-.31],[.92,.31],[.31,.31],[.31,.92],[-.31,.92],[-.31,.31],[-.92,.31],[-.92,-.31],[-.31,-.31]],
   polygon(5),[[0,-.96],[.82,-.48],[.72,.38],[.35,.85],[-.35,.85],[-.72,.38],[-.82,-.48]]
 ];
-function resample(vertices,count=72){
-  const closed=[...vertices,vertices[0]],lengths=[0];
-  for(let i=1;i<closed.length;i++)lengths.push(lengths.at(-1)+Math.hypot(closed[i][0]-closed[i-1][0],closed[i][1]-closed[i-1][1]));
-  const first=closed[0],last=closed.at(-2);
-  if(first[0]<-.05&&first[1]<-.1&&last[1]>.1){
-    const index=vertices.findIndex(([x,y],i)=>x>=0&&y<0&&vertices[i-1]?.[0]<0);
-    if(index>0){
-      const a=vertices[index-1],b=vertices[index],t=-a[0]/(b[0]-a[0]);
-      const start=[0,mix(a[1],b[1],t)];
-      return resample([start,...vertices.slice(index),...vertices.slice(0,index)],count);
-    }
-  }
-  return Array.from({length:count},(_,i)=>{
-    const d=i*lengths.at(-1)/count;
-    let j=1;while(lengths[j]<d)j++;
-    const f=(d-lengths[j-1])/(lengths[j]-lengths[j-1]);
-    return [mix(closed[j-1][0],closed[j][0],f),mix(closed[j-1][1],closed[j][1],f)];
-  });
-}
-const morphs=outline.map(p=>resample(p));
 function inkCenter(vertices){
   let area=0,x=0,y=0;
   for(let i=0;i<vertices.length;i++){
@@ -55,17 +35,15 @@ function dotFits(vertices,x,y,margin){
   }
   return inside;
 }
-export function stationMarkers(p,shape,radius,scale,count,old=null,t=1){
+export function stationMarkers(p,shape,radius,scale,count){
   count=Math.min(4,count);
   if(!count)return [];
-  const vertices=old===null?outline[shape]:morphs[shape].map(([x,y],i)=>
-    [mix(morphs[old][i][0],x,t),mix(morphs[old][i][1],y,t)]);
-  const [cx,cy]=old===null?centers[shape]:inkCenter(vertices);
+  const vertices=outline[shape],[cx,cy]=centers[shape];
   const fit=(layout,factor)=>layout.every(([x,y])=>
     dotFits(vertices,cx+x*scale/radius*factor,cy+y*scale/radius*factor,
       (1.38+1.18*factor)*scale/radius));
   // A grouped square keeps four lines legible even at a narrow triangle
-  // or star, without jumping between layouts as a station changes shape.
+  // or star.
   const layout=count===4?markerSquare:markerRow[count];
   let factor=1;
   if(!fit(layout,factor)){
@@ -79,14 +57,13 @@ export function stationMarkers(p,shape,radius,scale,count,old=null,t=1){
   return layout.map(([x,y])=>({x:p.x+cx*radius+x*scale*factor,
     y:p.y+cy*radius+y*scale*factor,radius:1.18*scale*factor}));
 }
-function glyph(ctx,shape,x,y,r,fill,stroke,width=1,old=null,t=1){
+function glyph(ctx,shape,x,y,r,fill,stroke,width=1){
   ctx.beginPath();
-  const vertices=old===null?outline[shape]:morphs[shape];
-  if(shape===0&&old===null)ctx.arc(x,y,r,0,TAU);
+  const vertices=outline[shape];
+  if(shape===0)ctx.arc(x,y,r,0,TAU);
   else{
     for(let i=0;i<vertices.length;i++){
-      const [a,b]=vertices[i];
-      const px=old===null?a:mix(morphs[old][i][0],a,t),py=old===null?b:mix(morphs[old][i][1],b,t);
+      const [px,py]=vertices[i];
       if(i)ctx.lineTo(x+px*r,y+py*r);else ctx.moveTo(x+px*r,y+py*r);
     }
     ctx.closePath();
@@ -98,10 +75,10 @@ function polyline(ctx,points){
   ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
   for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);
 }
-export const stationOpticalScale=outline.map(points=>{
-  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
-  return 2/Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
-});
+// Equal width made the square's long perimeter and corners dominate.
+// Treat the circle as the reference and tune the silhouettes, not their
+// passenger glyphs. The same scale applies to outlines, hubs and route dots.
+export const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08];
 export const trackStrokeWidth=(scale,focus=false)=>(focus?6.6:5.7)*scale;
 const queueVisible=20;
 const queueColumns=5;
@@ -505,13 +482,12 @@ export class MapView {
     for(const p of n.s.stations){
       const r=this.stationRadius(n,p,size);
       const growth=this.settings.motion||p.born===0?1:.7+.3*(1-(1-clamp((n.s.time-p.born)/.36,0,1))**3);
-      const m=clamp((n.s.time-p.changed)/.4,0,1),old=m<1&&!this.settings.motion?p.oldShape:null;
-      const adjust=mix(stationOpticalScale[old??p.shape],stationOpticalScale[p.shape],m);
+      const adjust=stationOpticalScale[p.shape];
       const shapeRadius=r*growth*adjust;
-      if(p.hub)glyph(ctx,p.shape,p.x,p.y,(r+4*size)*growth*adjust,land,ink,1.15*size,old,m);
-      glyph(ctx,p.shape,p.x,p.y,shapeRadius,land,ink,2.75*size,old,m);
+      if(p.hub)glyph(ctx,p.shape,p.x,p.y,(r+4*size)*growth*adjust,land,ink,1.15*size);
+      glyph(ctx,p.shape,p.x,p.y,shapeRadius,land,ink,2.75*size);
       const connected=routes.filter(route=>route.ids.includes(p.id));
-      for(const [i,dot] of stationMarkers(p,p.shape,shapeRadius,size,connected.length,old,m).entries()){
+      for(const [i,dot] of stationMarkers(p,p.shape,shapeRadius,size,connected.length).entries()){
         ctx.fillStyle=palette[connected[i].id];ctx.beginPath();
         ctx.arc(dot.x,dot.y,dot.radius,0,TAU);ctx.fill();
       }

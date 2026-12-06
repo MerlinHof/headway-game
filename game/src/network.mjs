@@ -1,3 +1,4 @@
+import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {ridershipAt} from './commute.mjs';
 import {SERVICE_BUCKET,serviceDay} from './daylight.mjs';
@@ -6,7 +7,7 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
-export const RULES_VERSION=9;
+export const RULES_VERSION=10;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -141,7 +142,12 @@ function alignStation(city,origin,stations,usable=null){
 }
 export function schematic(a,b,bend=.5,simplify=true){
   const dx=b.x-a.x,dy=b.y-a.y,d=Math.min(Math.abs(dx),Math.abs(dy));
-  if(simplify&&d<9&&Math.max(Math.abs(dx),Math.abs(dy))>26)return [point(a.x,a.y),point(b.x,b.y)];
+  const major=Math.max(Math.abs(dx),Math.abs(dy));
+  // Nearly axial or diagonal legs read as a single stroke. A tiny
+  // correction either side of the main stroke makes a visible kink.
+  if(simplify&&major>26&&(d<9||major-d<Math.min(15,major*.13))){
+    return [point(a.x,a.y),point(b.x,b.y)];
+  }
   const flatX=dx-Math.sign(dx)*d,flatY=dy-Math.sign(dy)*d;
   return [point(a.x,a.y),point(a.x+flatX*bend,a.y+flatY*bend),
     point(b.x-flatX*(1-bend),b.y-flatY*(1-bend)),point(b.x,b.y)]
@@ -334,27 +340,41 @@ function junction(before,after){
   return {out:curve.slice(0,9),in:curve.slice(8)};
 }
 
-function overlapCost(path,others){
-  const bounds=p=>[
-    Math.min(...p.points.map(q=>q.x)),Math.max(...p.points.map(q=>q.x)),
-    Math.min(...p.points.map(q=>q.y)),Math.max(...p.points.map(q=>q.y))
-  ];
-  const [x1,x2,y1,y2]=bounds(path);
+const crossingCost=38;
+function crossingCount(path,other,stations){
+  if(pair(path.from,path.to)===pair(other.from,other.to))return 0;
+  const [x0,x1,y0,y1]=path.bounds,[a0,a1,b0,b1]=other.bounds;
+  if(a1<x0||a0>x1||b1<y0||b0>y1)return 0;
+  const common=[path.from,path.to].filter(id=>id===other.from||id===other.to).map(id=>stations[id]);
+  const hits=[];
+  for(let i=1;i<path.points.length;i++){
+    const a=path.points[i-1],b=path.points[i],dx=b.x-a.x,dy=b.y-a.y;
+    if(Math.max(a.x,b.x)<a0||Math.min(a.x,b.x)>a1||Math.max(a.y,b.y)<b0||Math.min(a.y,b.y)>b1)continue;
+    for(let j=1;j<other.points.length;j++){
+      const c=other.points[j-1],d=other.points[j],ex=d.x-c.x,ey=d.y-c.y;
+      const cross=dx*ey-dy*ex;
+      if(Math.abs(cross)<.00001)continue; // parallel sections are handled separately
+      const rx=c.x-a.x,ry=c.y-a.y,t=(rx*ey-ry*ex)/cross,u=(rx*dy-ry*dx)/cross;
+      if(t<-.00001||t>1.00001||u<-.00001||u>1.00001)continue;
+      const hit=point(a.x+t*dx,a.y+t*dy);
+      // The meeting under a shared symbol is intended. A crossover in
+      // its approach is not, even when it happens at a sampled vertex.
+      if(common.some(p=>dist(p,hit)<21)||hits.some(p=>dist(p,hit)<5))continue;
+      hits.push(hit);
+    }
+  }
+  return hits.length;
+}
+function overlapCost(path,others,stations){
+  const [x1,x2,y1,y2]=path.bounds;
   let cost=0;
   for(const other of others){
-    const [a,b,c,d]=other.bounds??=bounds(other);
+    const [a,b,c,d]=other.bounds;
     if(b+12<x1||a-12>x2||d+12<y1||c-12>y2)continue;
     for(const f of [.22,.42,.58,.78]){
       if(projectPath(atDistance(path,path.length*f),other).gap<11)cost+=1.2;
     }
-    for(let i=1;i<path.points.length;i++){
-      const start=path.points[i-1],end=path.points[i];
-      for(let j=1;j<other.points.length;j++){
-        const a=other.points[j-1],b=other.points[j];
-        const side=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
-        if(side(start,end,a)*side(start,end,b)<0&&side(a,b,start)*side(a,b,end)<0)cost+=.38;
-      }
-    }
+    cost+=crossingCost*crossingCount(path,other,stations);
   }
   return cost;
 }
@@ -479,7 +499,7 @@ function buildTrack(plan,legs,loop,smooth){
     return path;
   });
 }
-function uncrossTrack(initial,candidates,legs,loop,smooth){
+function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations){
   const seen=new Set();
   function evaluate(plan){
     const key=plan.map(o=>o.index).join();
@@ -487,28 +507,34 @@ function uncrossTrack(initial,candidates,legs,loop,smooth){
     seen.add(key);
     const paths=buildTrack(plan,legs,loop,smooth);
     const conflict=trackConflicts(paths,loop);
-    const cost=plan.reduce((sum,o,i)=>sum+o.cost+(i?turnCost(plan[i-1],o):0),loop?turnCost(plan.at(-1),plan[0]):0);
-    return {plan,paths,conflict,cost};
+    const crossed=new Set();
+    let crossings=0;
+    for(const [i,path] of paths.entries()){
+      const n=rendered.reduce((sum,other)=>sum+crossingCount(path,other,stations),0);
+      if(n){crossed.add(i);crossings+=n;}
+    }
+    const cost=plan.reduce((sum,o,i)=>sum+o.baseCost+(i?turnCost(plan[i-1],o):0),loop?turnCost(plan.at(-1),plan[0]):0);
+    return {plan,paths,conflict,crossed,crossings,cost:cost+crossings*crossingCost};
   }
   const compare=(a,b)=>a.conflict.count-b.conflict.count||a.cost-b.cost;
   let best=evaluate(initial),front=[best];
-  if(!best.conflict.count)return best;
+  if(!best.conflict.count&&!best.crossings)return best;
   // Preview runs during a drag. Bound the work on a long, tangled route.
   const searchBudget=108;
   for(let step=0;step<4&&front.length&&seen.size<searchBudget;step++){
     const next=[];
     search: for(const state of front){
-      for(const i of state.conflict.legs)for(const option of candidates[i]){
+      for(const i of new Set([...state.conflict.legs,...state.crossed]))for(const option of candidates[i]){
         if(seen.size>=searchBudget)break search;
         if(option===state.plan[i])continue;
         const plan=state.plan.slice();plan[i]=option;
         const trial=evaluate(plan);
         if(!trial)continue;
         if(compare(trial,best)<0)best=trial;
-        if(trial.conflict.count)next.push(trial);
+        if(trial.conflict.count||trial.crossings)next.push(trial);
       }
     }
-    if(!best.conflict.count)break;
+    if(!best.conflict.count&&!best.crossings)break;
     front=next.sort(compare).slice(0,3);
   }
   return best;
@@ -519,10 +545,24 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
   const conflicts=new Set();
   const choices=new Map(), rendered=[];
   let total=0;
-  for(const route of routes)for(const [a,b] of edges(route)){
+  for(const route of routes)for(const [i,[a,b]] of edges(route).entries()){
     const k=pair(a,b);
-    if(!groups.has(k))groups.set(k,{ids:[],orientation:Math.sign(b-a)});
-    groups.get(k).ids.push(route.id);
+    if(!groups.has(k))groups.set(k,{ids:[],forks:new Map()});
+    const group=groups.get(k);
+    group.ids.push(route.id);
+    const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)],length=dist(start,end);
+    const previous=i||route.loop?route.ids[(i+route.ids.length-1)%route.ids.length]:null;
+    const next=i+2<route.ids.length||route.loop?route.ids[(i+2)%route.ids.length]:null;
+    const fork=(id,at)=>{
+      if(id===null)return 0;
+      const station=stations[id];
+      // Base the ordering on the fork angle, not how far away its stop is.
+      return side(start,end,station)/(length*dist(at,station)||1);
+    };
+    group.forks.set(route.id,fork(previous,stations[a])+fork(next,stations[b]));
+  }
+  if(separated)for(const group of groups.values()){
+    group.ids.sort((a,b)=>group.forks.get(a)-group.forks.get(b)||a-b);
   }
   for(const route of routes){
     const paths=new Map(),legs=edges(route);
@@ -540,36 +580,48 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
           const shifts=blocked?[32,-32,52,-52,76,-76]:len>95?[28,-28,48,-48]:[];
           for(const d of shifts){
             const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
-            variants.push([...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)]);
+            const detour=cleanTrack([...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)]);
+            if(!blocked){
+              const distances=detour.slice(1).map((p,i)=>dist(p,detour[i]));
+              const length=distances.reduce((sum,d)=>sum+d,0);
+              // Avoid a shortcut that has to run backward or adds a short
+              // return jog. Still allow bigger bends to route around stations.
+              if(length>len*1.35||detour.slice(1).some((p,i)=>
+                (p.x-detour[i].x)*dx+(p.y-detour[i].y)*dy<-.03*len*distances[i])){variants.push(null);continue;}
+            }
+            variants.push(detour);
           }
         }
-        for(let i=0;i<variants.length;i++)variants[i]=cleanTrack(variants[i]);
-        canonical.set(key,variants.map((pts,index)=>{
+        canonical.set(key,variants.flatMap((variant,index)=>{
+          if(!variant)return [];
+          const pts=cleanTrack(variant);
           const path=pathOf(pts),spans=waterSpans(city,path);
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
           const cost=classic?used*10+Number(collision)*5+(index===0?0:1):
             used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.09+
             trackShapeCost(pts)+(index===0?0:.15);
-          return {pts,cost,index};
+          return [{pts,cost,index}];
         }));
       }
-      const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*(separated?laneGap:8.5)*(classic?1:group.orientation);
+      const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*(separated?laneGap:8.5);
       const old=previous?.get(route.id)?.get(key);
       const eligible=canonical.get(key).filter(o=>!shared.has(key)||o.index===shared.get(key));
       return eligible.map(option=>{
         const pts=offset(option.pts,lane);
         const directed=a>b?pts.slice().reverse():pts;
-        const path=pathOf(directed);
-        const overlap=classic||option.index===old||group.ids.length>1?0:overlapCost(path,rendered);
+        const path={...pathOf(directed),from:a,to:b};
+        path.bounds=pathBounds(path);
+        const overlap=classic||group.ids.length>1?0:overlapCost(path,rendered,stations);
         const stability=old!=null&&old!==option.index?7:0;
-        return {...option,cost:option.cost+overlap+stability,pts:directed,entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1))};
+        const baseCost=option.cost+stability;
+        return {...option,baseCost,cost:baseCost+overlap,pts:directed,entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1))};
       });
     });
     if(!legs.length){lines.set(route.id,paths);continue;}
     const smooth=style==='smooth';
     let planned=classic?candidates.map(options=>options.slice().sort((a,b)=>a.cost-b.cost)[0]):chooseRoute(candidates,route.loop);
-    const track=uncrossTrack(planned,candidates,legs,route.loop,smooth);
+    const track=uncrossTrack(planned,candidates,legs,route.loop,smooth,classic?[]:rendered,stations);
     planned=track.plan;
     const usedChoices=new Map();
     for(let i=0;i<legs.length;i++){
@@ -585,7 +637,8 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
       if(separated&&groups.get(pair(a,b)).ids.length===1){
         final[i]=parallelPath(path,others);
         final[i].bounds??=pathBounds(final[i]);
-        if(final[i]!==path&&trackConflicts(final,route.loop).count>track.conflict.count)final[i]=path;
+        if(final[i]!==path&&(trackConflicts(final,route.loop).count>track.conflict.count||
+           others.some(other=>crossingCount(final[i],other,stations)>crossingCount(path,other,stations))))final[i]=path;
       }
     }
     if(trackConflicts(final,route.loop).count)conflicts.add(route.id);
@@ -640,10 +693,10 @@ const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
 
 const trackStyles=['smooth','angular','classic'];
 export class Network {
-  constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={}){
+  constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
     this.s=snapshot??{city,mode,seed,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
-      stock:{...CITIES[city].stock},spawnAt:31,changeAt:190,week:0,reward:null,failed:null,
+      stock:{...CITIES[city].stock},spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
       records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0}}};
     if(snapshot&&(!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
@@ -659,10 +712,8 @@ export class Network {
     if(!snapshot){
       this.s.spawnAt=this.rules.firstSpawn;
       if(mode==='Creative')this.s.stock={loco:40,car:40,cross:80,hub:80,lines:7};
-      this.city.starting.forEach(([x,y],i)=>{
-        while(!shoreClear(this.city,{x,y}))y-=16;
-        this.addStation(x,y,i,0);
-      });
+      const opening=openingLayout(this.city.starting,seed,p=>shoreClear(this.city,p),!fixedOpening&&mode!=='Daily');
+      opening.forEach((p,i)=>this.addStation(p.x,p.y,i,0,fixedOpening||mode==='Daily'?null:p));
       this.addPassenger(this.s.stations[0],1);
       this.addPassenger(this.s.stations[1],2);
       this.addPassenger(this.s.stations[2],0);
@@ -681,7 +732,7 @@ export class Network {
     const id=this.s.nextStation++;
     const origin={x,y};
     ({x,y}=placed??alignStation(this.city,origin,this.s.stations));
-    this.s.stations.push({id,x,y,origin,shape,born,queue:[],hub:false,crowd:0,changed:-999,oldShape:shape,
+    this.s.stations.push({id,x,y,origin,shape,born,queue:[],hub:false,crowd:0,
       demand:15+this.rand()*12,activity:.7+this.rand()*.7,recentLoss:0});
     this.dirty=true;
   }
@@ -1506,22 +1557,9 @@ export class Network {
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
     if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
-    if(s.mode!=='Creative'&&s.time>=s.changeAt&&s.stations.length>=7){
-      const p=s.stations[3+Math.floor(this.rand()*(s.stations.length-3))];
-      p.oldShape=p.shape;p.shape=(p.shape+1+Math.floor(this.rand()*5))%SHAPES.length;
-      // Existing requests keep their destination; a newly matching local stop resolves without a scored trip.
-      p.queue=p.queue.filter(rider=>{
-        if(rider.shape!==p.shape)return true;
-        s.records.local++;
-        this.events.push({type:'deliver',station:p.id,shape:rider.shape});
-        return false;
-      });
-      p.changed=s.time;s.changeAt+=90+this.rand()*100;this.dirty=true;
-      this.events.push({type:'change',station:p.id,shape:p.shape});
-    }
     const shapes=new Map();
     const totalWeight=s.stations.reduce((sum,p)=>{
-      const since=Math.max(p.born,p.changed);
+      const since=p.born;
       shapes.set(p.shape,Math.min(shapes.get(p.shape)??Infinity,since));
       return sum+p.activity;
     },0);

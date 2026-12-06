@@ -13,5 +13,11 @@ for(const zoom of [.18,.27,.5,.75,1,1.55,2,4.2]){
   assert(Math.abs(normal({hub:true},zoom)/r-18/14.5)<1e-8);
 }
 assert.equal(stationOpticalScale.length,8);
-assert(stationOpticalScale.every(x=>x>=1&&x<1.4));
+assert(stationOpticalScale.every(x=>x>=.95&&x<1.4));
+// A square's bounding-box width must not match the circle diameter:
+// its corners and unbroken outline give it more visual weight.
+assert(.77*stationOpticalScale[2]<.92);
+const squareArea=(1.54*stationOpticalScale[2])**2;
+assert(squareArea/Math.PI>.96&&squareArea/Math.PI<1.05);
+assert(Math.sqrt(3)*stationOpticalScale[1]>2);
 console.log('PASS consistent station, rail and train ratios throughout zoom, with uniform normal stations and explicit interchange emphasis.');
