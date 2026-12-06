@@ -1,14 +1,14 @@
 import {lakeOutline} from './terrain.mjs';
 import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
-import {ridershipAt} from './commute.mjs';
+import {networkDemand,ridershipAt,stationMarket,tripDestination} from './commute.mjs';
 import {SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
-export const RULES_VERSION=12;
+export const RULES_VERSION=13;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -918,17 +918,13 @@ export class Network {
     const [end,min,max]=this.rules.impatience[i], start=this.rules.impatience[i-1]?.[0]??0;
     return mix(min,max,(roll-start)/(end-start))*this.rules.patience;
   }
-  demandWait(station,totalWeight){
-    const t=this.s.time;
-    const start=this.s.mode==='Creative'?26:24;
-    const budget=(3/start)*this.city.demand*this.rules.demand*(1+(t/150)**1.37);
-    const young=station.born===0?1:mix(.25,1,clamp((t-station.born-8)/22,0,1));
-    const relief=t<this.s.reliefUntil?.79:1;
-    return totalWeight/(budget*station.activity*young*relief)*(.45+this.rand()*1.1);
+  demandWait(station){
+    // Keep saved timers in baseline seconds, but renew with bounded random
+    // intervals to avoid implausible bursts from a single platform.
+    return (this.s.mode==='Creative'?26:24)/station.activity*(.45+this.rand()*1.1);
   }
-  destination(station,shapes){
-    const weights=shapes.filter(([shape])=>shape!==station.shape).map(([shape,since])=>
-      [shape,shape<3?1:.58*clamp((this.s.time-since)/35,.025,1)]);
+  destination(station,markets){
+    const weights=tripDestination(station,this.s.stations,markets);
     let roll=this.rand()*weights.reduce((sum,[,weight])=>sum+weight,0);
     for(const [shape,weight] of weights){
       roll-=weight;
@@ -1712,25 +1708,26 @@ export class Network {
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
     if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
-    const shapes=new Map();
-    const totalWeight=s.stations.reduce((sum,p)=>{
-      const since=p.born;
-      shapes.set(p.shape,Math.min(shapes.get(p.shape)??Infinity,since));
-      return sum+p.activity;
-    },0);
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
-    // Count demand in baseline seconds, shared across every station. Long
-    // waits then see the actual hours they span, instead of freezing a rush
-    // or quiet speed until the next passenger happens to arrive.
-    const demandElapsed=dt*ridershipAt(s.time);
-    for(const p of s.stations){
+    // Integrate rates as the clock advances; don't freeze the peak hour
+    // into the next interval. Refresh the market once per simulation second.
+    if(!this.demandMarket||Math.floor(s.time)!==this.demandMarket.second||
+      s.stations.length!==this.demandMarket.stops.length){
+      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread));
+      this.demandMarket={stops,second:Math.floor(s.time),weight:stops.reduce((sum,p)=>sum+p.origin,0)};
+    }
+    const market=this.demandMarket;
+    const relief=s.time<s.reliefUntil?.79:1;
+    const demandElapsed=dt*ridershipAt(s.time)*this.city.demand*this.rules.demand*relief*
+      3*networkDemand(s.stations.length)/(market.weight||1);
+    for(const [i,p] of s.stations.entries()){
       const limit=this.crowdLimit(p),wasCrowded=p.queue.length>=limit;
       this.expireWaiting(p);
-      p.demand-=demandElapsed;
+      p.demand-=demandElapsed*market.stops[i].origin/p.activity;
       if(p.demand<=0){
-        const shape=this.destination(p,[...shapes]);
+        const shape=this.destination(p,market.stops);
         if(shape!==undefined&&p.queue.length<200)this.addPassenger(p,shape);
-        p.demand=this.demandWait(p,totalWeight);
+        p.demand+=this.demandWait(p);
       }
       const crowded=p.queue.length>=limit;
       if(crowded!==wasCrowded)this.dirty=true;

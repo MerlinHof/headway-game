@@ -140,7 +140,7 @@ function progress(){
   if(s.mode==='Creative'||s.mode==='Endless')return;
   const key=s.city+'/'+s.mode;
   profile.scores[key]=Math.max(s.score,profile.scores[key]??0);
-  if(s.mode==='Daily'&&s.challenge){
+  if(s.mode==='Daily'&&s.challenge&&s.challengeRules===RULES_VERSION){
     const dailyKey=dailyRecord(s.challenge,s.challengeRules??1);
     const old=profile.daily[dailyKey]??{best:0,completed:false};
     profile.daily[dailyKey]={best:Math.max(s.score,old.best),completed:old.completed||s.failed!==null};
@@ -874,7 +874,10 @@ $('pause-home').onclick=()=>{progress();save();show('home');uiSound();};
 $('settings-open').onclick=()=>{returnScreen='home';show('settings');uiSound();};
 $('pause-settings').onclick=()=>{returnScreen='pause';show('settings');uiSound();};
 $('help-open').onclick=()=>{show('help');uiSound();};
-$('retry').onclick=()=>begin(game.s.city,game.s.mode,false,game.s.mode==='Daily'?game.s.seed:null,game.s.challenge,game.s.challengeRules??1);
+$('retry').onclick=()=>{
+  const s=game.s, sameDaily=s.mode==='Daily'&&s.challengeRules===RULES_VERSION;
+  begin(s.city,s.mode,false,sameDaily?s.seed:null,sameDaily?s.challenge:null);
+};
 $('freeplay').onclick=()=>{
   game.s.mode='Endless';game.s.failed=null;game.s.paused=false;
   for(const p of game.s.stations)p.crowd=Math.min(p.crowd,game.city.limit*.85);

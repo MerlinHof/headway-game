@@ -250,7 +250,41 @@ function ridershipAt(time){
   const emphasis=.36+.64*smooth(Math.max(0,Math.min(1,time/65)));
   return 1+(ridershipAtHour(cityHour(time))-1)*emphasis;
 }
-return {ridershipAt};
+
+// Stylized trip generation, not a forecast for any real city. Larger cities
+// generate more journeys, but service areas overlap as stops are added.
+function networkDemand(stops){
+  const population=Math.max(3,stops)/3;
+  return population**.86*(1+.35*(1-1/population));
+}
+
+function employment(p,spread){
+  const radius=Math.hypot(p.x/1.17,p.y/(.83*spread));
+  return Math.exp(-radius/270);
+}
+function stationMarket(p,time,spread){
+  const center=employment(p,spread);
+  const h=cityHour(time);
+  const wave=(peak,width)=>Math.exp(-((h-peak)**2)/(2*width**2));
+  const commute=wave(8,1.8)-wave(17.6,2.1);
+  // Downtown generates all-day trips; morning departures skew residential,
+  // then reverse for the evening commute. Activity is fixed per neighborhood.
+  const young=p.born===0?1:.22+.78*smooth(Math.max(0,Math.min(1,(time-p.born)/45)));
+  return {origin:p.activity*(.85+.30*center-.36*commute*(center-.32))*young,
+    attraction:(.88+.48*center+.72*commute*(center-.32))*(.55+.45*young)};
+}
+
+function tripDestination(origin,stations,markets){
+  return stations.flatMap((p,i)=>{
+    if(p.shape===origin.shape)return [];
+    const radius=Math.hypot(p.x-origin.x,p.y-origin.y);
+    // Local trips are more common, but every distinct destination shape
+    // remains possible. Aggregate by sampling a station and using its shape.
+    const distanceWeight=.075+.925*Math.exp(-radius/250);
+    return [[p.shape,markets[i].attraction*distanceWeight]];
+  });
+}
+return {networkDemand, ridershipAt, stationMarket, tripDestination};
 })();
 
 // network.mjs
@@ -258,13 +292,13 @@ __headwayModules["network.mjs"] = (() => {
 const {lakeOutline} = __headwayModules["terrain.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
-const {ridershipAt} = __headwayModules["commute.mjs"];
+const {networkDemand, ridershipAt, stationMarket, tripDestination} = __headwayModules["commute.mjs"];
 const {SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=144;
-const RULES_VERSION=12;
+const RULES_VERSION=13;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1174,17 +1208,13 @@ class Network {
     const [end,min,max]=this.rules.impatience[i], start=this.rules.impatience[i-1]?.[0]??0;
     return mix(min,max,(roll-start)/(end-start))*this.rules.patience;
   }
-  demandWait(station,totalWeight){
-    const t=this.s.time;
-    const start=this.s.mode==='Creative'?26:24;
-    const budget=(3/start)*this.city.demand*this.rules.demand*(1+(t/150)**1.37);
-    const young=station.born===0?1:mix(.25,1,clamp((t-station.born-8)/22,0,1));
-    const relief=t<this.s.reliefUntil?.79:1;
-    return totalWeight/(budget*station.activity*young*relief)*(.45+this.rand()*1.1);
+  demandWait(station){
+    // Keep saved timers in baseline seconds, but renew with bounded random
+    // intervals to avoid implausible bursts from a single platform.
+    return (this.s.mode==='Creative'?26:24)/station.activity*(.45+this.rand()*1.1);
   }
-  destination(station,shapes){
-    const weights=shapes.filter(([shape])=>shape!==station.shape).map(([shape,since])=>
-      [shape,shape<3?1:.58*clamp((this.s.time-since)/35,.025,1)]);
+  destination(station,markets){
+    const weights=tripDestination(station,this.s.stations,markets);
     let roll=this.rand()*weights.reduce((sum,[,weight])=>sum+weight,0);
     for(const [shape,weight] of weights){
       roll-=weight;
@@ -1968,25 +1998,26 @@ class Network {
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
     if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
-    const shapes=new Map();
-    const totalWeight=s.stations.reduce((sum,p)=>{
-      const since=p.born;
-      shapes.set(p.shape,Math.min(shapes.get(p.shape)??Infinity,since));
-      return sum+p.activity;
-    },0);
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
-    // Count demand in baseline seconds, shared across every station. Long
-    // waits then see the actual hours they span, instead of freezing a rush
-    // or quiet speed until the next passenger happens to arrive.
-    const demandElapsed=dt*ridershipAt(s.time);
-    for(const p of s.stations){
+    // Integrate rates as the clock advances; don't freeze the peak hour
+    // into the next interval. Refresh the market once per simulation second.
+    if(!this.demandMarket||Math.floor(s.time)!==this.demandMarket.second||
+      s.stations.length!==this.demandMarket.stops.length){
+      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread));
+      this.demandMarket={stops,second:Math.floor(s.time),weight:stops.reduce((sum,p)=>sum+p.origin,0)};
+    }
+    const market=this.demandMarket;
+    const relief=s.time<s.reliefUntil?.79:1;
+    const demandElapsed=dt*ridershipAt(s.time)*this.city.demand*this.rules.demand*relief*
+      3*networkDemand(s.stations.length)/(market.weight||1);
+    for(const [i,p] of s.stations.entries()){
       const limit=this.crowdLimit(p),wasCrowded=p.queue.length>=limit;
       this.expireWaiting(p);
-      p.demand-=demandElapsed;
+      p.demand-=demandElapsed*market.stops[i].origin/p.activity;
       if(p.demand<=0){
-        const shape=this.destination(p,[...shapes]);
+        const shape=this.destination(p,market.stops);
         if(shape!==undefined&&p.queue.length<200)this.addPassenger(p,shape);
-        p.demand=this.demandWait(p,totalWeight);
+        p.demand+=this.demandWait(p);
       }
       const crowded=p.queue.length>=limit;
       if(crowded!==wasCrowded)this.dirty=true;
@@ -3472,7 +3503,7 @@ function progress(){
   if(s.mode==='Creative'||s.mode==='Endless')return;
   const key=s.city+'/'+s.mode;
   profile.scores[key]=Math.max(s.score,profile.scores[key]??0);
-  if(s.mode==='Daily'&&s.challenge){
+  if(s.mode==='Daily'&&s.challenge&&s.challengeRules===RULES_VERSION){
     const dailyKey=dailyRecord(s.challenge,s.challengeRules??1);
     const old=profile.daily[dailyKey]??{best:0,completed:false};
     profile.daily[dailyKey]={best:Math.max(s.score,old.best),completed:old.completed||s.failed!==null};
@@ -4206,7 +4237,10 @@ $('pause-home').onclick=()=>{progress();save();show('home');uiSound();};
 $('settings-open').onclick=()=>{returnScreen='home';show('settings');uiSound();};
 $('pause-settings').onclick=()=>{returnScreen='pause';show('settings');uiSound();};
 $('help-open').onclick=()=>{show('help');uiSound();};
-$('retry').onclick=()=>begin(game.s.city,game.s.mode,false,game.s.mode==='Daily'?game.s.seed:null,game.s.challenge,game.s.challengeRules??1);
+$('retry').onclick=()=>{
+  const s=game.s, sameDaily=s.mode==='Daily'&&s.challengeRules===RULES_VERSION;
+  begin(s.city,s.mode,false,sameDaily?s.seed:null,sameDaily?s.challenge:null);
+};
 $('freeplay').onclick=()=>{
   game.s.mode='Endless';game.s.failed=null;game.s.paused=false;
   for(const p of game.s.stations)p.crowd=Math.min(p.crowd,game.city.limit*.85);

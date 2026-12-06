@@ -35,7 +35,7 @@ No install, terminal, or internet connection is needed. Progress saves in the br
 
 Headway has **ten fictional cities**, each with its own rivers or coastal waters, lakes, contour lines, train characteristics, and synthesized sound palette. New games vary the three opening stops within each city’s familiar street-map layout. The Daily challenge keeps the same opening for everyone. Later stations cluster downtown and spread out in the suburbs. Growth slows as your network expands, with room for up to **144 stations through natural growth**.
 
-Morning and evening bring a rush; nights are quieter. Those patterns follow the city clock regardless of your choice of Day, Night, or system appearance. **1×, 2×, and 4×** speed up the whole simulation together, not just the trains.
+Demand grows with the number of stations rather than with the age of the run. New stops build up gradually. Short trips are more common, and the commuting flow leans toward downtown in the morning and back out in the evening. Morning and evening bring a rush; nights are quieter. Those patterns follow the city clock regardless of your choice of Day, Night, or system appearance. **1×, 2×, and 4×** speed up the whole simulation together, not just the trains.
 On a phone, use **Settings → Game audio → Test sound** if you don’t hear music or effects. Check your media volume and Silent mode.
 
 ### Know when it’s working

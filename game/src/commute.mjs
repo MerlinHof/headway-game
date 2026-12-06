@@ -27,3 +27,37 @@ export function ridershipAt(time){
   const emphasis=.36+.64*smooth(Math.max(0,Math.min(1,time/65)));
   return 1+(ridershipAtHour(cityHour(time))-1)*emphasis;
 }
+
+// Stylized trip generation, not a forecast for any real city. Larger cities
+// generate more journeys, but service areas overlap as stops are added.
+export function networkDemand(stops){
+  const population=Math.max(3,stops)/3;
+  return population**.86*(1+.35*(1-1/population));
+}
+
+function employment(p,spread){
+  const radius=Math.hypot(p.x/1.17,p.y/(.83*spread));
+  return Math.exp(-radius/270);
+}
+export function stationMarket(p,time,spread){
+  const center=employment(p,spread);
+  const h=cityHour(time);
+  const wave=(peak,width)=>Math.exp(-((h-peak)**2)/(2*width**2));
+  const commute=wave(8,1.8)-wave(17.6,2.1);
+  // Downtown generates all-day trips; morning departures skew residential,
+  // then reverse for the evening commute. Activity is fixed per neighborhood.
+  const young=p.born===0?1:.22+.78*smooth(Math.max(0,Math.min(1,(time-p.born)/45)));
+  return {origin:p.activity*(.85+.30*center-.36*commute*(center-.32))*young,
+    attraction:(.88+.48*center+.72*commute*(center-.32))*(.55+.45*young)};
+}
+
+export function tripDestination(origin,stations,markets){
+  return stations.flatMap((p,i)=>{
+    if(p.shape===origin.shape)return [];
+    const radius=Math.hypot(p.x-origin.x,p.y-origin.y);
+    // Local trips are more common, but every distinct destination shape
+    // remains possible. Aggregate by sampling a station and using its shape.
+    const distanceWeight=.075+.925*Math.exp(-radius/250);
+    return [[p.shape,markets[i].attraction*distanceWeight]];
+  });
+}
