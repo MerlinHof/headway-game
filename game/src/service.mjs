@@ -37,7 +37,9 @@ export function following(current,others,cruise){
     let ahead=(next.front-front)*dir;
     if(axis.loop)ahead=mod(ahead,axis.length);
     if(ahead<0||(ahead===0&&next.id>current.id))continue;
-    const distance=ahead-Math.abs(next.front-next.back)-30;
+    const nose=current.nose??front+dir*15;
+    const rear=next.rear??next.back-dir*15;
+    const distance=ahead-(next.front-rear)*dir-(nose-front)*dir;
     if(distance<gap){gap=distance;aheadVelocity=next.velocity;}
   }
   const standstill=15;

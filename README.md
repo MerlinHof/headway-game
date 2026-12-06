@@ -77,11 +77,12 @@ The map shows completed and failed journeys and the success rate. Journeys in pr
 | :--- | :--- |
 | **Build and extend a route** | Drag through stations. Retrace the drag to remove provisional stops. To start another line at a shared stop, select an empty route slot first. |
 | **Edit a route** | Pull track to insert a stop; pull away from a stop to bypass it. Option-click or right-click a stop to remove it from the route. |
-| **Cross or go around** | When both routes are viable, compare permit costs and length before choosing a bridge or a detour. |
+| **Cross or go around** | Headway automatically follows a viable dry route. A bridge uses a permit only when the planner cannot find a dry connection. |
 | **Move trains or carriages** | Drag to the receiving route or train. Drop onto the highlighted infrastructure dock to return equipment. |
 | **Pan and zoom** | Scroll or pinch to zoom. Middle-drag, Shift-drag, or use two fingers to pan. Press <kbd>0</kbd> to reset the view. |
 | **Fullscreen** | Use the top-right button on the main menu or the display control in Settings, where supported by your browser. |
 | **Control time** | Use the on-screen buttons, <kbd>Space</kbd> to pause, or <kbd>1</kbd>, <kbd>2</kbd>, <kbd>4</kbd> to change speed. <kbd>Esc</kbd> opens the pause menu. |
+| **Read the statistics** | Click total journeys to see average waits, intermediate stops, and time stopped along completed trips. |
 | **Build by keyboard** | Focus the map, use the arrows to select a station, then press <kbd>Enter</kbd> to start or commit the route. |
 
 <details>

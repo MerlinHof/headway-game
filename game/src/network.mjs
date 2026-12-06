@@ -8,11 +8,11 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
-export const RULES_VERSION=11;
+export const RULES_VERSION=12;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
-  lateWaitWeight:.6, lateWaitDecay:40, maxDwell:2.6
+  lateWaitWeight:.6, lateWaitDecay:40, boardingWindow:2.6
 });
 const CAR_SPACING=34;
 export const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
@@ -205,7 +205,7 @@ export function pathOf(pts,smooth=true){
   if(pts.length>1)points.push(pts.at(-1));
   return measuredPath(points);
 }
-function measuredPath(raw){
+export function measuredPath(raw){
   const points=raw.filter((p,i)=>!i||dist(p,raw[i-1])>.001);
   const lengths=[0];
   for(let i=1;i<points.length;i++)lengths.push(lengths.at(-1)+dist(points[i-1],points[i]));
@@ -242,18 +242,27 @@ export function vehiclePose(train,path,logicalDistance,index,terminalApproach=fa
 }
 function paintPose(train,path,nextPath,distance){
   const onTrack=d=>{
-    if(d>path.length&&nextPath)return atDistance(nextPath,d-path.length);
+    if(d>path.length&&nextPath&&d-path.length<=nextPath.length)return atDistance(nextPath,d-path.length);
     if(d>=0)return atDistance(path,d);
     const previous=historicalPosition(train.history??[],d);
     if(previous)return previous;
-    const start=atDistance(path,0);
-    return {x:start.x+Math.cos(start.angle)*d,y:start.y+Math.sin(start.angle)*d,angle:start.angle};
+    const history=train.history??[],earliest=history.at(-1)??path;
+    const toEarliest=d+history.reduce((sum,p)=>sum+p.length,0);
+    const start=atDistance(earliest,0);
+    return {x:start.x+Math.cos(start.angle)*toEarliest,y:start.y+Math.sin(start.angle)*toEarliest,angle:start.angle};
   };
   const center=onTrack(distance),front=onTrack(distance+9),rear=onTrack(distance-9);
   return {...center,angle:dist(front,rear)>.5?heading(rear,front):center.angle,distance};
 }
 export const mapSymbolScale=zoom=>clamp(1/zoom,.79,1.4);
 export const vehicleBodyScale=mapSymbolScale;
+// Use the largest painted consist for rail clearance, even when the map is
+// zoomed in. Zoom should never change how a train drives.
+const CLEARANCE_ZOOM=.5;
+function bodyReach(index){
+  const body=vehicleBody(index);
+  return Math.hypot(body.length,body.height)*vehicleBodyScale(CLEARANCE_ZOOM)/2;
+}
 const locomotiveBody=Object.freeze({length:32.5,height:15.2});
 const carriageBody=Object.freeze({length:31,height:14});
 export const vehicleBody=index=>index===0?locomotiveBody:carriageBody;
@@ -274,9 +283,12 @@ export function visualFormation(train,path,logicalDistance,terminalApproach=fals
   // Paint from the same terminal anchor at the reversal, but use the
   // visual footprint rather than the larger service-spacing footprint.
   const lead=train.departedTerminal&&path.length?mix(Math.min(span,fit),path.length,d/path.length):d;
-  const approach=terminalApproach?clamp(1-(path.length-d)/Math.max(span+15,30),0,1):0;
+  const phase=terminalApproach?clamp(1-(path.length-d)/Math.max(span+15,30),0,1):0;
+  const approach=phase*phase*(3-2*phase);
   const squeeze=Math.min(train.departedTerminal?lead/span:1,span>fit?mix(1,fit/span,approach):1);
-  const poses=[paintPose(train,path,nextPath,lead)];
+  const correction=clamp((squeeze-.82)/.18,0,1);
+  const onward=terminalApproach?null:nextPath;
+  const poses=[paintPose(train,path,onward,lead)];
   for(let i=1;i<=cars;i++){
     const ahead=poses[i-1],nominal=desired[i-1]*squeeze;
     // Curves change the two facing silhouettes. Find a bounded correction
@@ -288,14 +300,20 @@ export function visualFormation(train,path,logicalDistance,terminalApproach=fals
     };
     let minimum=nominal*.74,maximum=nominal*1.35;
     if(train.departedTerminal)maximum=Math.min(maximum,Math.max(0,ahead.distance));
-    let offset=Math.min(nominal,maximum),pose=paintPose(train,path,nextPath,ahead.distance-offset);
-    // Closed-in terminal legs use their available track; no body rescaling.
-    if(squeeze===1&&maximum>minimum&&Math.abs(spacingError(pose))>.18){
-      for(let j=0;j<7;j++){
-        if(spacingError(pose)>0)maximum=offset;else minimum=offset;
-        offset=(minimum+maximum)/2;
-        pose=paintPose(train,path,nextPath,ahead.distance-offset);
+    const atOffset=offset=>paintPose(train,path,onward,ahead.distance-offset);
+    let offset=Math.min(nominal,maximum),pose=atOffset(offset);
+    // Find a local offset near the nominal spacing. Use the best bracket
+    // around nominal, then blend continuously as a short leg compresses.
+    const error=spacingError(pose);
+    if(correction>0&&maximum>minimum&&Math.abs(error)>1e-6){
+      if(error>0)maximum=offset;else minimum=offset;
+      let low=spacingError(atOffset(minimum)),high=spacingError(atOffset(maximum));
+      for(let j=0;j<8;j++){
+        const mid=(minimum+maximum)/2,e=spacingError(atOffset(mid));
+        if(e>0){maximum=mid;high=e;}else{minimum=mid;low=e;}
       }
+      const root=low>=0?minimum:high<=0?maximum:mix(minimum,maximum,-low/(high-low));
+      pose=atOffset(mix(offset,root,correction*correction*(3-2*correction)));
     }
     poses.push(pose);
   }
@@ -464,11 +482,16 @@ function cleanTrack(points){
   return clean;
 }
 function trackShapeCost(points){
-  let cost=0;
+  let cost=0,lastTurn=0;
   for(let i=1;i<points.length-1;i++){
     const [a,b,c]=points.slice(i-1,i+2);
-    const turn=angleBetween(heading(a,b),heading(b,c))/(Math.PI/4);
-    cost+=turn*turn*1.35+Math.max(0,20-Math.min(dist(a,b),dist(b,c)))*turn*.23;
+    const delta=heading(b,c)-heading(a,b);
+    const signed=Math.atan2(Math.sin(delta),Math.cos(delta))/(Math.PI/4);
+    const turn=Math.abs(signed),stub=Math.min(dist(a,b),dist(b,c));
+    cost+=turn*turn*1.5+Math.max(0,32-stub)*turn*.34;
+    // A rapid reversal reads as a kink, even with fillets on both corners.
+    if(lastTurn*signed<0)cost+=Math.min(-lastTurn*signed,2)*Math.max(0,60-dist(a,b))*.25;
+    lastTurn=signed;
   }
   return cost;
 }
@@ -529,7 +552,7 @@ function buildTrack(plan,legs,loop,smooth){
     return path;
   });
 }
-function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations){
+function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city,preferDry){
   const seen=new Set();
   function evaluate(plan){
     const key=plan.map(o=>o.index).join();
@@ -537,39 +560,44 @@ function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations){
     seen.add(key);
     const paths=buildTrack(plan,legs,loop,smooth);
     const conflict=trackConflicts(paths,loop);
-    const crossed=new Set();
-    let crossings=0;
+    const crossed=new Set(),wetLegs=new Set();
+    let crossings=0,wetCount=0;
+    for(const [i,path] of paths.entries()){
+      if(!preferDry.has(pair(...legs[i])))continue;
+      const spans=waterSpans(city,path).length;
+      if(spans){wetLegs.add(i);wetCount+=spans;}
+    }
     for(const [i,path] of paths.entries()){
       const n=rendered.reduce((sum,other)=>sum+crossingCount(path,other,stations),0);
       if(n){crossed.add(i);crossings+=n;}
     }
     const cost=plan.reduce((sum,o,i)=>sum+o.baseCost+(i?turnCost(plan[i-1],o):0),loop?turnCost(plan.at(-1),plan[0]):0);
-    return {plan,paths,conflict,crossed,crossings,cost:cost+crossings*crossingCost};
+    return {plan,paths,conflict,crossed,crossings,wetLegs,wetCount,cost:cost+crossings*crossingCost};
   }
-  const compare=(a,b)=>a.conflict.count-b.conflict.count||a.cost-b.cost;
+  const compare=(a,b)=>a.conflict.count-b.conflict.count||a.wetCount-b.wetCount||a.cost-b.cost;
   let best=evaluate(initial),front=[best];
-  if(!best.conflict.count&&!best.crossings)return best;
+  if(!best.conflict.count&&!best.crossings&&!best.wetCount)return best;
   // Preview runs during a drag. Bound the work on a long, tangled route.
   const searchBudget=108;
   for(let step=0;step<4&&front.length&&seen.size<searchBudget;step++){
     const next=[];
     search: for(const state of front){
-      for(const i of new Set([...state.conflict.legs,...state.crossed]))for(const option of candidates[i]){
+      for(const i of new Set([...state.conflict.legs,...state.wetLegs,...state.crossed]))for(const option of candidates[i]){
         if(seen.size>=searchBudget)break search;
         if(option===state.plan[i])continue;
         const plan=state.plan.slice();plan[i]=option;
         const trial=evaluate(plan);
         if(!trial)continue;
         if(compare(trial,best)<0)best=trial;
-        if(trial.conflict.count||trial.crossings)next.push(trial);
+        if(trial.conflict.count||trial.crossings||trial.wetCount)next.push(trial);
       }
     }
-    if(!best.conflict.count&&!best.crossings)break;
+    if(!best.conflict.count&&!best.crossings&&!best.wetCount)break;
     front=next.sort(compare).slice(0,3);
   }
   return best;
 }
-export function geometry(city,stations,routes,style='smooth',previous=null){
+export function geometry(city,stations,routes,style='smooth',previous=null,preferDry=new Set()){
   const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map();
   const classic=style==='classic',separated=!classic;
   const conflicts=new Set();
@@ -606,15 +634,28 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
         const nearby=stations.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<95);
         const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<23)?1:0),0);
         const variants=[.5,0,1].map(bend=>schematic(start,end,bend,!classic));
+        // Make a single broad elbow available before trying multiple bends.
+        // On very short axial stubs, a shallow direct stroke reads cleaner.
+        const stub=Math.abs(Math.abs(end.x-start.x)-Math.abs(end.y-start.y));
+
         if(!classic){
           const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
           const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
           const blocked=variants.every(points=>blocking(points)>0);
-          const wetDirect=variants.some(points=>waterSpans(city,pathOf(points,style==='smooth')).length);
+          const wetDirect=variants.slice(0,3).some(points=>waterSpans(city,pathOf(points,style==='smooth')).length);
           const shifts=blocked?[32,-32,52,-52,76,-76]:
             len>95||wetDirect?[28,-28,48,-48]:[];
           if(wetDirect)shifts.push(84,-84,118,-118);
-          for(const d of shifts){
+          // Keep the search local. A viable lakeshore route can need more
+          // room than the small offsets used for clearing a station.
+          if(wetDirect&&(preferDry.has(key)||alignment.get(key)===false))shifts.push(156,-156,200,-200,250,-250);
+          for(const [j,d] of shifts.entries()){
+            // A wide, forward-moving shoulder avoids the little right-angle
+            // S-bends from joining two independent schematic legs at a waypoint.
+            const bank=(f,h)=>point(start.x+dx*f-dy*h/len,start.y+dy*f+dx*h/len);
+            variants[40+j]=[start,bank(.30,.9*d),bank(.70,.9*d),end];
+          }
+          for(const [j,d] of shifts.entries()){
             const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
             const detour=cleanTrack([...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)]);
             if(!blocked){
@@ -623,11 +664,12 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
               // Avoid a shortcut that has to run backward or adds a short
               // return jog. Still allow bigger bends to route around stations.
               if((!wetDirect&&length>len*1.35)||detour.slice(1).some((p,i)=>
-                (p.x-detour[i].x)*dx+(p.y-detour[i].y)*dy<-.03*len*distances[i])){variants.push(null);continue;}
+                (p.x-detour[i].x)*dx+(p.y-detour[i].y)*dy<-.03*len*distances[i])){variants[3+j]=null;continue;}
             }
-            variants.push(detour);
+            variants[3+j]=detour;
           }
         }
+        if(!classic&&stub<30&&!blocking([start,end]))variants[99]=[start,end];
         // Explicit bridges may take the direct chord where normal track
         // geometry prefers to follow the bank. Keep legacy variant IDs.
         if(alignment.get(key)===true&&!classic)variants[100]=[start,end];
@@ -637,9 +679,9 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
           const path=pathOf(pts,style==='smooth'),spans=waterSpans(city,path);
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
-          const cost=classic?used*10+Number(collision)*5+(index===0?0:1):
+          const cost=classic?used*420+Number(collision)*75+(index===0?0:1):
             used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.09+
-            trackShapeCost(pts)+(index===0?0:.15);
+            trackShapeCost(pts)+(index===99?3:index===0?0:.15);
           return [{pts,cost,index,used}];
         }));
       }
@@ -658,14 +700,14 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
         path.bounds=pathBounds(path);
         const overlap=classic||group.ids.length>1?0:overlapCost(path,rendered,stations);
         const stability=old!=null&&old!==option.index?7:0;
-        const baseCost=option.cost+stability;
+        const baseCost=option.cost+stability+(preferDry.has(key)?option.used*10000:0);
         return {...option,baseCost,cost:baseCost+overlap,pts:directed,entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1))};
       });
     });
     if(!legs.length){lines.set(route.id,paths);continue;}
     const smooth=style==='smooth';
     let planned=classic?candidates.map(options=>options.slice().sort((a,b)=>a.cost-b.cost)[0]):chooseRoute(candidates,route.loop);
-    const track=uncrossTrack(planned,candidates,legs,route.loop,smooth,classic?[]:rendered,stations);
+    const track=uncrossTrack(planned,candidates,legs,route.loop,smooth,classic?[]:rendered,stations,city,preferDry);
     planned=track.plan;
     const usedChoices=new Map();
     for(let i=0;i<legs.length;i++){
@@ -684,6 +726,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null){
         const requested=alignment.get(pair(a,b));
         if(final[i]!==path&&(trackConflicts(final,route.loop).count>track.conflict.count||
            (requested!==undefined&&Boolean(waterSpans(city,final[i]).length)!==requested)||
+           waterSpans(city,final[i]).length>waterSpans(city,path).length||
            others.some(other=>crossingCount(final[i],other,stations)>crossingCount(path,other,stations))))final[i]=path;
       }
     }
@@ -747,7 +790,7 @@ export class Network {
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
       stock:{...CITIES[city].stock},spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
-      records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0}}};
+      records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0},intermediateMeasured:{count:0,stops:0,seconds:0}}};
     if(snapshot&&(!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
        !Number.isSafeInteger(snapshot.nextStation)||!snapshot.records?.waitMeasured||!snapshot.service))
       throw new TypeError('Invalid Headway run');
@@ -853,7 +896,7 @@ export class Network {
     return true;
   }
   addPassenger(station,shape){
-    const rider={id:++this.s.serial,shape,born:this.s.time,origin:station.id,waitSince:this.s.time,waited:0};
+    const rider={id:++this.s.serial,shape,born:this.s.time,origin:station.id,waitSince:this.s.time,waited:0,intermediate:{stops:0,seconds:0}};
     rider.patience=this.patience(rider);
     rider.maxJourney=rider.patience+120+(rider.id%17)*5;
     station.queue.push(rider);
@@ -967,49 +1010,35 @@ export class Network {
       routes.push(route);
     }
     routes.sort((a,b)=>a.id-b.id);
-    let invalid,uncrossed=false;
+    let invalid,best=null,lowest=Infinity;
     const existingConflicts=this.geo.conflicts;
     const preferences=this.geo.choices;
+    const existing=new Set(this.s.routes.flatMap(r=>edges(r).map(([a,b])=>pair(a,b))));
+    const route=routes.find(r=>r.id===id);
+    const newLegs=route?edges(route).filter(([a,b])=>!existing.has(pair(a,b))&&!Object.hasOwn(route.alignment??{},pair(a,b))):[];
+    const preferDry=new Set(newLegs.map(([a,b])=>pair(a,b)));
     for(const style of trackStyles){
-      const geo=geometry(this.city,this.s.stations,routes,style,preferences);
+      const geo=geometry(this.city,this.s.stations,routes,style,preferences,preferDry);
       if([...geo.conflicts].some(line=>line===id||!existingConflicts.has(line)))continue;
-      uncrossed=true;
       const remaining=this.s.stock.cross-geo.total-this.permitReservation(geo);
       const plan={routes,geo,style,remaining};
-      if(remaining>=0)return plan;
-      invalid??=plan;
+      if(remaining<0){invalid??=plan;continue;}
+      const crossings=newLegs.reduce((sum,[a,b])=>sum+waterSpans(this.city,geo.lines.get(id).get(edgeKey(a,b))).length,0);
+      if(crossings<lowest){lowest=crossings;best=plan;}
+      if(!crossings)break;
     }
-    return uncrossed?{...invalid,error:'No crossing permits available'}:
+    if(!best)return invalid?{...invalid,error:'No crossing permits available'}:
       {error:'This line would cross itself. Try a different stop order.'};
-  }
-  routeOptions(id,ids,loop=false){
-    const base=this.validate(id,ids,loop);
-    if(base.error)return {base};
-    const route=base.routes.find(r=>r.id===id);
-    if(!route||!this.city.water.length||base.remaining<1)return {base};
-    const existing=new Set(this.s.routes.flatMap(r=>edges(r).map(([a,b])=>pair(a,b))));
-    const routeLength=geo=>edges(route).reduce((sum,[a,b])=>sum+geo.lines.get(id).get(edgeKey(a,b)).length,0);
-    const candidates=edges(route).filter(([a,b])=>{
-      const key=pair(a,b),path=base.geo.lines.get(id).get(edgeKey(a,b));
-      if(existing.has(key)||waterSpans(this.city,path).length)return false;
-      const p=this.s.stations[a],q=this.s.stations[b];
-      return waterSpans(this.city,measuredPath([p,q])).length||
-        [0,.5,1].some(bend=>waterSpans(this.city,pathOf(schematic(p,q,bend))).length);
-    });
-    let best;
-    for(const [a,b] of candidates){
-      const key=pair(a,b),bridgeAlignment={[key]:true};
-      const bridge=this.validate(id,ids,loop,bridgeAlignment);
-      if(bridge.error||bridge.remaining>=base.remaining)continue;
-      const length=routeLength(bridge.geo);
-      if(!best||length<best.length)best={key,bridge,bridgeAlignment,length};
+    // Remember automatic dry alignments only where water was an actual
+    // alternative; keep existing explicit bridge alignments from saves.
+    for(const [a,b] of newLegs){
+      const p=this.s.stations[a],q=this.s.stations[b],path=best.geo.lines.get(id).get(edgeKey(a,b));
+      if(!waterSpans(this.city,path).length&&[0,.5,1].some(bend=>waterSpans(this.city,pathOf(schematic(p,q,bend))).length)){
+        route.alignment??={};
+        route.alignment[pair(a,b)]=false;
+      }
     }
-    if(!best)return {base};
-    const detourAlignment={[best.key]:false};
-    const detour=this.validate(id,ids,loop,detourAlignment);
-    if(detour.error||detour.remaining<=best.bridge.remaining)return {base};
-    return {base,detour:{alignment:detourAlignment,length:routeLength(detour.geo),remaining:detour.remaining},
-      bridge:{alignment:best.bridgeAlignment,length:best.length,remaining:best.bridge.remaining}};
+    return best;
   }
   edit(id,ids,loop=false,alignment=null){
     const next=this.validate(id,ids,loop,alignment);
@@ -1143,12 +1172,13 @@ export class Network {
     this.axes.set(line,axis);
     return axis;
   }
-  interval(train,distance=train.distance){
+  interval(train,distance=train.distance,includeBodies=false){
     const path=this.trainPath(train),axis=this.axis(train.line);
     if(!path||!axis)return null;
     const terminal=this.reversesNext(train);
-    const front=vehiclePose(train,path,distance,0,terminal);
-    const back=vehiclePose(train,path,distance,train.cars,terminal);
+    const poses=includeBodies?visualFormation(train,path,distance,terminal,this.pathAfter(train),CLEARANCE_ZOOM):null;
+    const front=poses?.[0]??vehiclePose(train,path,distance,0,terminal);
+    const back=poses?.at(-1)??vehiclePose(train,path,distance,train.cars,terminal);
     let headDistance=front.distance,tailDistance=back.distance;
     if(train.retiring){
       const live=this.geo.lines.get(train.line)?.get(edgeKey(train.from,train.to));
@@ -1159,7 +1189,13 @@ export class Network {
       tailDistance=tail.gap<=13?tail.distance:head.distance-Math.abs(front.distance-back.distance);
     }
     const result=formationInterval(axis,train,headDistance,tailDistance);
-    return result&&{...result,id:train.id,line:train.line,velocity:train.velocity??0};
+    if(!result)return null;
+    const footprint=includeBodies?{
+      nose:result.front+result.dir*bodyReach(0),
+      rear:result.back-result.dir*bodyReach(train.cars)
+    }:{};
+    const stationary=train.exchange||train.parked||train.dwell>0;
+    return {...result,...footprint,id:train.id,line:train.line,velocity:stationary?0:train.velocity??0};
   }
   placement(line,from,to,fraction,except=null){
     const path=this.geo.lines.get(line)?.get(edgeKey(from,to)),route=this.route(line);
@@ -1343,11 +1379,20 @@ export class Network {
     records.waitMeasured.count++;
     records.waitMeasured.seconds+=seconds;
   }
+  recordIntermediate(rider,exchange){
+    if(!rider.intermediate||!exchange?.through?.includes(rider.id))return;
+    rider.intermediate.stops++;
+    rider.intermediate.seconds+=Math.max(0,this.s.time-exchange.started);
+  }
   statistics(){
-    const wait=this.s.records.waitMeasured;
+    const wait=this.s.records.waitMeasured,stops=this.s.records.intermediateMeasured;
     return {...calendar(this.s.service,this.s.time,DAY),overallWait:{
       average:wait.count?wait.seconds/wait.count:null,
       complete:wait.count===this.s.score+this.s.records.abandoned
+    },intermediateStops:{
+      average:stops?.count?stops.stops/stops.count:null,
+      dwell:stops?.count?stops.seconds/stops.count:null,
+      complete:(stops?.count??0)===this.s.score
     }};
   }
   lineStatistics(line){
@@ -1503,15 +1548,20 @@ export class Network {
     this.s.visualFlow.push(record);
     return record;
   }
-  startExchange(train,station,future){
+  startExchange(train,station,future,arriving=false){
     if(train.exchange&&!train.exchange.rebuild)return;
     const previous=train.exchange;
     const exits=train.people.filter(p=>this.wantsOff(train,p,station,future)).map(p=>p.id);
     train.exchange={station:station.id,future,exit:exits,flights:previous?.flights??[],seq:0,
       stage:'exit',ready:this.s.time+.11,landingUntil:previous?.landingUntil??0,
-      deadline:this.s.time+Math.max(this.rules.maxDwell,2.4),
+      started:previous?.started??this.s.time,handled:previous?.handled??0,
+      through:previous?.through??(arriving?train.people.map(p=>p.id):[]),
       allowed:station.queue.map(p=>p.id)};
     train.dwell=.12;
+  }
+  finishExchange(train,exchange){
+    for(const rider of train.people)this.recordIntermediate(rider,exchange);
+    train.exchange=null;
   }
   disembark(train,station,flow){
     const at=train.people.findIndex(p=>p.id===flow.passenger);
@@ -1519,8 +1569,15 @@ export class Network {
     const [p]=train.people.splice(at,1);
     if(flow.type==='deliver'){
       this.s.score++;this.recordFinishedWait(p.waited);
+      if(p.intermediate){
+        const measured=this.s.records.intermediateMeasured??={count:0,stops:0,seconds:0};
+        measured.count++;
+        measured.stops+=p.intermediate.stops;
+        measured.seconds+=p.intermediate.seconds;
+      }
       this.metric('delivered',this.route(train.line),p.waited);
     }else{
+      this.recordIntermediate(p,train.exchange);
       p.waitSince=this.s.time;p.transferred=true;p.alightedTrain=train.id;station.queue.push(p);
       this.s.records.transfers++;this.metric('transfers',this.route(train.line));
     }
@@ -1540,18 +1597,20 @@ export class Network {
         const type=p.shape===station.shape?'deliver':'transfer';
         const index=station.queue.length+exchange.flights.filter(f=>f.type==='transfer').length;
         exchange.flights.push(this.flight(type,station,train,p,index,exchange.seq++));
-        const spacing=clamp(.05+(p.id*17%77)/1000, .04,.13);
-        exchange.ready=now+(exchange.exit.length>12?spacing*.66:spacing);
+        exchange.handled=(exchange.handled??0)+1;
+        exchange.ready=now+.10+(p.id*17%66)/1000;
       }else if(!exchange.exit.length&&!exchange.flights.length){
         exchange.stage='board';
         const slot=60/this.city.bpm/8;
         exchange.ready=Math.max(now+.085,Math.ceil((now+.07)/slot)*slot);
+        // Alighting does not consume the boarding window.
+        exchange.deadline=exchange.ready+Math.max(this.rules.boardingWindow,2.4);
       }
     }
     if(exchange.stage==='board'&&exchange.ready<=now){
       if(train.carMove)this.finishCoach(train);
       if(train.pending||!exchange.future){
-        train.exchange=null;
+        this.finishExchange(train,exchange);
         if(train.pending&&this.finishMove(train))return;
         if(!exchange.future){
           if(!this.route(train.line)){this.storeTrain(train);return;}
@@ -1574,14 +1633,16 @@ export class Network {
         const rider=eligible[0];
         if(rider&&this.board(train,station,[rider.id],true,exchange.seq)){
           exchange.seq++;
-          exchange.ready=now+.06+(rider.id*19%108)/1000;
+          exchange.handled=(exchange.handled??0)+1;
+          exchange.ready=now+.11+(rider.id*19%85)/1000;
           return;
         }
       }
       exchange.stage='leave';
-      exchange.ready=Math.max(now,exchange.landingUntil)+.13;
+      const minimum=(exchange.started??now)+this.city.dwell+(exchange.handled??0)*.20;
+      exchange.ready=Math.max(now+.13,exchange.landingUntil+.13,minimum);
     }
-    if(exchange.stage==='leave'&&exchange.ready<=now){train.exchange=null;train.dwell=0;}
+    if(exchange.stage==='leave'&&exchange.ready<=now){this.finishExchange(train,exchange);train.dwell=0;}
   }
   arrive(t,path){
     const station=this.s.stations[t.to],route=this.route(t.line),previous=t.from;
@@ -1605,7 +1666,7 @@ export class Network {
       t.passStops=(t.passStops??0)+1;
       return;
     }
-    this.startExchange(t,station,future);
+    this.startExchange(t,station,future,true);
     this.events.push({type:'arrival',station:station.id,line:t.line});
   }
   primeTrail(train){
@@ -1667,13 +1728,17 @@ export class Network {
       if(crowded!==wasCrowded)this.dirty=true;
     }
     this.graph();
-    const fleet=s.trains.map(t=>this.interval(t)).filter(Boolean);
-    const sameLine=new Map();
-    for(const item of fleet){
-      if(!sameLine.has(item.line))sameLine.set(item.line,[]);
-      sameLine.get(item.line).push(item);
+    const lineTrains=new Map();
+    for(const t of s.trains){
+      if(!lineTrains.has(t.line))lineTrains.set(t.line,[]);
+      lineTrains.get(t.line).push(t);
     }
-    const separation=new Map(fleet.map(item=>[item.id,following(item,sameLine.get(item.line),this.city.speed)]));
+    const separation=new Map();
+    for(const trains of lineTrains.values()){
+      if(trains.length<2)continue;
+      const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
+      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
+    }
     for(const t of s.trains){
       if(t.pending&&this.tryPendingTrain(t))continue;
       const path=this.trainPath(t);

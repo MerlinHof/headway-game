@@ -1,5 +1,5 @@
 import {reliefContours,sunlight} from './terrain.mjs';
-import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
+import {atDistance,clamp,colors,dist,edgeKey,edges,measuredPath,mix,pathOf,project,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
 const TAU=Math.PI*2;
@@ -520,21 +520,10 @@ export class MapView {
         const focus=options.focus===r.id||options.track?.line===r.id||preview?.line===r.id;
         const placement=this.placements.find(e=>e.line===r.id);
         for(const [a,b] of edges(r)){
-          let path=active.get(r.id)?.get(edgeKey(a,b));
+          const path=active.get(r.id)?.get(edgeKey(a,b));
           if(!path)continue;
-          const change=this.trackChange,elapsed=now-(change?.start??0);
-          const old=change?.now===n.geo&&elapsed<180?change.old.lines.get(r.id)?.get(edgeKey(a,b)):null;
-          if(old&&old!==path&&Math.abs(old.length-path.length)>1){
-            const f=clamp(elapsed/180,0,1);
-            const next=path;
-            path={points:Array.from({length:Math.max(path.points.length,old.points.length)},(_,i)=>{
-              const ratio=i/(Math.max(next.points.length,old.points.length)-1);
-              const x=atDistance(old,old.length*ratio),y=atDistance(next,next.length*ratio);
-              return {x:mix(x.x,y.x,f),y:mix(x.y,y.y,f)};
-            })};
-          }
           const drafting=(preview||options.ghost)&&r.id===(preview?.line??options.ghostLine);
-          ctx.globalAlpha=drafting?.74:options.focus!=null&&!focus?.68:1;
+          ctx.globalAlpha=drafting?(preview&&!preview.invalid?.29:.74):options.focus!=null&&!focus?.68:1;
           const width=trackStrokeWidth(size,focus);
           if(underwater){
             ctx.lineCap='butt';
@@ -558,7 +547,7 @@ export class MapView {
     if(preview){
       const proposal=preview.routes.find(r=>r.id===preview.line);
       if(proposal){
-        ctx.globalAlpha=preview.invalid?.42:.43;
+        ctx.globalAlpha=preview.invalid?.42:.73;
         for(const [a,b] of edges(proposal)){
           const path=preview.lines.get(proposal.id)?.get(edgeKey(a,b));
           if(path)this.stroke(path,preview.invalid?warn:palette[proposal.id],6*size);
@@ -719,9 +708,27 @@ export class MapView {
   }
 }
 
-export function previewLink(a,b,c=null){
-  if(!c)return pathOf(schematic(a,b));
-  const dx=c.x-a.x,dy=c.y-a.y,span=Math.hypot(dx,dy)||1;
-  const half=Math.min(19,span*.16),p={x:b.x-dx/span*half,y:b.y-dy/span*half},q={x:b.x+dx/span*half,y:b.y+dy/span*half};
-  return pathOf([...schematic(a,p,0),...schematic(q,c,1)]);
+export function previewLink(a,b,c=null,track=null){
+  if(!c){
+    const dx=b.x-a.x,dy=b.y-a.y;
+    // Fixed topology while the cursor moves. A schematic heading quantizes
+    // near the diagonals and made the free end visibly jump.
+    if(Math.hypot(dx,dy)<.01)return pathOf([a]);
+    return pathOf([a,b]);
+  }
+  const span=dist(a,c);
+  if(span<.01)return pathOf([a,b]);
+  const start=track?atDistance(track,0):a,end=track?atDistance(track,track.length):c;
+  const dx=end.x-start.x,dy=end.y-start.y;
+  // Bend a single continuous preview through the pointer. Away from the
+  // cursor it relaxes to the existing track instead of flipping four elbows.
+  const projected=project(b,start,end).t,mid=clamp(projected,.12,.88);
+  const local=b=>track?atDistance(track,b*track.length):{x:start.x+dx*b,y:start.y+dy*b};
+  const reference=local(mid),ox=b.x-reference.x,oy=b.y-reference.y;
+  const marks=[...Array.from({length:25},(_,i)=>i/24),mid].sort((a,b)=>a-b);
+  return measuredPath(marks.map(f=>{
+    const p=local(f),u=f<mid?f/mid:(1-f)/(1-mid);
+    const falloff=u*u*(3-2*u);
+    return {x:p.x+ox*falloff,y:p.y+oy*falloff};
+  }));
 }

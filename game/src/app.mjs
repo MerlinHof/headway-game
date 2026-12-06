@@ -40,7 +40,7 @@ let cityPick=profile.cityPick??game?.s.city??0,modePick=profile.modePick??'Stand
 let noticeTimer, transitionTimer, atlasPreview, pausedBeforeMenu=false, lastFrame=performance.now(),saveClock=0;
 const simulationClock=new SimulationClock(STEP,lastFrame);
 let lastHud=0,frameAverage=16.7,framesSeen=0,hudKey='',rewardsKey='',dragPoint=null,tipIndex=-1,tipUntil=0,shapePick=0,keyboardStop=null;
-let selectedTrain=null,cameraGesture=null,pendingRouteChoice=null;
+let selectedTrain=null,cameraGesture=null;
 const touches=new Map();
 const systemTheme=matchMedia('(prefers-color-scheme:light)');
 
@@ -112,7 +112,6 @@ function exhibit(city,large){
 const demo=exhibit(0,true);
 function show(id){
   const previous=screen;screen=id;cancelDrag();hoverLine=null;selectedTrain=null;
-  if(id!=='route-choice')pendingRouteChoice=null;
   if(previous!==id)simulationClock.reset(performance.now());
   hideNotice();
   for(const el of all('.screen'))el.hidden=el.id!==screen;
@@ -198,7 +197,7 @@ function begin(city,mode,replace=true,seed=null,challenge=null,challengeRules=RU
     game.s.challengeRules=challengeRules;
   }
   game.events=[];rewardsKey='';
-  view.manual=false;view.trackChange=null;view.flights=[];view.placements=[];selected=null;tipIndex=-1;tipUntil=0;
+  view.manual=false;view.flights=[];view.placements=[];selected=null;tipIndex=-1;tipUntil=0;
   view.frame(game,0,false,'game',true);
   show('game');uiSound('confirm');save();
 }
@@ -266,7 +265,9 @@ function renderStatistics(){
   appendMetrics($('stat-numbers'),[
     ['journeys',count(outcome.delivered)],['journeysFailed',count(outcome.failed)],['journeySuccess',percent(outcome.success)],
     ['waiting',count(waiting)],['onboard',count(onboard)],
-    [waitLabel,showDuration(averageWait)],['avgWaitDay',showDuration(total?stats.current.waitSeconds/total:null)],['rolling',showRate(stats.rolling)]
+    [waitLabel,showDuration(averageWait)],['avgWaitDay',showDuration(total?stats.current.waitSeconds/total:null)],
+    [stats.intermediateStops.complete?'avgIntermediateStops':'avgIntermediateStopsMeasured',showRate(stats.intermediateStops.average)],
+    [stats.intermediateStops.complete?'avgIntermediateDwell':'avgIntermediateDwellMeasured',showDuration(stats.intermediateStops.dwell)],['rolling',showRate(stats.rolling)]
   ]);
   const line=game.lineStatistics(selected);
   $('stat-line').hidden=!line;
@@ -395,47 +396,11 @@ function afterEdit(id,before){
   save();
 }
 function edit(id,ids,loop,extend=false){
-  if(ids.length>=2){
-    const options=game.routeOptions(id,ids,loop);
-    if(options.base.error){reject(options.base.error);return false;}
-    if(options.detour&&options.bridge){
-      pendingRouteChoice={id,ids:ids.slice(),loop,extend,options};
-      show('route-choice');
-      const current=game.availableCross();
-      const detour=options.detour.length,bridge=options.bridge.length;
-      const shorter=Math.min(detour,bridge);
-      const describe=option=>{
-        const permits=current-option.remaining;
-        const extra=Math.round((option.length/shorter-1)*100);
-        const cost=permits>0?count(permits)+' '+(permits===1?strings.onePermit:strings.morePermits):
-          permits<0?'+'+count(-permits)+' '+strings.permitsFreed:strings.noPermits;
-        return cost+' · '+(extra?'+'+count(extra)+'% '+strings.routeLength:
-          Math.round(Math.abs(detour-bridge)/shorter*100)?strings.shorterRoute:strings.sameLength);
-      };
-      $('route-detour-label').textContent=describe(options.detour);
-      $('route-bridge-label').textContent=describe(options.bridge);
-      $('route-detour').focus();
-      return true;
-    }
-  }
-  return commitEdit(id,ids,loop,extend);
-}
-function commitEdit(id,ids,loop,extend,alignment=null){
-  const old=game.geo, previous=old.total,error=game.edit(id,ids,loop,alignment);
+  const previous=game.geo.total,error=game.edit(id,ids,loop);
   if(error){reject(error);return false;}
-  if(!settings.motion)view.trackChange={old,now:game.geo,start:performance.now()};
   if(extend)uiSound('extend');
   afterEdit(id,previous);return true;
 }
-function chooseRouteBuild(kind){
-  const choice=pendingRouteChoice;
-  if(!choice)return;
-  show('game');
-  if(kind)commitEdit(choice.id,choice.ids,choice.loop,choice.extend,choice.options[kind].alignment);
-}
-$('route-detour').onclick=()=>chooseRouteBuild('detour');
-$('route-bridge').onclick=()=>chooseRouteBuild('bridge');
-$('route-cancel').onclick=()=>chooseRouteBuild(null);
 function routeAtStation(p){
   const n=game,r=n.route(selected);
   if(r?.ids.includes(p.id))return r;
@@ -828,7 +793,7 @@ function mapOptions(){
       hoverStation=id;
     }else if(target&&g.kind==='insert'&&(g.hover==null||g.invalid)){
       const a=g.at??game.s.stations[g.fromId],b=game.s.stations[g.toId];
-      ghost=previewLink(a,target,b);
+      ghost=previewLink(a,target,b,preview?.lines.get(g.id)?.get(a.id+':'+b.id)??game.geo.lines.get(g.id)?.get(a.id+':'+b.id));
     }else if(target&&g.at&&!g.loop&&(g.hover===null||g.invalid||!preview)){
       ghost=previewLink(g.at,target);
     }
@@ -922,7 +887,6 @@ function back(){
   else if(screen==='settings')show(returnScreen);
   else if(screen==='help')show('pause');
   else if(screen==='statistics')show('game');
-  else if(screen==='route-choice')chooseRouteBuild(null);
   else if(screen==='atlas')show('home');
   else if(screen==='results')show('home');
   uiSound();
@@ -1024,7 +988,7 @@ function loop(now){
       view.dprLimit=Math.max(1.45,view.dpr-.3);
     }
   }
-  const n=game&&['game','reward','pause','results','failure','statistics','help','route-choice'].includes(screen)?game:demo;
+  const n=game&&['game','reward','pause','results','failure','statistics','help'].includes(screen)?game:demo;
   let playing=Boolean(live&&!n.s.paused&&!document.hidden&&!n.s.reward&&n.s.failed===null);
   const attract=n===demo&&screen==='home'&&!settings.motion&&!document.hidden;
   const alpha=simulationClock.frame(now,attract?1:playing?simRate(n.s.speed):0,step=>{
@@ -1061,7 +1025,7 @@ function loop(now){
       view.cam.x+=(p.x-view.cam.x)*dt*1.7;view.cam.y+=(p.y-view.cam.y)*dt*1.7;
     }
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||
-      now-view.themeStart<230||now-(view.trackChange?.start??-Infinity)<220||screen==='failure';
+      now-view.themeStart<230||screen==='failure';
     const stamp=[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
       selected,hoverLine,selectedTrain,keyboardStop,armed,n.geo,settings.access,settings.motion,game?.s.paused,
       n.s.trains.map(t=>t.id+':'+t.distance+':'+t.cars+':'+t.dir+':'+t.pending?.line+':'+t.carMove?.coach).join(',')];
