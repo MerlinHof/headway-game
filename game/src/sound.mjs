@@ -26,7 +26,7 @@ export class Sound {
   constructor(settings){this.settings=settings;this.last={};this.active=0;this.engines=new Map();this.voices={};this.phrases=new Map();}
   activate(){
     const Audio=window.AudioContext??window.webkitAudioContext;
-    if(!Audio)return;
+    if(!Audio)return Promise.resolve(false);
     if(!this.ctx){
       const ctx=this.ctx=new Audio();
       this.out=ctx.createGain();
@@ -55,8 +55,27 @@ export class Sound {
       this.next=0;this.pulse=0;this.epoch=0;
       setInterval(()=>this.schedule(),25);
     }
-    if(this.ctx.state!=='running')this.ctx.resume().catch(()=>{});
     this.apply();
+    return this.ctx.state==='running'?Promise.resolve(true):
+      this.ctx.resume().then(()=>this.ctx.state==='running',()=>false);
+  }
+  async test(){
+    // Let an intentional audio action opt into media playback on iOS.
+    // Ordinary gameplay does not override the phone's Silent mode.
+    try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{}
+    if(!await Promise.race([this.activate(),new Promise(resolve=>setTimeout(()=>resolve(false),1100))]))return false;
+    const ctx=this.ctx,now=ctx.currentTime;
+    for(const [i,pitch] of [440,554,660].entries()){
+      const tone=ctx.createOscillator(),gain=ctx.createGain(),t=now+.018+i*.09;
+      tone.frequency.value=pitch;
+      gain.gain.setValueAtTime(.0001,t);
+      gain.gain.exponentialRampToValueAtTime(.11,t+.02);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+.17);
+      tone.connect(gain);gain.connect(this.out);
+      tone.onended=()=>{tone.disconnect();gain.disconnect();};
+      tone.start(t);tone.stop(t+.18);
+    }
+    return true;
   }
   apply(){
     if(!this.ctx)return;

@@ -79,21 +79,30 @@ export function activity(stats,time,dayLength,kind,{line,wait=0}={}){
   }
 }
 export function calendar(stats,time,dayLength){
-  const day=Math.floor((time+1e-8)/dayLength),week=Math.floor(day/7),first=week*7;
-  const dates=Array.from({length:7},(_,i)=>stats.days[first+i]??newDay());
-  const combine=(totals,entry)=>({
-    delivered:totals.delivered+entry.delivered,abandoned:totals.abandoned+entry.abandoned,
-    waitSeconds:totals.waitSeconds+entry.waitSeconds
-  });
-  const current=dates.reduce(combine,newDay()),previous=stats.weeks[week-1]??null;
-  // Calendar buckets and reward cadence stay in service days. Normalize
-  // throughput to the city clock for display without rewriting the buckets.
+  const day=Math.floor((time+1e-8)/dayLength),period=Math.floor(day/7),first=period*7;
+  const current=newDay();
+  // Keep the storage schema: a service day spans seven of the original
+  // 20-second buckets. Existing saves preserve counts and line attribution.
+  for(let bucket=first;bucket<=day;bucket++){
+    const entry=stats.days[bucket];
+    if(!entry)continue;
+    for(const key of ['delivered','abandoned','waitSeconds'])current[key]+=entry[key];
+    for(const [id,counts] of Object.entries(entry.lines??{})){
+      const line=current.lines[id]??={};
+      for(const [kind,count] of Object.entries(counts))line[kind]=(line[kind]??0)+count;
+    }
+  }
+  const previous=stats.weeks[period-1]??null;
+  const dates=[];
+  for(let index=Math.max(0,period-6);index<=period;index++){
+    dates.push({day:index+1,delivered:index===period?current.delivered:stats.weeks[index]?.delivered??null});
+  }
   const rate=(delivered,elapsed)=>elapsed>1e-8?(delivered*CITY_DAY)/elapsed:null;
   const currentRate=rate(current.delivered,time-first*dayLength);
   const previousRate=previous?rate(previous.delivered,7*dayLength):null;
   const rollingStart=Math.max(time-dayLength*2,0);
   const rolling=rate(stats.rolling.filter(t=>t>=rollingStart-1e-8&&t<=time+1e-8).length,time-rollingStart);
-  return {day,week,dates,dayCount:stats.days[day]?.delivered??0,current,previous,currentRate,previousRate,rolling};
+  return {day,week:period,dates,dayCount:current.delivered,current,previous,currentRate,previousRate,rolling};
 }
 export function recordWeek(stats,index){
   const total={delivered:0,abandoned:0,waitSeconds:0};

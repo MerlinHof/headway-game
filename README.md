@@ -6,7 +6,7 @@
 
 Draw a railway across the river. Give the busiest line another carriage. Try to get everyone home before the evening rush catches up with you.
 
-[**Download Headway**](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) · [How to play](#how-to-play) · [Gameplay gallery](#gameplay-gallery) · [Modes](#modes)
+[**Download Headway**](https://github.com/MerlinHof/Headway/archive/refs/heads/main.zip) · [How to play](#how-to-play) · [Gameplay gallery](#gameplay-gallery) · [Modes](#modes)
 
 <br>
 
@@ -18,7 +18,7 @@ Draw a railway across the river. Give the busiest line another carriage. Try to 
 
 ## Play
 
-1. [Download the ZIP](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) and unzip it.
+1. [Download the ZIP](https://github.com/MerlinHof/Headway/archive/refs/heads/main.zip) and unzip it.
 2. Double-click **`index.html`** at the top of the extracted folder. Keep the `game/` folder next to it.
 
 No install, terminal, or internet connection is needed. Progress saves in the browser when local storage is available. Reopen the same file in the same browser to continue.
@@ -36,10 +36,11 @@ No install, terminal, or internet connection is needed. Progress saves in the br
 Headway has **ten fictional cities**, each with its own waterways, train characteristics, and synthesized sound palette. New stations cluster downtown and spread out in the suburbs. Growth slows as your network expands, with room for up to **144 stations through natural growth**.
 
 Morning and evening bring a rush; nights are quieter. Those patterns follow the city clock regardless of your choice of Day, Night, or system appearance. **1×, 2×, and 4×** speed up the whole simulation together, not just the trains.
+On a phone, use **Settings → Game audio → Test sound** if you don’t hear music or effects. Check your media volume and Silent mode.
 
 ### Know when it’s working
 
-The map shows completed and failed journeys and the success rate. Journeys in progress don’t count yet. Tap the score to see average queue time, including transfers and journeys passengers gave up on, plus delivery history and route statistics. Waits and round trips use city time; the chart and infrastructure grants use the service calendar.
+The map shows completed and failed journeys and the success rate. Journeys in progress don’t count yet. Tap the score to see average queue time, including transfers and journeys passengers gave up on, plus delivery history and route statistics. Waits and round trips use city time; the chart and infrastructure grants follow service days, from 08:00 to 08:00.
 
 ## Gameplay gallery
 

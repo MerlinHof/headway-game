@@ -5,15 +5,17 @@ const __headwayModules = Object.create(null);
 
 // daylight.mjs
 __headwayModules["daylight.mjs"] = (() => {
-// The city clock is independent of the service calendar, so grants keep their cadence.
-const CITY_DAY=90;
+// A service day starts at 08:00 and lasts the original grant interval.
+const SERVICE_BUCKET=20;
+const CITY_DAY=7*SERVICE_BUCKET;
+const serviceDay=time=>Math.floor((time+1e-8)/CITY_DAY);
 const cityMinutes=simDuration=>simDuration*1440/CITY_DAY;
 const cityHour=time=>((8+cityMinutes(time)/60)%24+24)%24;
 function clockLabel(time){
-  const minute=Math.floor(cityHour(time)*60+1e-7)%1440;
+  const minute=Math.floor(cityHour(time)*60+1e-6)%1440;
   return String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
 }
-return {CITY_DAY, cityHour, clockLabel, cityMinutes};
+return {CITY_DAY, cityHour, SERVICE_BUCKET, serviceDay, clockLabel, cityMinutes};
 })();
 
 // service.mjs
@@ -98,21 +100,30 @@ function activity(stats,time,dayLength,kind,{line,wait=0}={}){
   }
 }
 function calendar(stats,time,dayLength){
-  const day=Math.floor((time+1e-8)/dayLength),week=Math.floor(day/7),first=week*7;
-  const dates=Array.from({length:7},(_,i)=>stats.days[first+i]??newDay());
-  const combine=(totals,entry)=>({
-    delivered:totals.delivered+entry.delivered,abandoned:totals.abandoned+entry.abandoned,
-    waitSeconds:totals.waitSeconds+entry.waitSeconds
-  });
-  const current=dates.reduce(combine,newDay()),previous=stats.weeks[week-1]??null;
-  // Calendar buckets and reward cadence stay in service days. Normalize
-  // throughput to the city clock for display without rewriting the buckets.
+  const day=Math.floor((time+1e-8)/dayLength),period=Math.floor(day/7),first=period*7;
+  const current=newDay();
+  // Keep the storage schema: a service day spans seven of the original
+  // 20-second buckets. Existing saves preserve counts and line attribution.
+  for(let bucket=first;bucket<=day;bucket++){
+    const entry=stats.days[bucket];
+    if(!entry)continue;
+    for(const key of ['delivered','abandoned','waitSeconds'])current[key]+=entry[key];
+    for(const [id,counts] of Object.entries(entry.lines??{})){
+      const line=current.lines[id]??={};
+      for(const [kind,count] of Object.entries(counts))line[kind]=(line[kind]??0)+count;
+    }
+  }
+  const previous=stats.weeks[period-1]??null;
+  const dates=[];
+  for(let index=Math.max(0,period-6);index<=period;index++){
+    dates.push({day:index+1,delivered:index===period?current.delivered:stats.weeks[index]?.delivered??null});
+  }
   const rate=(delivered,elapsed)=>elapsed>1e-8?(delivered*CITY_DAY)/elapsed:null;
   const currentRate=rate(current.delivered,time-first*dayLength);
   const previousRate=previous?rate(previous.delivered,7*dayLength):null;
   const rollingStart=Math.max(time-dayLength*2,0);
   const rolling=rate(stats.rolling.filter(t=>t>=rollingStart-1e-8&&t<=time+1e-8).length,time-rollingStart);
-  return {day,week,dates,dayCount:stats.days[day]?.delivered??0,current,previous,currentRate,previousRate,rolling};
+  return {day,week:period,dates,dayCount:current.delivered,current,previous,currentRate,previousRate,rolling};
 }
 function recordWeek(stats,index){
   const total={delivered:0,abandoned:0,waitSeconds:0};
@@ -164,9 +175,10 @@ return {ridershipAt};
 __headwayModules["network.mjs"] = (() => {
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
 const {ridershipAt} = __headwayModules["commute.mjs"];
+const {SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
-const DAY=20, STEP=1/60;
+const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=144;
 const RULES_VERSION=9;
 const BALANCE=Object.freeze({
@@ -1377,7 +1389,7 @@ class Network {
   lineStatistics(line){
     const route=this.route(line),stats=this.statistics();
     if(!route)return null;
-    const entry=this.s.service.days[stats.day]?.lines[route.uid]??{};
+    const entry=stats.current.lines[route.uid]??{};
     const trains=this.s.trains.filter(t=>t.line===line&&!t.retiring);
     const capacity=trains.reduce((sum,t)=>sum+this.capacity(t),0);
     const sample=this.s.service.lineSamples[route.uid];
@@ -1758,7 +1770,7 @@ class Network {
     }
     s.visualFlow=s.visualFlow.filter(f=>f.end>s.time-.04);
     while(s.service.rolling.length&&s.time-s.service.rolling[0]>DAY*2)s.service.rolling.shift();
-    const week=Math.floor((s.time+1e-8)/(DAY*7));
+    const week=serviceDay(s.time);
     if(week>(s.service.lastWeek??0)){
       recordWeek(s.service,week-1);s.service.lastWeek=week;
     }
@@ -1783,7 +1795,7 @@ class Network {
         s.failed=p.id;this.events.push({type:'failure',station:p.id});return;
       }
     }
-    if(s.mode!=='Creative'&&Math.floor((s.time+1e-8)/(DAY*7))>s.week){
+    if(s.mode!=='Creative'&&week>s.week){
       s.week++;s.stock.loco++;s.reliefUntil=s.time+21;this.dirty=true;
       s.spawnAt=Math.max(s.spawnAt,s.time+9);
       const pool=['car','cross','hub',...(s.stock.lines<7?['lines']:[])];
@@ -1797,7 +1809,7 @@ class Network {
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }
 }
-return {CITIES, MODES, SHAPES, DAY, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance};
+return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance};
 })();
 
 // camera.mjs
@@ -2547,7 +2559,7 @@ class Sound {
   constructor(settings){this.settings=settings;this.last={};this.active=0;this.engines=new Map();this.voices={};this.phrases=new Map();}
   activate(){
     const Audio=window.AudioContext??window.webkitAudioContext;
-    if(!Audio)return;
+    if(!Audio)return Promise.resolve(false);
     if(!this.ctx){
       const ctx=this.ctx=new Audio();
       this.out=ctx.createGain();
@@ -2576,8 +2588,27 @@ class Sound {
       this.next=0;this.pulse=0;this.epoch=0;
       setInterval(()=>this.schedule(),25);
     }
-    if(this.ctx.state!=='running')this.ctx.resume().catch(()=>{});
     this.apply();
+    return this.ctx.state==='running'?Promise.resolve(true):
+      this.ctx.resume().then(()=>this.ctx.state==='running',()=>false);
+  }
+  async test(){
+    // Let an intentional audio action opt into media playback on iOS.
+    // Ordinary gameplay does not override the phone's Silent mode.
+    try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{}
+    if(!await Promise.race([this.activate(),new Promise(resolve=>setTimeout(()=>resolve(false),1100))]))return false;
+    const ctx=this.ctx,now=ctx.currentTime;
+    for(const [i,pitch] of [440,554,660].entries()){
+      const tone=ctx.createOscillator(),gain=ctx.createGain(),t=now+.018+i*.09;
+      tone.frequency.value=pitch;
+      gain.gain.setValueAtTime(.0001,t);
+      gain.gain.exponentialRampToValueAtTime(.11,t+.02);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+.17);
+      tone.connect(gain);gain.connect(this.out);
+      tone.onended=()=>{tone.disconnect();gain.disconnect();};
+      tone.start(t);tone.stop(t+.18);
+    }
+    return true;
   }
   apply(){
     if(!this.ctx)return;
@@ -2808,21 +2839,23 @@ const EN={
   subtitle:'A game of railway networks',resume:'Resume service',atlas:'Choose a city',daily:'Daily challenge',settings:'Settings',start:'Start service',
   volume:'Master volume',music:'Network music',effects:'Sound effects',theme:'Appearance',dark:'Night',light:'Day',system:'System',access:'Accessible route markings',
   cityTime:'City time',
+  audio:'Game audio',audioTest:'Test sound',audioPlaying:'Test tone played. If it was silent, check your media volume and Silent mode.',
+  audioBlocked:'Your browser hasn’t enabled audio. Tap Test sound again.',audioVolume:'Turn up Master volume to hear the test tone.',
   saveWarning:'Browser autosave is unavailable. Progress won’t be saved here.',
   failedShort:'failed',successShort:'success',journeysFailed:'Failed journeys',journeySuccess:'Journey success rate',
   motion:'Reduce motion',language:'Language',resolution:'Render resolution',native:'Native',display:'Display mode',fullscreen:'Toggle fullscreen',tutorial:'Tutorial',reset:'Reset',
   paused:'Service paused',continue:'Continue',controls:'Controls',home:'Main menu',back:'Back',upgrade:'Expand service',grant:'Choose another upgrade.',
   ended:'Service ended',retry:'Run again',freeplay:'Continue in Endless',export:'Export network map',journeys:'Journeys completed',routes:'Routes',stock:'Infrastructure',
   Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
-  abandoned:'Left the queue',best:'Best',week:'Week',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
+  abandoned:'Left the queue',best:'Best',day:'Day',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
   confirmReplace:'Replace the current saved service?',noCross:'No crossing permits available',noSlots:'No route slots available',
   selfCross:'This line would cross itself. Try a different stop order.',
   chooseStop:'Choose a different stop',permanent:'Established track is permanent in Extreme',tryDrop:'Drop the item on a compatible target.',
   land:'Place stations on land, away from other stops.',resetDone:'Tutorial reset.',saved:'Map exported.',fsFail:'Fullscreen is unavailable.',
-  today:'Today',thisWeek:'This service week',statistics:'Network performance',dailyAverage:'Deliveries per city day',
-  waiting:'Waiting now',onboard:'Onboard now',weekAbandoned:'Abandoned this week',avgWaitOverall:'Average wait overall',avgWaitMeasured:'Average wait (tracked riders)',avgWaitWeek:'Average wait this service week (arrivals)',
-  rolling:'Recent deliveries per city day',vsWeek:'vs. last service week’s pace',lastWeek:'Last service week',
-  serviceDay:'Service day',serviceChart:'Deliveries by service day',statsClock:'Waits and trips use city time. The chart and grants use the separate service calendar.',
+  today:'Today',thisDay:'This service day',statistics:'Network performance',dailyAverage:'Deliveries per city day',
+  waiting:'Waiting now',onboard:'Onboard now',weekAbandoned:'Abandoned this week',avgWaitOverall:'Average wait overall',avgWaitMeasured:'Average wait (tracked riders)',avgWaitDay:'Average wait today (arrivals)',
+  rolling:'Recent deliveries per city day',vsDay:'vs. yesterday’s pace',lastDay:'Previous day',
+  serviceDay:'Service day',serviceChart:'Deliveries by service day',statsClock:'Waits and trips use city time. A new service day starts at 08:00 and brings a grant. The chart shows up to seven days, including today.',
   deliveredToday:'Delivered this service day',boardedToday:'Boarded this service day',transfersToday:'Transferred this service day',
   occupancy:'Average occupancy',activeTrains:'Trains in service',capacity:'Passenger capacity',stops:'Stations served',
   cycle:'Average round trip',cancelMove:'Cancel train move',lineName:'Route',
@@ -2846,21 +2879,23 @@ const DE={
   subtitle:'Ein Spiel über Schienennetze',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',start:'Betrieb starten',
   volume:'Gesamtlautstärke',music:'Netzmusik',effects:'Soundeffekte',theme:'Darstellung',dark:'Nacht',light:'Tag',system:'System',access:'Barrierearme Linienmarkierung',
   cityTime:'Stadtzeit',
+  audio:'Spielton',audioTest:'Ton testen',audioPlaying:'Testton abgespielt. Falls du nichts hörst, prüfe Lautstärke und Stummmodus.',
+  audioBlocked:'Der Browser hat den Ton nicht freigegeben. Tippe erneut auf Ton testen.',audioVolume:'Erhöhe die Gesamtlautstärke, um den Testton zu hören.',
   saveWarning:'Der Browser kann hier nicht automatisch speichern. Der Spielfortschritt geht beim Schließen verloren.',
   failedShort:'gescheitert',successShort:'Erfolg',journeysFailed:'Gescheiterte Fahrten',journeySuccess:'Erfolgsquote',
   motion:'Bewegung reduzieren',language:'Sprache',resolution:'Renderauflösung',native:'Nativ',display:'Fenstermodus',fullscreen:'Vollbild umschalten',tutorial:'Einführung',reset:'Zurücksetzen',
   paused:'Betrieb pausiert',continue:'Fortsetzen',controls:'Steuerung',home:'Hauptmenü',back:'Zurück',upgrade:'Netz ausbauen',grant:'Wähle eine weitere Erweiterung.',
   ended:'Betrieb beendet',retry:'Erneut spielen',freeplay:'Endlos weiterspielen',export:'Netzplan exportieren',journeys:'Abgeschlossene Fahrten',routes:'Linien',stock:'Infrastruktur',
   Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
-  abandoned:'Warteschlange verlassen',best:'Rekord',week:'Woche',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
+  abandoned:'Warteschlange verlassen',best:'Rekord',day:'Tag',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
   confirmReplace:'Den aktuellen Spielstand ersetzen?',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
   selfCross:'Diese Linie würde sich selbst kreuzen. Versuche eine andere Reihenfolge der Haltestellen.',
   chooseStop:'Wähle eine andere Station',permanent:'Bestehende Gleise sind im Extremmodus dauerhaft',tryDrop:'Wähle ein geeignetes Ziel.',
   land:'Setze Stationen auf Land und mit Abstand zu anderen Stationen.',resetDone:'Einführung zurückgesetzt.',saved:'Netzplan exportiert.',fsFail:'Vollbild ist nicht verfügbar.',
-  today:'Heute',thisWeek:'Diese Betriebswoche',statistics:'Netzleistung',dailyAverage:'Ankünfte pro Stadttag',
-  waiting:'Wartende',onboard:'An Bord',weekAbandoned:'Diese Woche aufgegeben',avgWaitOverall:'Ø Wartezeit insgesamt',avgWaitMeasured:'Ø Wartezeit (erfasste Fahrgäste)',avgWaitWeek:'Ø Wartezeit diese Betriebswoche (Ankünfte)',
-  rolling:'Aktuelle Ankünfte pro Stadttag',vsWeek:'zum Tempo der letzten Betriebswoche',lastWeek:'Letzte Betriebswoche',
-  serviceDay:'Betriebstag',serviceChart:'Ankünfte pro Betriebstag',statsClock:'Warte- und Fahrzeiten folgen der Stadtuhr. Diagramm und Zuschüsse nutzen den Betriebskalender.',
+  today:'Heute',thisDay:'Dieser Betriebstag',statistics:'Netzleistung',dailyAverage:'Ankünfte pro Stadttag',
+  waiting:'Wartende',onboard:'An Bord',weekAbandoned:'Diese Woche aufgegeben',avgWaitOverall:'Ø Wartezeit insgesamt',avgWaitMeasured:'Ø Wartezeit (erfasste Fahrgäste)',avgWaitDay:'Ø Wartezeit heute (Ankünfte)',
+  rolling:'Aktuelle Ankünfte pro Stadttag',vsDay:'zum gestrigen Tempo',lastDay:'Vorheriger Tag',
+  serviceDay:'Betriebstag',serviceChart:'Ankünfte pro Betriebstag',statsClock:'Warte- und Fahrzeiten folgen der Stadtuhr. Um 08:00 beginnt ein neuer Betriebstag mit einem Zuschuss. Das Diagramm zeigt bis zu sieben Tage einschließlich heute.',
   deliveredToday:'Ankünfte am Betriebstag',boardedToday:'Einstiege am Betriebstag',transfersToday:'Umstiege am Betriebstag',
   occupancy:'Ø Auslastung',activeTrains:'Züge im Einsatz',capacity:'Sitzplatzkapazität',stops:'Bediente Stationen',
   cycle:'Ø Umlaufzeit',cancelMove:'Zugverschiebung abbrechen',lineName:'Linie',
@@ -2889,9 +2924,9 @@ return {EN, DE, icon, cityGerman};
 })();
 
 // app.mjs
-const {CITIES, MODES, SHAPES, DAY, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet} = __headwayModules["network.mjs"];
+const {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet} = __headwayModules["network.mjs"];
 const {MapView, previewLink, lineInk} = __headwayModules["map.mjs"];
-const {cityHour, clockLabel, cityMinutes} = __headwayModules["daylight.mjs"];
+const {cityHour, clockLabel, cityMinutes, serviceDay} = __headwayModules["daylight.mjs"];
 const {SimulationClock, simRate} = __headwayModules["sim-clock.mjs"];
 const {journeyOutcomes} = __headwayModules["service.mjs"];
 const {Sound} = __headwayModules["sound.mjs"];
@@ -3094,10 +3129,10 @@ function renderReward(){
   if(!game?.s.reward)return;
   const key=game.s.week+'/'+settings.language;
   if(rewardsKey===key)return;
-  rewardsKey=key;$('reward-week').textContent=strings.week+' '+(game.s.week+1);
+  rewardsKey=key;$('reward-week').textContent=strings.day+' '+count(serviceDay(game.s.time)+1);
   $('grant-label').textContent='+1 '+strings.loco;
   const completed=game.statistics().previous;
-  $('completed-week').textContent=completed?strings.lastWeek+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
+  $('completed-week').textContent=completed?strings.lastDay+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
 
   const container=$('rewards');container.replaceChildren();
   for(const kind of game.s.reward){
@@ -3124,16 +3159,16 @@ function renderStatistics(){
   $('stat-average').textContent=showRate(stats.currentRate);
   const rate=stats.currentRate!==null&&stats.previousRate>0?
     Math.round((stats.currentRate/stats.previousRate-1)*100):null;
-  $('stat-comparison').textContent=rate===null?'':(rate>0?'+':'')+rate+'% '+strings.vsWeek;
+  $('stat-comparison').textContent=rate===null?'':(rate>0?'+':'')+rate+'% '+strings.vsDay;
   const chart=$('stat-chart');chart.setAttribute('aria-label',strings.serviceChart);chart.replaceChildren();
-  const max=Math.max(1,...stats.dates.map(day=>day.delivered));
-  stats.dates.forEach((entry,i)=>{
+  const max=Math.max(1,...stats.dates.map(day=>day.delivered??0));
+  stats.dates.forEach(entry=>{
     const col=document.createElement('div'),bar=document.createElement('div'),label=document.createElement('small');
     col.className='stat-column';
     bar.className='stat-bar';
-    bar.style.setProperty('--value',entry.delivered/max);
-    label.textContent=count(i+1);
-    bar.title=strings.serviceDay+' '+label.textContent+' · '+count(entry.delivered);
+    bar.style.setProperty('--value',(entry.delivered??0)/max);
+    label.textContent=count(entry.day);
+    bar.title=strings.serviceDay+' '+label.textContent+' · '+(entry.delivered===null?'—':count(entry.delivered));
     bar.setAttribute('aria-label',bar.title);
     col.append(bar,label);chart.append(col);
   });
@@ -3154,7 +3189,7 @@ function renderStatistics(){
   appendMetrics($('stat-numbers'),[
     ['journeys',count(outcome.delivered)],['journeysFailed',count(outcome.failed)],['journeySuccess',percent(outcome.success)],
     ['waiting',count(waiting)],['onboard',count(onboard)],
-    [waitLabel,showDuration(averageWait)],['avgWaitWeek',showDuration(total?stats.current.waitSeconds/total:null)],['rolling',showRate(stats.rolling)]
+    [waitLabel,showDuration(averageWait)],['avgWaitDay',showDuration(total?stats.current.waitSeconds/total:null)],['rolling',showRate(stats.rolling)]
   ]);
   const line=game.lineStatistics(selected);
   $('stat-line').hidden=!line;
@@ -3174,7 +3209,7 @@ function renderResults(){
   $('results-city').textContent=city.name+' · '+strings[s.mode];
   $('final-score').textContent=s.score.toLocaleString(settings.language);
   const best=profile.scores[s.city+'/'+s.mode]??s.score;
-  $('final-detail').textContent=strings.survived+' '+(Math.floor(s.time/DAY)+1)+' · '+strings.best+' '+best+
+  $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time)+1)+' · '+strings.best+' '+best+
     ' · '+strings.journeysFailed+' '+count(outcome.failed)+' · '+strings.journeySuccess+' '+percent(outcome.success);
 }
 function exportMap(){
@@ -3196,7 +3231,7 @@ function hud(){
   $('score-failed').textContent=count(outcome.failed);
   $('score-success').textContent=percent(outcome.success);
   $('city-time').textContent=clockLabel(s.time);
-  $('week').textContent='W'+(s.week+1);
+  $('week').textContent=strings.day+' '+count(serviceDay(s.time)+1);
   $('clock').style.setProperty('--turn',(cityHour(s.time)*30).toFixed(1)+'deg');
   for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(s.paused?0:s.speed)));
   const selectedLine=game.route(selected);
@@ -3406,7 +3441,8 @@ function attachGesture(event,g,capture){
 }
 function resourceDown(event,kind,button){
   if(screen!=='game'||event.button!==0||gesture)return;
-  sound.activate();event.preventDefault();
+  if(event.pointerType==='mouse')sound.activate();
+  event.preventDefault();
   attachGesture(event,{kind:'stock',resource:kind,touch:event.pointerType==='touch'},button);
 }
 function resourceKind(g){
@@ -3478,7 +3514,7 @@ canvas.addEventListener('pointerdown',event=>{
     canvas.setPointerCapture(event.pointerId);return;
   }
   if(event.button!==0)return;
-  sound.activate();
+  if(event.pointerType==='mouse')sound.activate();
   const touch=event.pointerType==='touch';
   const p=view.world(event.clientX,event.clientY);
   if(armed==='station'){placeStation(p);return;}
@@ -3778,7 +3814,14 @@ for(const id of Object.keys(settings)){
   el.addEventListener('change',save);
 }
 systemTheme.addEventListener('change',theme);
-document.addEventListener('pointerdown',()=>sound.activate(),{passive:true});
+// Touches grant user activation on release, not on pointerdown in Safari.
+const activateSound=()=>{sound.activate();};
+document.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse')activateSound();},{passive:true,capture:true});
+for(const name of ['pointerup','touchend','click'])document.addEventListener(name,activateSound,{passive:true,capture:true});
+$('audio-test')?.addEventListener('click',async()=>{
+  if(!settings.volume){say('audioVolume');return;}
+  say(await sound.test()?'audioPlaying':'audioBlocked');
+});
 document.addEventListener('keydown',event=>{
   sound.activate();
   if(event.key==='Escape'){

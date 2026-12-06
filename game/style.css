@@ -187,25 +187,11 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
 @media(pointer:coarse) {
   .speed-controls button,#bottom button,.icon-button,.back {min-height:44px;min-width:44px}
 }
-@media(max-width:540px) and (orientation:portrait) {
-  #bottom {grid-template-columns:1fr;grid-template-areas:"stock" "routes";row-gap:5px}
-  #line-dock,#stock-dock {justify-self:center;text-align:center}
-  #hint {bottom:127px}
-  #camera-reset {bottom:calc(123px + env(safe-area-inset-bottom))}
-  #hud .time-block {max-width:105px}
-  #hud .speed-controls {flex-wrap:wrap;justify-content:flex-end}
-  .speed-controls button {min-width:35px}
-}
 #balance-panel {position:absolute;z-index:10;right:12px;top:80px;padding:12px;background:var(--land);border:1px solid var(--rule);border-radius:4px}
 #balance-fields label {display:grid;grid-template-columns:125px 100px 35px;align-items:center;margin:4px 0}
 #balance-fields input {width:100%}
 #balance-fields output {text-align:right}
 #balance-panel button {display:block;margin:7px 0;font-weight:650}
-@media(max-width:345px) and (pointer:coarse) {
-  #lines {display:grid;grid-template-columns:repeat(4,44px)}
-  #camera-reset {bottom:calc(165px + env(safe-area-inset-bottom))}
-  #hint {bottom:169px}
-}
 #score-toggle {pointer-events:auto;border-radius:5px;padding:2px 6px}
 #score-toggle:hover {background:var(--surface)}
 #cancel-train-move {position:absolute;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--land);font-size:12px;white-space:nowrap}
@@ -220,7 +206,57 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
 #stat-numbers dd,#stat-line-numbers dd {margin:0;text-align:right;font-weight:650}
 #stat-line h3 {font-size:22px}
 #completed-week {margin:6px 0;font-size:13px}
-@media(max-width:540px) {
-  #cancel-train-move {bottom:calc(128px + env(safe-area-inset-bottom))}
+/* Keep phone controls in two compact bands. The map between them is still
+   full-screen, and only the actual buttons capture gestures. */
+@media(max-width:540px), (max-width:890px) and (pointer:coarse) {
+  #hud,#bottom {
+    --edge-left:max(6px,env(safe-area-inset-left));
+    --edge-right:max(6px,env(safe-area-inset-right));
+    padding-left:var(--edge-left);padding-right:var(--edge-right);
+  }
+  #hud {
+    grid-template-columns:minmax(0,1fr) minmax(0,auto);
+    grid-template-areas:"city score" "clock clock";
+    gap:0 10px;padding-top:max(4px,env(safe-area-inset-top));padding-bottom:3px;
+  }
+  #hud .city-block {grid-area:city;align-self:center;gap:3px;min-width:0}
+  .city-block > div {min-width:0}
+  #hud-city {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+  #hud-mode {font-size:9px;white-space:nowrap}
+  #hud .score-block {grid-area:score;text-align:right;align-self:center}
+  #score-toggle {min-height:44px;padding:2px 6px}
+  #hud .score-block output {font-size:24px}
+  #hud .score-block small {font-size:8px;max-width:none;letter-spacing:.075em;white-space:nowrap}
+  .score-outcomes {justify-content:flex-end;column-gap:5px}
+  #hud .time-block {
+    grid-area:clock;width:100%;max-width:none;justify-content:space-between;
+    justify-self:stretch;flex-wrap:nowrap;gap:5px;padding-left:9px;
+  }
+  #calendar {gap:5px;flex-shrink:0}
+  #clock {width:17px}
+  #clock svg {width:17px;height:17px}
+  #hud .speed-controls {flex-wrap:nowrap;gap:0;flex-shrink:0}
+  #hud .speed-controls button {width:44px;height:44px;min-width:0;min-height:0}
+  #bottom {
+    --bottom-safe:max(5px,env(safe-area-inset-bottom));
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"stock" "routes";
+    gap:2px;padding-top:2px;padding-bottom:var(--bottom-safe);
+  }
+  #line-dock,#stock-dock {justify-self:center;text-align:center;gap:0}
+  #line-dock {width:min(100%,308px)}
+  #bottom .dock-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #lines {width:100%;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0}
+  #bottom button {min-width:0;min-height:44px}
+  #lines .line-button {width:100%;padding:0}
+  #lines .line-button span {width:27px;height:27px;box-sizing:border-box;font-size:12px}
+  #stock .stock-item {min-width:46px;justify-content:center;padding-inline:4px}
+  #stock-dock.inventory-drop {outline-offset:3px}
+  #delete-line {top:-48px;right:0}
+  #station-tool {top:0;left:auto;right:calc(100% + 5px);width:44px}
+  #shape-picker {top:auto;bottom:calc(100% + 4px);left:0}
+  #hint {bottom:calc(100% + 4px);margin:0}
+  #camera-reset,#cancel-train-move {bottom:calc(100% + 4px)}
+  #camera-reset {right:var(--edge-right);width:44px}
 }
 .save-warning {max-width:1000px;margin:16px auto 0;color:var(--warn);font-size:13px}

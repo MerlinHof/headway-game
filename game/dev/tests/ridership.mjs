@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {Network,DAY,STEP} from '../../src/network.mjs';
-import {cityHour} from '../../src/daylight.mjs';
+import {CITY_DAY,cityHour} from '../../src/daylight.mjs';
 import {ridershipAt,ridershipAtHour} from '../../src/commute.mjs';
 
 const near=(a,b,tolerance=1e-8)=>Math.abs(a-b)<=tolerance;
-assert(near(cityHour(0),8)&&near(cityHour(90),8),'clock and commute cycle agree');
-assert(DAY===20,'operating-day calendar and upgrade pacing remain independent');
+assert(near(cityHour(0),8)&&near(cityHour(CITY_DAY),8),'clock and commute cycle agree');
+assert(DAY===20,'legacy statistics bucket width preserves old saves');
 assert(near(ridershipAtHour(0),ridershipAtHour(24))&&
        near(ridershipAtHour(-.001),ridershipAtHour(.001),.00001),'no jump at midnight');
 const points=Array.from({length:1440},(_,i)=>ridershipAtHour(i/60));
@@ -15,10 +15,10 @@ assert(ridershipAtHour(3)<.60&&ridershipAtHour(12)>1,'quieter overnight with a u
 assert(Math.max(...points)<1.45&&Math.min(...points)>.53,'avoid exaggerated peaks or dead stops');
 assert(points.every((n,i)=>near(n,points[(i+1)%points.length],.009)),'commute changes gradually');
 assert(ridershipAt(0)>1 && ridershipAt(0)<1.14,'opening rush is gently eased in');
-assert(near(ridershipAt(90),ridershipAtHour(8)),'following cycles use the full profile');
+assert(near(ridershipAt(CITY_DAY),ridershipAtHour(8)),'following cycles use the full profile');
 
 function atHour(hour){
-  return 90*4+((hour-8+24)%24)/24*90;
+  return CITY_DAY*4+((hour-8+24)%24)/24*CITY_DAY;
 }
 function countTrips(hour){
   let count=0;

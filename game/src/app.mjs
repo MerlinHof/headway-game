@@ -1,6 +1,6 @@
-import {CITIES, MODES, SHAPES, DAY, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet} from './network.mjs';
+import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet} from './network.mjs';
 import {MapView,previewLink,lineInk} from './map.mjs';
-import {cityHour,clockLabel,cityMinutes} from './daylight.mjs';
+import {cityHour,clockLabel,cityMinutes,serviceDay} from './daylight.mjs';
 import {SimulationClock,simRate} from './sim-clock.mjs';
 import {journeyOutcomes} from './service.mjs';
 import {Sound} from './sound.mjs';
@@ -204,10 +204,10 @@ function renderReward(){
   if(!game?.s.reward)return;
   const key=game.s.week+'/'+settings.language;
   if(rewardsKey===key)return;
-  rewardsKey=key;$('reward-week').textContent=strings.week+' '+(game.s.week+1);
+  rewardsKey=key;$('reward-week').textContent=strings.day+' '+count(serviceDay(game.s.time)+1);
   $('grant-label').textContent='+1 '+strings.loco;
   const completed=game.statistics().previous;
-  $('completed-week').textContent=completed?strings.lastWeek+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
+  $('completed-week').textContent=completed?strings.lastDay+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
 
   const container=$('rewards');container.replaceChildren();
   for(const kind of game.s.reward){
@@ -234,16 +234,16 @@ function renderStatistics(){
   $('stat-average').textContent=showRate(stats.currentRate);
   const rate=stats.currentRate!==null&&stats.previousRate>0?
     Math.round((stats.currentRate/stats.previousRate-1)*100):null;
-  $('stat-comparison').textContent=rate===null?'':(rate>0?'+':'')+rate+'% '+strings.vsWeek;
+  $('stat-comparison').textContent=rate===null?'':(rate>0?'+':'')+rate+'% '+strings.vsDay;
   const chart=$('stat-chart');chart.setAttribute('aria-label',strings.serviceChart);chart.replaceChildren();
-  const max=Math.max(1,...stats.dates.map(day=>day.delivered));
-  stats.dates.forEach((entry,i)=>{
+  const max=Math.max(1,...stats.dates.map(day=>day.delivered??0));
+  stats.dates.forEach(entry=>{
     const col=document.createElement('div'),bar=document.createElement('div'),label=document.createElement('small');
     col.className='stat-column';
     bar.className='stat-bar';
-    bar.style.setProperty('--value',entry.delivered/max);
-    label.textContent=count(i+1);
-    bar.title=strings.serviceDay+' '+label.textContent+' · '+count(entry.delivered);
+    bar.style.setProperty('--value',(entry.delivered??0)/max);
+    label.textContent=count(entry.day);
+    bar.title=strings.serviceDay+' '+label.textContent+' · '+(entry.delivered===null?'—':count(entry.delivered));
     bar.setAttribute('aria-label',bar.title);
     col.append(bar,label);chart.append(col);
   });
@@ -264,7 +264,7 @@ function renderStatistics(){
   appendMetrics($('stat-numbers'),[
     ['journeys',count(outcome.delivered)],['journeysFailed',count(outcome.failed)],['journeySuccess',percent(outcome.success)],
     ['waiting',count(waiting)],['onboard',count(onboard)],
-    [waitLabel,showDuration(averageWait)],['avgWaitWeek',showDuration(total?stats.current.waitSeconds/total:null)],['rolling',showRate(stats.rolling)]
+    [waitLabel,showDuration(averageWait)],['avgWaitDay',showDuration(total?stats.current.waitSeconds/total:null)],['rolling',showRate(stats.rolling)]
   ]);
   const line=game.lineStatistics(selected);
   $('stat-line').hidden=!line;
@@ -284,7 +284,7 @@ function renderResults(){
   $('results-city').textContent=city.name+' · '+strings[s.mode];
   $('final-score').textContent=s.score.toLocaleString(settings.language);
   const best=profile.scores[s.city+'/'+s.mode]??s.score;
-  $('final-detail').textContent=strings.survived+' '+(Math.floor(s.time/DAY)+1)+' · '+strings.best+' '+best+
+  $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time)+1)+' · '+strings.best+' '+best+
     ' · '+strings.journeysFailed+' '+count(outcome.failed)+' · '+strings.journeySuccess+' '+percent(outcome.success);
 }
 function exportMap(){
@@ -306,7 +306,7 @@ function hud(){
   $('score-failed').textContent=count(outcome.failed);
   $('score-success').textContent=percent(outcome.success);
   $('city-time').textContent=clockLabel(s.time);
-  $('week').textContent='W'+(s.week+1);
+  $('week').textContent=strings.day+' '+count(serviceDay(s.time)+1);
   $('clock').style.setProperty('--turn',(cityHour(s.time)*30).toFixed(1)+'deg');
   for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(s.paused?0:s.speed)));
   const selectedLine=game.route(selected);
@@ -516,7 +516,8 @@ function attachGesture(event,g,capture){
 }
 function resourceDown(event,kind,button){
   if(screen!=='game'||event.button!==0||gesture)return;
-  sound.activate();event.preventDefault();
+  if(event.pointerType==='mouse')sound.activate();
+  event.preventDefault();
   attachGesture(event,{kind:'stock',resource:kind,touch:event.pointerType==='touch'},button);
 }
 function resourceKind(g){
@@ -588,7 +589,7 @@ canvas.addEventListener('pointerdown',event=>{
     canvas.setPointerCapture(event.pointerId);return;
   }
   if(event.button!==0)return;
-  sound.activate();
+  if(event.pointerType==='mouse')sound.activate();
   const touch=event.pointerType==='touch';
   const p=view.world(event.clientX,event.clientY);
   if(armed==='station'){placeStation(p);return;}
@@ -888,7 +889,14 @@ for(const id of Object.keys(settings)){
   el.addEventListener('change',save);
 }
 systemTheme.addEventListener('change',theme);
-document.addEventListener('pointerdown',()=>sound.activate(),{passive:true});
+// Touches grant user activation on release, not on pointerdown in Safari.
+const activateSound=()=>{sound.activate();};
+document.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse')activateSound();},{passive:true,capture:true});
+for(const name of ['pointerup','touchend','click'])document.addEventListener(name,activateSound,{passive:true,capture:true});
+$('audio-test')?.addEventListener('click',async()=>{
+  if(!settings.volume){say('audioVolume');return;}
+  say(await sound.test()?'audioPlaying':'audioBlocked');
+});
 document.addEventListener('keydown',event=>{
   sound.activate();
   if(event.key==='Escape'){

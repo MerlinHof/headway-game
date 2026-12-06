@@ -1,9 +1,10 @@
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {ridershipAt} from './commute.mjs';
+import {SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
-export const DAY=20, STEP=1/60;
+export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
 export const RULES_VERSION=9;
 export const BALANCE=Object.freeze({
@@ -1214,7 +1215,7 @@ export class Network {
   lineStatistics(line){
     const route=this.route(line),stats=this.statistics();
     if(!route)return null;
-    const entry=this.s.service.days[stats.day]?.lines[route.uid]??{};
+    const entry=stats.current.lines[route.uid]??{};
     const trains=this.s.trains.filter(t=>t.line===line&&!t.retiring);
     const capacity=trains.reduce((sum,t)=>sum+this.capacity(t),0);
     const sample=this.s.service.lineSamples[route.uid];
@@ -1595,7 +1596,7 @@ export class Network {
     }
     s.visualFlow=s.visualFlow.filter(f=>f.end>s.time-.04);
     while(s.service.rolling.length&&s.time-s.service.rolling[0]>DAY*2)s.service.rolling.shift();
-    const week=Math.floor((s.time+1e-8)/(DAY*7));
+    const week=serviceDay(s.time);
     if(week>(s.service.lastWeek??0)){
       recordWeek(s.service,week-1);s.service.lastWeek=week;
     }
@@ -1620,7 +1621,7 @@ export class Network {
         s.failed=p.id;this.events.push({type:'failure',station:p.id});return;
       }
     }
-    if(s.mode!=='Creative'&&Math.floor((s.time+1e-8)/(DAY*7))>s.week){
+    if(s.mode!=='Creative'&&week>s.week){
       s.week++;s.stock.loco++;s.reliefUntil=s.time+21;this.dirty=true;
       s.spawnAt=Math.max(s.spawnAt,s.time+9);
       const pool=['car','cross','hub',...(s.stock.lines<7?['lines']:[])];
