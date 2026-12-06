@@ -1,14 +1,14 @@
 import {lakeOutline} from './terrain.mjs';
 import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
-import {networkDemand,ridershipAt,stationMarket,tripDestination} from './commute.mjs';
+import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination} from './commute.mjs';
 import {SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=144;
-export const RULES_VERSION=13;
+export const RULES_VERSION=14;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -873,6 +873,15 @@ export class Network {
       if(!within(origin)||(searchInBounds&&cityRadius(this.city,origin)>reach))continue;
       const site=this.stationSite(origin,spacing);
       if(!site || !within(site))continue;
+      // Give near-minimum pairs a second chance to spread out. The odds
+      // taper to zero over the first 14% above the local hard minimum.
+      // Keep every legal gap possible, even in a dense downtown, and let
+      // increasingly crowded maps fall back to the original search.
+      if(attempt<65){
+        const relativeGap=s.stations.reduce((nearest,q)=>Math.min(nearest,dist(site,q)/spacing(site,q)),Infinity);
+        const tightness=clamp((1.14-relativeGap)/.14,0,1);
+        if(tightness>0&&this.rand()<mix(.55,.35,room)*tightness)continue;
+      }
       const roll=this.rand(),shape=rare&&roll>.78?3+Math.floor(this.rand()*Math.min(5,1+Math.floor((s.stations.length-6)/2))):roll<.48?0:roll<.74?1:2;
       this.addStation(origin.x,origin.y,shape,s.time,site);
       this.events.push({type:'station',station:s.stations.length-1,shape});
@@ -1718,7 +1727,7 @@ export class Network {
     }
     const market=this.demandMarket;
     const relief=s.time<s.reliefUntil?.79:1;
-    const demandElapsed=dt*ridershipAt(s.time)*this.city.demand*this.rules.demand*relief*
+    const demandElapsed=dt*DEMAND_TUNING*ridershipAt(s.time)*this.city.demand*this.rules.demand*relief*
       3*networkDemand(s.stations.length)/(market.weight||1);
     for(const [i,p] of s.stations.entries()){
       const limit=this.crowdLimit(p),wasCrowded=p.queue.length>=limit;

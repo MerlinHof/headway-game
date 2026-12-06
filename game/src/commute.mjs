@@ -30,6 +30,7 @@ export function ridershipAt(time){
 
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added.
+export const DEMAND_TUNING=1.35;
 export function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   return population**.86*(1+.35*(1-1/population));
