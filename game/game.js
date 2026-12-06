@@ -392,7 +392,8 @@ function paintPose(train,path,nextPath,distance){
   const center=onTrack(distance),front=onTrack(distance+9),rear=onTrack(distance-9);
   return {...center,angle:dist(front,rear)>.5?heading(rear,front):center.angle,distance};
 }
-const vehicleBodyScale=zoom=>clamp(1/zoom,.79,1.04);
+const mapSymbolScale=zoom=>clamp(1/zoom,.79,1.4);
+const vehicleBodyScale=mapSymbolScale;
 const locomotiveBody=Object.freeze({length:32.5,height:15.2});
 const carriageBody=Object.freeze({length:31,height:14});
 const vehicleBody=index=>index===0?locomotiveBody:carriageBody;
@@ -1942,7 +1943,11 @@ function polyline(ctx,points){
   ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
   for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);
 }
-const optical=[1,1.10,1,.95,1.08,1.06,1.04,1];
+const stationOpticalScale=outline.map(points=>{
+  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  return 2/Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
+});
+const trackStrokeWidth=(scale,focus=false)=>(focus?6.6:5.7)*scale;
 const queueVisible=20;
 const queueColumns=5;
 function queuePosition(p,index,r,scale,side=0){
@@ -2065,7 +2070,7 @@ class MapView {
   }
   endpointGeometry(n){
     const result=[];
-    const width=clamp(1/this.cam.z,.78,2.4);
+    const width=vehicleScale(this.cam.z);
     for(const route of n.s.routes){
       if(route.loop)continue;
       const ends=[[route.ids[0],route.ids[1]],[route.ids.at(-1),route.ids.at(-2)]];
@@ -2134,22 +2139,14 @@ class MapView {
       return at&&dist(p,at)*this.cam.z<tolerance;
     });
   }
-  stationRadius(n,p,scale){
-    if(this.spacingStations!==n.s.stations||this.spacingCount!==n.s.stations.length){
-      this.spacingStations=n.s.stations;
-      this.spacingCount=n.s.stations.length;
-      this.stationSpacing=new Map(n.s.stations.map(station=>[
-        station.id,Math.min(Infinity,...n.s.stations.filter(other=>other!==station).map(other=>dist(station,other)))
-      ]));
-    }
-    const normal=(p.hub?18:13.8)*scale;
-    return Math.max(normal*.72,Math.min(normal,(this.stationSpacing.get(p.id)??Infinity)*.36));
+  stationRadius(_n,p,scale){
+    return (p.hub?18:14.5)*scale;
   }
   queueSide(n,p){
     if(this.queueGeo!==n.geo){this.queueGeo=n.geo;this.queueSides.clear();}
     if(this.queueSides.has(p.id))return this.queueSides.get(p.id);
     let best=0,cost=Infinity;
-    const size=clamp(1/this.cam.z,.78,2.4),radius=this.stationRadius(n,p,size);
+    const size=vehicleScale(this.cam.z),radius=this.stationRadius(n,p,size);
     for(let i=0;i<4;i++){
       const anchors=[0,2,4,10].map(slot=>queuePosition(p,slot,radius,size,i));
       let score=anchors.reduce((total,anchor)=>{
@@ -2242,7 +2239,7 @@ class MapView {
       const a=luminance(color),b=luminance(water);
       return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)<1.9?blend(color,b>.35?'#252525':'#F5F5F2',.21):color;
     });
-    const size=clamp(1/z,.77,2.4), renderDt=clamp((now-(this.lastDraw??now))/1000,0,.1);
+    const size=vehicleScale(z), renderDt=clamp((now-(this.lastDraw??now))/1000,0,.1);
     this.lastDraw=now;
     if(this.lastNetwork!==n){this.lastNetwork=n;this.angles.clear();this.queueSlots.clear();}
     if(this.angles.size>n.s.trains.length*4+10){
@@ -2295,15 +2292,15 @@ class MapView {
           }
           const drafting=(preview||options.ghost)&&r.id===(preview?.line??options.ghostLine);
           ctx.globalAlpha=drafting?.74:options.focus!=null&&!focus?.68:1;
-          const width=Math.min(focus?8.8:7.8,(focus?7.2:5.7)*size);
+          const width=trackStrokeWidth(size,focus);
           if(underwater){
             ctx.lineCap='butt';
             ctx.setLineDash([6*size,4*size]);
             this.stroke(path,wetPalette[r.id],width);
             ctx.setLineDash([]);
           }else{
-            this.stroke(path,land,width+Math.min(1.7,2.1*size));
-            this.stroke(path,palette[r.id],width+(placement?.7*(1-(now-placement.start)/230):0));
+            this.stroke(path,land,width+1.35*size);
+            this.stroke(path,palette[r.id],width+(placement?.55*size*(1-(now-placement.start)/230):0));
           }
           if(this.settings.access&&!underwater){
             ctx.setLineDash([1.5*size,(4+r.id*2)*size]);
@@ -2354,7 +2351,7 @@ class MapView {
       const r=this.stationRadius(n,p,size);
       const growth=this.settings.motion||p.born===0?1:.7+.3*(1-(1-clamp((n.s.time-p.born)/.36,0,1))**3);
       const m=clamp((n.s.time-p.changed)/.4,0,1),old=m<1&&!this.settings.motion?p.oldShape:null;
-      const adjust=mix(optical[old??p.shape],optical[p.shape],m);
+      const adjust=mix(stationOpticalScale[old??p.shape],stationOpticalScale[p.shape],m);
       const shapeRadius=r*growth*adjust;
       if(p.hub)glyph(ctx,p.shape,p.x,p.y,(r+4*size)*growth*adjust,land,ink,1.15*size,old,m);
       glyph(ctx,p.shape,p.x,p.y,shapeRadius,land,ink,2.75*size,old,m);

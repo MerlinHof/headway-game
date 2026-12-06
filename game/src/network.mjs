@@ -218,7 +218,8 @@ function paintPose(train,path,nextPath,distance){
   const center=onTrack(distance),front=onTrack(distance+9),rear=onTrack(distance-9);
   return {...center,angle:dist(front,rear)>.5?heading(rear,front):center.angle,distance};
 }
-export const vehicleBodyScale=zoom=>clamp(1/zoom,.79,1.04);
+export const mapSymbolScale=zoom=>clamp(1/zoom,.79,1.4);
+export const vehicleBodyScale=mapSymbolScale;
 const locomotiveBody=Object.freeze({length:32.5,height:15.2});
 const carriageBody=Object.freeze({length:31,height:14});
 export const vehicleBody=index=>index===0?locomotiveBody:carriageBody;
