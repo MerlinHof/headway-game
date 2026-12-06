@@ -1,5 +1,5 @@
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
-import {chartBounds,cameraZoomMin,constrainCamera,displayWater,WATER_EXTENT} from './camera.mjs';
+import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
@@ -392,8 +392,14 @@ export class MapView {
         this.waterPath.closePath();
       }
       this.landPath.addPath(this.waterPath);
+      this.waterArtwork=new Path2D();
+      for(const poly of detailedWater(n.city)){
+        this.waterArtwork.moveTo(...poly[0]);
+        for(let i=1;i<poly.length;i++)this.waterArtwork.lineTo(...poly[i]);
+        this.waterArtwork.closePath();
+      }
     }
-    ctx.fillStyle=water;ctx.fill(this.waterPath);
+    ctx.fillStyle=water;ctx.fill(this.waterArtwork);
     const retiringSeen=new Set();
     for(const t of n.s.trains)for(const retired of n.retiredUnderTrain(t)){
       if(retiringSeen.has(retired.key))continue;
@@ -457,8 +463,11 @@ export class MapView {
     }
     if(!options.noQueues)for(const e of this.endpointGeometry(n)){
       ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle);
-      ctx.strokeStyle=palette[e.line];ctx.lineWidth=2.3*size;
-      ctx.beginPath();ctx.moveTo(0,-3.3*size);ctx.lineTo(0,3.3*size);ctx.stroke();ctx.restore();
+      // Each end reads as a rounded T, joined to the track behind its stop.
+      ctx.strokeStyle=land;ctx.lineWidth=5.2*size;
+      ctx.beginPath();ctx.moveTo(0,-5.4*size);ctx.lineTo(0,5.4*size);ctx.moveTo(0,0);ctx.lineTo(21*size,0);ctx.stroke();
+      ctx.strokeStyle=palette[e.line];ctx.lineWidth=3.5*size;
+      ctx.stroke();ctx.restore();
     }
     if(options.ghost?.points.length){
       ctx.globalAlpha=options.invalid?.47:.36;

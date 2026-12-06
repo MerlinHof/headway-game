@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import {MapView} from '../../src/map.mjs';
 import {CITIES,wet} from '../../src/network.mjs';
-import {cameraZoomMin,chartBounds,constrainCamera,withinChart,displayWater} from '../../src/camera.mjs';
+import {cameraZoomMin,chartBounds,constrainCamera,withinChart,displayWater,detailedWater} from '../../src/camera.mjs';
 
 const near=(a,b)=>Math.abs(a-b)<1e-8;
 for(const city of CITIES){
   const bounds=chartBounds(city),water=displayWater(city);
   assert.equal(displayWater(city),water,'water geometry is built once');
+  const detail=detailedWater(city);
+  assert.equal(detailedWater(city),detail,'artwork geometry is cached too');
+  assert(detail.reduce((n,p)=>n+p.length,0)>water.reduce((n,p)=>n+p.length,0),'extra shoreline detail in '+city.name);
   const rendered={water};
   for(let x=bounds.left+2;x<bounds.right;x+=61){
     for(let y=bounds.top+1;y<bounds.bottom;y+=33)

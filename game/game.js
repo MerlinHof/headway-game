@@ -1941,6 +1941,29 @@ function constrainCamera(cam,width,height,_anchor,bounds){
   return {x:Math.max(bounds.left,Math.min(bounds.right,cam.x)),
     y:Math.max(bounds.top,Math.min(bounds.bottom,cam.y)),z};
 }
+const shoreDetailCache=new WeakMap();
+function detailedWater(city){
+  if(shoreDetailCache.has(city.water))return shoreDetailCache.get(city.water);
+  const banks=displayWater(city);
+  const results=banks.map((poly,bank)=>poly.flatMap((p,i)=>{
+    const q=poly[(i+1)%poly.length], dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
+    if(length<44||p.some(x=>Math.abs(x)>1100)||q.some(x=>Math.abs(x)>1100)||
+       (Math.abs(dy)<1&&Math.min(p[1],q[1])>580))return [p];
+    // Small groups of inlets and quays; leave open stretches between them.
+    const variant=(i*17+bank*11+city.id*7)%13;
+
+    const count=Math.min(variant%3+1,Math.floor(length/40)),zone=length*.52;
+    const step=zone/count,start=length*(variant%2?.28:.15),out=[p];
+    const at=(d,h=0)=>[p[0]+(dx*d-dy*h)/length,p[1]+(dy*d+dx*h)/length];
+    for(let k=0;k<count;k++){
+      const a=start+k*step,b=a+Math.min(step*.56,9+(variant+k)%5*3),depth=(variant%4===0?-1:1)*(7+(variant*3+k*5)%14);
+      out.push(at(a),at(a+.85,depth*.84),at(a+2.6,depth),at(b-1.6,depth),at(b+.15,depth*.9),at(b+.8));
+    }
+    return out;
+  }));
+  shoreDetailCache.set(city.water,results);
+  return results;
+}
 const waterDisplayCache=new WeakMap();
 function displayWater(city){
   if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
@@ -1966,13 +1989,13 @@ function displayWater(city){
   }));
   waterDisplayCache.set(city.water,polys);return polys;
 }
-return {chartBounds, cameraZoomMin, constrainCamera, displayWater, WATER_EXTENT};
+return {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT};
 })();
 
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
-const {chartBounds, cameraZoomMin, constrainCamera, displayWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
+const {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
 const polygon=(sides,rotation=-Math.PI/2)=>Array.from({length:sides},(_,i)=>{
@@ -2364,8 +2387,14 @@ class MapView {
         this.waterPath.closePath();
       }
       this.landPath.addPath(this.waterPath);
+      this.waterArtwork=new Path2D();
+      for(const poly of detailedWater(n.city)){
+        this.waterArtwork.moveTo(...poly[0]);
+        for(let i=1;i<poly.length;i++)this.waterArtwork.lineTo(...poly[i]);
+        this.waterArtwork.closePath();
+      }
     }
-    ctx.fillStyle=water;ctx.fill(this.waterPath);
+    ctx.fillStyle=water;ctx.fill(this.waterArtwork);
     const retiringSeen=new Set();
     for(const t of n.s.trains)for(const retired of n.retiredUnderTrain(t)){
       if(retiringSeen.has(retired.key))continue;
@@ -2429,8 +2458,11 @@ class MapView {
     }
     if(!options.noQueues)for(const e of this.endpointGeometry(n)){
       ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle);
-      ctx.strokeStyle=palette[e.line];ctx.lineWidth=2.3*size;
-      ctx.beginPath();ctx.moveTo(0,-3.3*size);ctx.lineTo(0,3.3*size);ctx.stroke();ctx.restore();
+      // Each end reads as a rounded T, joined to the track behind its stop.
+      ctx.strokeStyle=land;ctx.lineWidth=5.2*size;
+      ctx.beginPath();ctx.moveTo(0,-5.4*size);ctx.lineTo(0,5.4*size);ctx.moveTo(0,0);ctx.lineTo(21*size,0);ctx.stroke();
+      ctx.strokeStyle=palette[e.line];ctx.lineWidth=3.5*size;
+      ctx.stroke();ctx.restore();
     }
     if(options.ghost?.points.length){
       ctx.globalAlpha=options.invalid?.47:.36;

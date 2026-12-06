@@ -23,6 +23,29 @@ export function constrainCamera(cam,width,height,_anchor,bounds){
   return {x:Math.max(bounds.left,Math.min(bounds.right,cam.x)),
     y:Math.max(bounds.top,Math.min(bounds.bottom,cam.y)),z};
 }
+const shoreDetailCache=new WeakMap();
+export function detailedWater(city){
+  if(shoreDetailCache.has(city.water))return shoreDetailCache.get(city.water);
+  const banks=displayWater(city);
+  const results=banks.map((poly,bank)=>poly.flatMap((p,i)=>{
+    const q=poly[(i+1)%poly.length], dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
+    if(length<44||p.some(x=>Math.abs(x)>1100)||q.some(x=>Math.abs(x)>1100)||
+       (Math.abs(dy)<1&&Math.min(p[1],q[1])>580))return [p];
+    // Small groups of inlets and quays; leave open stretches between them.
+    const variant=(i*17+bank*11+city.id*7)%13;
+
+    const count=Math.min(variant%3+1,Math.floor(length/40)),zone=length*.52;
+    const step=zone/count,start=length*(variant%2?.28:.15),out=[p];
+    const at=(d,h=0)=>[p[0]+(dx*d-dy*h)/length,p[1]+(dy*d+dx*h)/length];
+    for(let k=0;k<count;k++){
+      const a=start+k*step,b=a+Math.min(step*.56,9+(variant+k)%5*3),depth=(variant%4===0?-1:1)*(7+(variant*3+k*5)%14);
+      out.push(at(a),at(a+.85,depth*.84),at(a+2.6,depth),at(b-1.6,depth),at(b+.15,depth*.9),at(b+.8));
+    }
+    return out;
+  }));
+  shoreDetailCache.set(city.water,results);
+  return results;
+}
 const waterDisplayCache=new WeakMap();
 export function displayWater(city){
   if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
