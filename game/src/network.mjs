@@ -16,6 +16,7 @@ export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const RULES_VERSION=25;
 export const MAX_LINES=7;
 export const MAX_EXPRESS=2;
+export const EXPRESS_MIN_STATIONS=15;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1034,10 +1035,8 @@ export class Network {
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
     this.s.stock.express??=0;
-    if(this.s.reward){
-      const choices=this.s.reward.filter(kind=>kind!=='express');
-      this.s.reward=this.expressFleet()<MAX_EXPRESS?[...choices,'express']:choices;
-    }
+    if(this.s.reward&&!this.canOfferExpress())
+      this.s.reward=this.s.reward.filter(kind=>kind!=='express');
     if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
        p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
@@ -1494,10 +1493,12 @@ export class Network {
   }
   standardFleet(){return this.s.trains.reduce((sum,t)=>sum+Number(t.kind!=='express'),0);}
   expressFleet(){return this.s.stock.express+this.s.trains.reduce((sum,t)=>sum+Number(t.kind==='express'),0);}
+  canOfferExpress(){return this.s.stations.length>=EXPRESS_MIN_STATIONS&&this.expressFleet()<MAX_EXPRESS;}
   dailyRewardOptions(){
     const pool=['car','cross','hub',...(this.s.stock.lines<MAX_LINES?['lines']:[])];
+    if(this.canOfferExpress())pool.push('express');
     const a=pool.splice(Math.floor(this.rand()*pool.length),1)[0],b=pool[Math.floor(this.rand()*pool.length)];
-    return this.expressFleet()<MAX_EXPRESS?[a,b,'express']:[a,b];
+    return [a,b];
   }
   trainCruise(train){return this.city.speed*(train.kind==='express'?EXPRESS_SPEED:1);}
   legTravelTime(path,train,remaining=path.length){
@@ -2333,7 +2334,7 @@ export class Network {
     }
   }
   reward(kind){
-    if(!this.s.reward?.includes(kind)||kind==='express'&&this.expressFleet()>=MAX_EXPRESS)return false;
+    if(!this.s.reward?.includes(kind)||kind==='express'&&!this.canOfferExpress())return false;
     this.s.stock[kind]+=kind==='cross'?2:1;
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }

@@ -908,6 +908,7 @@ const DAY=SERVICE_BUCKET, STEP=1/60;
 const RULES_VERSION=25;
 const MAX_LINES=7;
 const MAX_EXPRESS=2;
+const EXPRESS_MIN_STATIONS=15;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1926,10 +1927,8 @@ class Network {
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
     this.s.stock.express??=0;
-    if(this.s.reward){
-      const choices=this.s.reward.filter(kind=>kind!=='express');
-      this.s.reward=this.expressFleet()<MAX_EXPRESS?[...choices,'express']:choices;
-    }
+    if(this.s.reward&&!this.canOfferExpress())
+      this.s.reward=this.s.reward.filter(kind=>kind!=='express');
     if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
        p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
@@ -2386,10 +2385,12 @@ class Network {
   }
   standardFleet(){return this.s.trains.reduce((sum,t)=>sum+Number(t.kind!=='express'),0);}
   expressFleet(){return this.s.stock.express+this.s.trains.reduce((sum,t)=>sum+Number(t.kind==='express'),0);}
+  canOfferExpress(){return this.s.stations.length>=EXPRESS_MIN_STATIONS&&this.expressFleet()<MAX_EXPRESS;}
   dailyRewardOptions(){
     const pool=['car','cross','hub',...(this.s.stock.lines<MAX_LINES?['lines']:[])];
+    if(this.canOfferExpress())pool.push('express');
     const a=pool.splice(Math.floor(this.rand()*pool.length),1)[0],b=pool[Math.floor(this.rand()*pool.length)];
-    return this.expressFleet()<MAX_EXPRESS?[a,b,'express']:[a,b];
+    return [a,b];
   }
   trainCruise(train){return this.city.speed*(train.kind==='express'?EXPRESS_SPEED:1);}
   legTravelTime(path,train,remaining=path.length){
@@ -3225,7 +3226,7 @@ class Network {
     }
   }
   reward(kind){
-    if(!this.s.reward?.includes(kind)||kind==='express'&&this.expressFleet()>=MAX_EXPRESS)return false;
+    if(!this.s.reward?.includes(kind)||kind==='express'&&!this.canOfferExpress())return false;
     this.s.stock[kind]+=kind==='cross'?2:1;
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }
@@ -4929,7 +4930,7 @@ const EN={
   motion:'Reduce motion',language:'Language',resolution:'Render resolution',native:'Native',display:'Display mode',fullscreen:'Toggle fullscreen',tutorial:'Tutorial',reset:'Reset',
   removeRoute:'Remove selected route',placeStation:'Place a station',continue:'Continue',home:'Main menu',back:'Back',upgrade:'Expand service',grant:'Choose another upgrade.',
   ended:'Service ended',retry:'Run again',freeplay:'Continue in Endless',export:'Export network map',journeys:'Journeys completed',routes:'Routes',stock:'Infrastructure',
-  Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',express:'High-speed train',expressReward:'Choose a high-speed train as your daily reward.',expressDeployed:'Both high-speed trains are in service.',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
+  Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',express:'High-speed train',expressReward:'A high-speed train can appear in the daily reward choices.',expressThreshold:'High-speed trains can appear as rewards from 15 stations.',expressDeployed:'Both high-speed trains are in service.',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
   abandoned:'Left the queue',best:'Best',day:'Day',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
   confirmReplace:'Replace your saved service?',replaceDescription:'Starting a new service replaces your current city. Your records and unlocks stay.',replaceCancel:'Keep current service',replaceStart:'Start new service',noCross:'No crossing permits available',noSlots:'No route slots available',
   selfCross:'This line would cross itself. Try a different stop order.',
@@ -4967,7 +4968,7 @@ const DE={
   motion:'Bewegung reduzieren',language:'Sprache',resolution:'Renderauflösung',native:'Nativ',display:'Fenstermodus',fullscreen:'Vollbild umschalten',tutorial:'Einführung',reset:'Zurücksetzen',
   removeRoute:'Ausgewählte Linie entfernen',placeStation:'Station platzieren',continue:'Fortsetzen',home:'Hauptmenü',back:'Zurück',upgrade:'Netz ausbauen',grant:'Wähle eine weitere Erweiterung.',
   ended:'Betrieb beendet',retry:'Erneut spielen',freeplay:'Endlos weiterspielen',export:'Netzplan exportieren',journeys:'Abgeschlossene Fahrten',routes:'Linien',stock:'Infrastruktur',
-  Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',express:'Hochgeschwindigkeitszug',expressReward:'Wähle einen Hochgeschwindigkeitszug als Tagesbelohnung.',expressDeployed:'Beide Hochgeschwindigkeitszüge sind im Einsatz.',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
+  Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',express:'Hochgeschwindigkeitszug',expressReward:'Ein Hochgeschwindigkeitszug kann als Tagesbelohnung erscheinen.',expressThreshold:'Ab 15 Stationen können Hochgeschwindigkeitszüge als Belohnung erscheinen.',expressDeployed:'Beide Hochgeschwindigkeitszüge sind im Einsatz.',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
   abandoned:'Warteschlange verlassen',best:'Rekord',day:'Tag',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
   confirmReplace:'Aktuellen Spielstand ersetzen?',replaceDescription:'Ein neuer Betrieb ersetzt deine aktuelle Stadt. Deine Rekorde und Freischaltungen bleiben erhalten.',replaceCancel:'Spielstand behalten',replaceStart:'Neuen Betrieb starten',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
   selfCross:'Diese Linie würde sich selbst kreuzen. Versuche eine andere Reihenfolge der Haltestellen.',
@@ -5480,7 +5481,7 @@ function hud(){
   }else $('hint').textContent='';
   const qty={loco:s.stock.loco,express:s.stock.express,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
   const palette=colors(city,document.documentElement.dataset.theme==='light',settings.access);
-  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,game.expressFleet(),qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
+  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,game.expressFleet(),game.canOfferExpress(),qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
   if(key===hudKey)return;
   hudKey=key;
   const routeBar=$('lines');
@@ -5932,7 +5933,7 @@ function cancelDrag(resetPointers=true){
 const isEngineStock=kind=>kind==='loco'||kind==='express';
 function stockTip(kind){
   if(kind==='express'&&!game?.s.stock.express){
-    return game?.expressFleet()>=2?strings.expressDeployed:strings.expressReward;
+    return game?.expressFleet()>=2?strings.expressDeployed:game?.canOfferExpress()?strings.expressReward:strings.expressThreshold;
   }
   return strings.stockTips?.[kind]??strings[kind];
 }

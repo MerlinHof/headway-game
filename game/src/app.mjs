@@ -412,7 +412,7 @@ function hud(){
   }else $('hint').textContent='';
   const qty={loco:s.stock.loco,express:s.stock.express,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
   const palette=colors(city,document.documentElement.dataset.theme==='light',settings.access);
-  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,game.expressFleet(),qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
+  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,game.expressFleet(),game.canOfferExpress(),qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
   if(key===hudKey)return;
   hudKey=key;
   const routeBar=$('lines');
@@ -864,7 +864,7 @@ function cancelDrag(resetPointers=true){
 const isEngineStock=kind=>kind==='loco'||kind==='express';
 function stockTip(kind){
   if(kind==='express'&&!game?.s.stock.express){
-    return game?.expressFleet()>=2?strings.expressDeployed:strings.expressReward;
+    return game?.expressFleet()>=2?strings.expressDeployed:game?.canOfferExpress()?strings.expressReward:strings.expressThreshold;
   }
   return strings.stockTips?.[kind]??strings[kind];
 }
