@@ -50,7 +50,7 @@ const parkSites=[
   [[-210,-54,103,53,-.40],[208,-257,113,52,.24],[-436,-412,137,88,-.25],[369,208,147,97,.16]],
   [[-265,11,107,56,.15],[210,-182,131,84,-.28],[-412,-203,120,80,.11],[445,324,156,76,-.15]],
   [[-245,-87,96,59,.30],[174,-151,91,54,-.22],[-409,-277,130,86,.23],[350,340,143,80,.13]],
-  [[-234,-56,98,57,.23],[148,-180,116,73,-.22],[-445,-280,163,91,.16],[485,-137,128,63,-.44]],
+  [[-234,-56,98,57,.23],[148,-180,116,73,-.22],[-445,-280,163,91,.16],[485,-320,128,63,-.44]],
   [[-231,-95,96,56,-.30],[140,163,104,68,.22],[-366,-244,149,74,.24],[381,-146,176,77,-.32]],
   [[-231,-122,101,55,-.34],[204,72,104,60,.23],[-400,256,142,88,.19],[379,-219,150,82,-.21]],
   [[-212,-44,93,61,.19],[158,112,97,62,-.25],[-372,-245,143,103,.42],[388,281,140,108,-.45]],
@@ -70,7 +70,13 @@ const homesSites=[
 ];
 const organic=(x,y,p)=>[x*(1+.11*Math.cos(3*p+.42)+.055*Math.sin(5*p-1.6)),
   y*(1+.09*Math.sin(4*p-.64))];
+const districtCache=new Map(),districtBounds=new Map();
+const boundsOf=ring=>ring.reduce(([l,t,r,b],[x,y])=>
+  [Math.min(l,x),Math.min(t,y),Math.max(r,x),Math.max(b,y)],[Infinity,Infinity,-Infinity,-Infinity]);
+const overlap=(a,b,gap=0)=>a[0]<b[2]+gap&&a[2]>b[0]-gap&&a[1]<b[3]+gap&&a[3]>b[1]-gap;
+
 function cityDistricts(city){
+  if(districtCache.has(city))return districtCache.get(city);
   const scale=([x,y,w,h,a],u,v=u)=>[x,y,w*u,h*v,a];
   const start=homesSites[city],green=parkSites[city];
   const layout=[
@@ -81,7 +87,8 @@ function cityDistricts(city){
     {site:[start[1][0]*.78+18,start[1][1]*.83+46,27,17,0],kind:'park'},
     {site:[start[2][0]*1.48,start[2][1]*1.65-23,91,46,start[2][4]],kind:'housing'}
   ];
-  return layout.map(({site:[x,y,rx,ry,angle],kind},i)=>{
+  const occupied=[];
+  const districts=layout.flatMap(({site:[x,y,rx,ry,angle],kind},i)=>{
     const c=Math.cos(angle),s=Math.sin(angle);
     const point=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
     const normalized=(u,v)=>point(u*rx,v*ry);
@@ -113,8 +120,27 @@ function cityDistricts(city){
       const [tx,ty]=normalized(Math.cos(p)*r,Math.sin(p)*r*.90);
       return [tx,ty,2.1+(j*11+i+city)%5*.65];
     });
-    return {kind,boundary,trails,buildings,trees};
+    const box=boundsOf(boundary);
+    // Keep an actual gap between neighborhoods. Prefer the authored
+    // location; look outward only when two footprints would overlap.
+    const offsets=[[0,0]];
+    const bearing=Math.atan2(y,x);
+    for(const distance of [25,50,80,115,155,205,265,335]){
+      for(const delta of [0,.62,-.62,1.25,-1.25,Math.PI]){
+        offsets.push([Math.cos(bearing+delta)*distance,Math.sin(bearing+delta)*distance]);
+      }
+    }
+    const offset=offsets.find(([dx,dy])=>!occupied.some(o=>
+      overlap([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy],o,10)));
+    if(!offset)return [];
+    const [dx,dy]=offset;
+    occupied.push([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy]);
+    const shift=([x,y])=>[x+dx,y+dy];
+    return [{kind,boundary:boundary.map(shift),trails:trails.map(l=>l.map(shift)),
+      buildings:buildings.map(l=>l.map(shift)),trees:trees.map(([x,y,r])=>[x+dx,y+dy,r])}];
   });
+  districtCache.set(city,districts);districtBounds.set(city,occupied);
+  return districts;
 }
 
 // A stable, viewport-driven regional layer. The authored city sits inside
@@ -130,20 +156,38 @@ function regionTileBounds(left,top,right,bottom){
 }
 function regionalTerrain(city,tx,ty){
   const rnd=n=>unit(tx,ty,city*431+n),out=[];
-  for(let j=0;j<3;j++){
-    const i=j*13, x=(tx+.12+rnd(i+1)*.76)*REGION_TILE,y=(ty+.12+rnd(i+2)*.76)*REGION_TILE;
-    const r=Math.hypot(x,y), town=r<2100&&rnd(i+3)<Math.max(.14,.86-r/2350);
-    // Keep the immediate center for its hand-authored neighborhoods.
-    if(r<250||(r<550&&j===0)||(!town&&j===2&&rnd(i+4)<.52))continue;
+  // Hierarchical parcels allocate disjoint land before choosing the shapes.
+  // Reserve some entire parcels for a large woodland/field; other parcels
+  // are divided unevenly into separate small or medium plots.
+  const large=rnd(192)<.24;
+  const tileX=tx*REGION_TILE,tileY=ty*REGION_TILE;
+  const splitX=.42+rnd(193)*.16,splitY=.42+rnd(194)*.16;
+  const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
+    [0,splitY,splitX,1],[splitX,splitY,1,1]];
+  cityDistricts(city);
+  const downtown=districtBounds.get(city);
+  for(const [j,[l,t,r,b]] of slots.entries()){
+    const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
+    if(!large&&j!==0&&rnd(i+4)<.44)continue;
+    const x=tileX+(l+r)*REGION_TILE/2+(rnd(i+1)-.5)*parcelW*.14;
+    const y=tileY+(t+b)*REGION_TILE/2+(rnd(i+2)-.5)*parcelH*.14;
+    const radius=Math.hypot(x,y), town=!large&&radius<2100&&rnd(i+3)<Math.max(.16,.88-radius/2550);
+    if(radius<250)continue;
     const type=town?'settlement':rnd(i+5)<.44?'farmland':'woodland';
-    const w=town?42+rnd(i+6)*135:78+rnd(i+6)*235;
-    const h=(.38+rnd(i+7)*.46)*w, angle=rnd(i+8)*Math.PI*2;
+    // The usual small patch has ~78 world-unit half-width. Large parcels
+    // use 180–218 units (roughly 5–8x the land area at equal aspect ratio).
+    const w=large?180+rnd(i+6)*38:Math.min(78+rnd(i+6)*25,Math.min(parcelW,parcelH)*.42);
+    const h=(.46+rnd(i+7)*.30)*w, angle=rnd(i+8)*Math.PI*2;
     const c=Math.cos(angle),s=Math.sin(angle);
     const at=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
     const ring=Array.from({length:18},(_,k)=>{
       const p=k*Math.PI/9,g=1+.14*Math.sin(p*3+rnd(i+9)*5)+.07*Math.cos(p*5);
       return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
     });
+    const bounds=boundsOf(ring);
+    const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
+    if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||
+       downtown.some(box=>overlap(box,bounds,16)))continue;
     const detail=[];
     if(town){
       for(let row=-1;row<=1;row++)for(let col=-2;col<=2;col++){
@@ -561,14 +605,8 @@ function alignStation(city,origin,stations,usable=null){
   alternatives.sort((a,b)=>a.cost-b.cost);
   return alternatives.find(usable??(p=>shoreClear(city,p)&&stations.every(q=>dist(p,q)>=46)))??origin;
 }
-function schematic(a,b,bend=.5,simplify=true){
+function schematic(a,b,bend=.5){
   const dx=b.x-a.x,dy=b.y-a.y,d=Math.min(Math.abs(dx),Math.abs(dy));
-  const major=Math.max(Math.abs(dx),Math.abs(dy));
-  // Nearly axial or diagonal legs read as a single stroke. A tiny
-  // correction either side of the main stroke makes a visible kink.
-  if(simplify&&major>26&&(d<9||major-d<Math.min(15,major*.13))){
-    return [point(a.x,a.y),point(b.x,b.y)];
-  }
   const flatX=dx-Math.sign(dx)*d,flatY=dy-Math.sign(dy)*d;
   return [point(a.x,a.y),point(a.x+flatX*bend,a.y+flatY*bend),
     point(b.x-flatX*(1-bend),b.y-flatY*(1-bend)),point(b.x,b.y)]
@@ -756,8 +794,8 @@ function turnCost(a,b){
   // A tidy arrival is a preference, not a reason to run wide for a
   // block. Keep a little extra resistance to near hairpins.
   let compact=0;
-  if(turn>2&&a.path&&b.path&&Math.min(a.path.length,b.path.length)>80){
-    const sample=Math.min(62,a.path.length*.36,b.path.length*.36);
+  if(turn>1.8&&a.path&&b.path&&Math.min(a.path.length,b.path.length)>80){
+    const sample=Math.min(45,a.path.length*.29,b.path.length*.29);
     const p=atDistance(a.path,a.path.length-sample),q=atDistance(b.path,sample);
     const gap=dist(p,q);
     if(gap>=9&&gap<=40&&Math.abs(Math.cos(p.angle-q.angle))>.965)compact=5.1;
@@ -975,8 +1013,12 @@ function buildTrack(plan,legs,loop,smooth){
     // At a shared station, angular fallback must still connect offset lanes.
     const a=option.pts.at(-1),b=next.pts[0];
     if(dist(a,b)<.001)return null;
-    const mid=point((a.x+b.x)/2,(a.y+b.y)/2);
-    return {out:[a,mid],in:[mid,b]};
+    const connector=schematic(a,b);
+    // Split the octilinear connector along one of its straight pieces.
+    const path=measuredPath(connector), half=path.length*.5;
+    const seam=atDistance(path,half);
+    return {out:[...connector.filter((p,i)=>path.lengths[i]<half),seam],
+      in:[seam,...connector.filter((p,i)=>path.lengths[i]>half)]};
   });
   return legs.map(([from,to],i)=>{
     const {pts}=plan[i],entry=joins[(i+joins.length-1)%joins.length],exit=joins[i];
@@ -1068,8 +1110,8 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
         const nearby=stations.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<95);
-        const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<23)?1:0),0);
-        const variants=[.5,0,1].map(bend=>schematic(start,end,bend,!classic));
+        const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<12)?1:0),0);
+        const variants=[.5,0,1].map(bend=>schematic(start,end,bend));
         if(!classic){
           const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
           const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
@@ -1119,6 +1161,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
                   from(q,level-Math.sign(heightB)*cut),end];
               }
             }
+            if(!blocked&&!wetDirect&&Math.min(Math.abs(dx),Math.abs(dy))<22)continue;
             const detour=cleanTrack([...schematic(start,via,0,false).slice(0,-1),...schematic(via,end,1,false)]);
             if(!blocked){
               const distances=detour.slice(1).map((p,i)=>dist(p,detour[i]));
@@ -1133,9 +1176,6 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         }
         if(!classic){
           const dx=Math.abs(end.x-start.x),dy=Math.abs(end.y-start.y);
-          // A very small alignment error reads better as one straight run
-          // than as a visible diagonal kick at both station approaches.
-          if(Math.min(dx,dy)<=Math.min(22,Math.max(dx,dy)*.145))variants[111]=[start,end];
           variants[112]=schematic(start,end,.26);
           variants[113]=schematic(start,end,.74);
           // A short diagonal fan-out can put two returning branches in
@@ -1145,7 +1185,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
             const fan=(a,b)=>{
               const x=b.x-a.x,y=b.y-a.y,short=Math.min(Math.abs(x),Math.abs(y));
               const spare=Math.max(Math.abs(x),Math.abs(y))-short;
-              const lead=20,tail=Math.min(15,spare*.18),middle=spare-tail;
+              const lead=22,tail=Math.min(18,spare*.22),middle=spare-tail;
               const from=(u,v)=>horizontal?point(a.x+Math.sign(x)*u,a.y+Math.sign(y)*v):
                 point(a.x+Math.sign(x)*v,a.y+Math.sign(y)*u);
               return [a,from(lead,lead),from(lead+middle,lead),from(short+middle,short),b];
@@ -1156,7 +1196,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         }
         // Explicit bridges may take the direct chord where normal track
         // geometry prefers to follow the bank. Keep legacy variant IDs.
-        if(alignment.get(key)===true&&!classic)variants[100]=[start,end];
+        if(alignment.get(key)===true&&!classic)variants[100]=schematic(start,end,0);
         canonical.set(key,variants.flatMap((variant,index)=>{
           if(!variant)return [];
           const pts=cleanTrack(variant);
@@ -1164,8 +1204,8 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
           const cost=classic?used*420+Number(collision)*75+(index===0?0:1):
-            used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.09+
-            trackShapeCost(pts)+(index===0?0:.15);
+            used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.22+
+            trackShapeCost(pts)+Math.max(...pts.map(p=>project(p,start,end).gap))*.26+(index===0?0:.15);
           return [{pts,cost,index,used}];
         }));
       }
@@ -2875,7 +2915,7 @@ class MapView {
     });
     const size=vehicleScale(z), renderDt=clamp((now-(this.lastDraw??now))/1000,0,.1);
     this.lastDraw=now;
-    if(this.lastNetwork!==n){this.lastNetwork=n;this.angles.clear();this.queueSlots.clear();}
+    if(this.lastNetwork!==n){this.lastNetwork=n;this.angles.clear();this.queueSlots.clear();this.retiredPaint?.clear();}
     if(this.angles.size>n.s.trains.length*4+10){
       const ids=new Set(n.s.trains.flatMap(t=>[t.id,...t.coaches]));
       for(const id of this.angles.keys())if(!ids.has(id))this.angles.delete(id);
@@ -3003,12 +3043,20 @@ class MapView {
       ctx.fill(this.artworkLand,'evenodd');
       ctx.restore();
     }
-    const retiringSeen=new Set();
+    const retiredPaint=this.retiredPaint??=new Map();
+    const seen=new Set();
     for(const t of n.s.trains)for(const retired of n.retiredUnderTrain(t)){
-      if(retiringSeen.has(retired.key))continue;
-      retiringSeen.add(retired.key);
-      ctx.globalAlpha=.39;this.stroke(retired.path,palette[t.line],5.7*size);ctx.globalAlpha=1;
+      const key=retired.path;
+      if(seen.has(key))continue;
+      seen.add(key);retiredPaint.set(key,{line:t.line,until:null});
     }
+    for(const [path,state] of retiredPaint){
+      if(!seen.has(path))state.until??=now+380;
+      const opacity=state.until===null?1:this.settings.motion?0:clamp((state.until-now)/380,0,1);
+      if(opacity===0){retiredPaint.delete(path);continue;}
+      ctx.globalAlpha=.39*opacity;this.stroke(path,palette[state.line],5.7*size);
+    }
+    ctx.globalAlpha=1;
     const preview=options.preview, active=n.geo.lines, routes=n.s.routes;
     this.placements=this.placements.filter(e=>now-e.start<230);
     const proposal=preview?.routes.find(r=>r.id===preview.line);
@@ -4711,7 +4759,7 @@ function loop(now){
       const p=game.s.stations[game.s.failed];
       view.cam.x+=(p.x-view.cam.x)*dt*1.7;view.cam.y+=(p.y-view.cam.y)*dt*1.7;
     }
-    const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||
+    const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||view.retiredPaint?.size>0||
       now-view.themeStart<230||screen==='failure';
     const stamp=[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
       selected,hoverLine,selectedTrain,keyboardStop,armed,n.geo,settings.access,settings.motion,game?.s.paused,

@@ -24,3 +24,14 @@ const x=path(0,'0:1'),y=path(1,'2:3');
 const midGap=dist(atDistance(x,x.length/2),atDistance(y,y.length/2));
 assert(midGap>=8&&midGap<32,'different routes share a right of way without merging');
 console.log('PASS compact Vellum-style approaches and separate parallel lanes.');
+
+const {schematic}=await import('../../src/network.mjs');
+for(const [x,y] of [[14,180],[105,96],[180,3],[-32,74],[100,-8],[0,-55]]){
+  for(const bend of [0,.26,.5,.74,1]){
+    const points=schematic({x:0,y:0},{x,y},bend);
+    for(let i=1;i<points.length;i++){
+      const dx=points[i].x-points[i-1].x,dy=points[i].y-points[i-1].y;
+      assert(Math.abs(dx)<1e-8||Math.abs(dy)<1e-8||Math.abs(Math.abs(dx)-Math.abs(dy))<1e-8);
+    }
+  }
+}

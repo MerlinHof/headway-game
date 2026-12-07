@@ -95,3 +95,22 @@ for(const [cx,cy] of [[0,0],[1320,900],[-1320,-900]]){
 }
 assert(Array.from({length:8},(_,i)=>regionalTerrain(1,i-4,1)).flat().some(d=>d.type==='settlement'));
 console.log('PASS regional terrain reaches all portrait zoom-out corners and pans, with deterministic scenery.');
+const bbox=ring=>ring.reduce(([l,t,r,b],[x,y])=>
+  [Math.min(l,x),Math.min(t,y),Math.max(r,x),Math.max(b,y)],[Infinity,Infinity,-Infinity,-Infinity]);
+const patchArea=ring=>Math.abs(ring.reduce((s,[x,y],i)=>s+x*ring.at(i-1)[1]-y*ring.at(i-1)[0],0)/2);
+for(const c of CITIES){
+  const boxes=cityDistricts(c.id).map(d=>bbox(d.boundary)),areas=[];
+  for(let y=-6;y<=6;y++)for(let x=-5;x<=5;x++){
+    for(const {ring} of regionalTerrain(c.id,x,y)){
+      areas.push(patchArea(ring));boxes.push(bbox(ring));
+    }
+  }
+  for(const [i,[l,t,r,b]] of boxes.entries()){
+    assert(!boxes.slice(0,i).some(([x,y,u,v])=>l<u&&r>x&&t<v&&b>y),
+      c.name+' scenery footprints should not overlap');
+  }
+  areas.sort((a,b)=>a-b);
+  const small=areas[Math.floor(areas.length*.15)],large=areas[Math.floor(areas.length*.95)];
+  assert(large/small>=5&&large/small<=10,c.name+' mixes small and 5–10× larger regional patches');
+}
+console.log('PASS distinct city and regional patches do not overlap; upper patch areas are 5–10× small ones.');

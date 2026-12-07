@@ -475,7 +475,7 @@ export class MapView {
     });
     const size=vehicleScale(z), renderDt=clamp((now-(this.lastDraw??now))/1000,0,.1);
     this.lastDraw=now;
-    if(this.lastNetwork!==n){this.lastNetwork=n;this.angles.clear();this.queueSlots.clear();}
+    if(this.lastNetwork!==n){this.lastNetwork=n;this.angles.clear();this.queueSlots.clear();this.retiredPaint?.clear();}
     if(this.angles.size>n.s.trains.length*4+10){
       const ids=new Set(n.s.trains.flatMap(t=>[t.id,...t.coaches]));
       for(const id of this.angles.keys())if(!ids.has(id))this.angles.delete(id);
@@ -603,12 +603,20 @@ export class MapView {
       ctx.fill(this.artworkLand,'evenodd');
       ctx.restore();
     }
-    const retiringSeen=new Set();
+    const retiredPaint=this.retiredPaint??=new Map();
+    const seen=new Set();
     for(const t of n.s.trains)for(const retired of n.retiredUnderTrain(t)){
-      if(retiringSeen.has(retired.key))continue;
-      retiringSeen.add(retired.key);
-      ctx.globalAlpha=.39;this.stroke(retired.path,palette[t.line],5.7*size);ctx.globalAlpha=1;
+      const key=retired.path;
+      if(seen.has(key))continue;
+      seen.add(key);retiredPaint.set(key,{line:t.line,until:null});
     }
+    for(const [path,state] of retiredPaint){
+      if(!seen.has(path))state.until??=now+380;
+      const opacity=state.until===null?1:this.settings.motion?0:clamp((state.until-now)/380,0,1);
+      if(opacity===0){retiredPaint.delete(path);continue;}
+      ctx.globalAlpha=.39*opacity;this.stroke(path,palette[state.line],5.7*size);
+    }
+    ctx.globalAlpha=1;
     const preview=options.preview, active=n.geo.lines, routes=n.s.routes;
     this.placements=this.placements.filter(e=>now-e.start<230);
     const proposal=preview?.routes.find(r=>r.id===preview.line);

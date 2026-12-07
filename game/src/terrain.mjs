@@ -43,7 +43,7 @@ const parkSites=[
   [[-210,-54,103,53,-.40],[208,-257,113,52,.24],[-436,-412,137,88,-.25],[369,208,147,97,.16]],
   [[-265,11,107,56,.15],[210,-182,131,84,-.28],[-412,-203,120,80,.11],[445,324,156,76,-.15]],
   [[-245,-87,96,59,.30],[174,-151,91,54,-.22],[-409,-277,130,86,.23],[350,340,143,80,.13]],
-  [[-234,-56,98,57,.23],[148,-180,116,73,-.22],[-445,-280,163,91,.16],[485,-137,128,63,-.44]],
+  [[-234,-56,98,57,.23],[148,-180,116,73,-.22],[-445,-280,163,91,.16],[485,-320,128,63,-.44]],
   [[-231,-95,96,56,-.30],[140,163,104,68,.22],[-366,-244,149,74,.24],[381,-146,176,77,-.32]],
   [[-231,-122,101,55,-.34],[204,72,104,60,.23],[-400,256,142,88,.19],[379,-219,150,82,-.21]],
   [[-212,-44,93,61,.19],[158,112,97,62,-.25],[-372,-245,143,103,.42],[388,281,140,108,-.45]],
@@ -63,7 +63,13 @@ const homesSites=[
 ];
 const organic=(x,y,p)=>[x*(1+.11*Math.cos(3*p+.42)+.055*Math.sin(5*p-1.6)),
   y*(1+.09*Math.sin(4*p-.64))];
+const districtCache=new Map(),districtBounds=new Map();
+const boundsOf=ring=>ring.reduce(([l,t,r,b],[x,y])=>
+  [Math.min(l,x),Math.min(t,y),Math.max(r,x),Math.max(b,y)],[Infinity,Infinity,-Infinity,-Infinity]);
+const overlap=(a,b,gap=0)=>a[0]<b[2]+gap&&a[2]>b[0]-gap&&a[1]<b[3]+gap&&a[3]>b[1]-gap;
+
 export function cityDistricts(city){
+  if(districtCache.has(city))return districtCache.get(city);
   const scale=([x,y,w,h,a],u,v=u)=>[x,y,w*u,h*v,a];
   const start=homesSites[city],green=parkSites[city];
   const layout=[
@@ -74,7 +80,8 @@ export function cityDistricts(city){
     {site:[start[1][0]*.78+18,start[1][1]*.83+46,27,17,0],kind:'park'},
     {site:[start[2][0]*1.48,start[2][1]*1.65-23,91,46,start[2][4]],kind:'housing'}
   ];
-  return layout.map(({site:[x,y,rx,ry,angle],kind},i)=>{
+  const occupied=[];
+  const districts=layout.flatMap(({site:[x,y,rx,ry,angle],kind},i)=>{
     const c=Math.cos(angle),s=Math.sin(angle);
     const point=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
     const normalized=(u,v)=>point(u*rx,v*ry);
@@ -106,8 +113,27 @@ export function cityDistricts(city){
       const [tx,ty]=normalized(Math.cos(p)*r,Math.sin(p)*r*.90);
       return [tx,ty,2.1+(j*11+i+city)%5*.65];
     });
-    return {kind,boundary,trails,buildings,trees};
+    const box=boundsOf(boundary);
+    // Keep an actual gap between neighborhoods. Prefer the authored
+    // location; look outward only when two footprints would overlap.
+    const offsets=[[0,0]];
+    const bearing=Math.atan2(y,x);
+    for(const distance of [25,50,80,115,155,205,265,335]){
+      for(const delta of [0,.62,-.62,1.25,-1.25,Math.PI]){
+        offsets.push([Math.cos(bearing+delta)*distance,Math.sin(bearing+delta)*distance]);
+      }
+    }
+    const offset=offsets.find(([dx,dy])=>!occupied.some(o=>
+      overlap([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy],o,10)));
+    if(!offset)return [];
+    const [dx,dy]=offset;
+    occupied.push([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy]);
+    const shift=([x,y])=>[x+dx,y+dy];
+    return [{kind,boundary:boundary.map(shift),trails:trails.map(l=>l.map(shift)),
+      buildings:buildings.map(l=>l.map(shift)),trees:trees.map(([x,y,r])=>[x+dx,y+dy,r])}];
   });
+  districtCache.set(city,districts);districtBounds.set(city,occupied);
+  return districts;
 }
 
 // A stable, viewport-driven regional layer. The authored city sits inside
@@ -123,20 +149,38 @@ export function regionTileBounds(left,top,right,bottom){
 }
 export function regionalTerrain(city,tx,ty){
   const rnd=n=>unit(tx,ty,city*431+n),out=[];
-  for(let j=0;j<3;j++){
-    const i=j*13, x=(tx+.12+rnd(i+1)*.76)*REGION_TILE,y=(ty+.12+rnd(i+2)*.76)*REGION_TILE;
-    const r=Math.hypot(x,y), town=r<2100&&rnd(i+3)<Math.max(.14,.86-r/2350);
-    // Keep the immediate center for its hand-authored neighborhoods.
-    if(r<250||(r<550&&j===0)||(!town&&j===2&&rnd(i+4)<.52))continue;
+  // Hierarchical parcels allocate disjoint land before choosing the shapes.
+  // Reserve some entire parcels for a large woodland/field; other parcels
+  // are divided unevenly into separate small or medium plots.
+  const large=rnd(192)<.24;
+  const tileX=tx*REGION_TILE,tileY=ty*REGION_TILE;
+  const splitX=.42+rnd(193)*.16,splitY=.42+rnd(194)*.16;
+  const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
+    [0,splitY,splitX,1],[splitX,splitY,1,1]];
+  cityDistricts(city);
+  const downtown=districtBounds.get(city);
+  for(const [j,[l,t,r,b]] of slots.entries()){
+    const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
+    if(!large&&j!==0&&rnd(i+4)<.44)continue;
+    const x=tileX+(l+r)*REGION_TILE/2+(rnd(i+1)-.5)*parcelW*.14;
+    const y=tileY+(t+b)*REGION_TILE/2+(rnd(i+2)-.5)*parcelH*.14;
+    const radius=Math.hypot(x,y), town=!large&&radius<2100&&rnd(i+3)<Math.max(.16,.88-radius/2550);
+    if(radius<250)continue;
     const type=town?'settlement':rnd(i+5)<.44?'farmland':'woodland';
-    const w=town?42+rnd(i+6)*135:78+rnd(i+6)*235;
-    const h=(.38+rnd(i+7)*.46)*w, angle=rnd(i+8)*Math.PI*2;
+    // The usual small patch has ~78 world-unit half-width. Large parcels
+    // use 180–218 units (roughly 5–8x the land area at equal aspect ratio).
+    const w=large?180+rnd(i+6)*38:Math.min(78+rnd(i+6)*25,Math.min(parcelW,parcelH)*.42);
+    const h=(.46+rnd(i+7)*.30)*w, angle=rnd(i+8)*Math.PI*2;
     const c=Math.cos(angle),s=Math.sin(angle);
     const at=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
     const ring=Array.from({length:18},(_,k)=>{
       const p=k*Math.PI/9,g=1+.14*Math.sin(p*3+rnd(i+9)*5)+.07*Math.cos(p*5);
       return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
     });
+    const bounds=boundsOf(ring);
+    const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
+    if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||
+       downtown.some(box=>overlap(box,bounds,16)))continue;
     const detail=[];
     if(town){
       for(let row=-1;row<=1;row++)for(let col=-2;col<=2;col++){

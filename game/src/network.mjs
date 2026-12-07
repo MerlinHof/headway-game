@@ -147,14 +147,8 @@ function alignStation(city,origin,stations,usable=null){
   alternatives.sort((a,b)=>a.cost-b.cost);
   return alternatives.find(usable??(p=>shoreClear(city,p)&&stations.every(q=>dist(p,q)>=46)))??origin;
 }
-export function schematic(a,b,bend=.5,simplify=true){
+export function schematic(a,b,bend=.5){
   const dx=b.x-a.x,dy=b.y-a.y,d=Math.min(Math.abs(dx),Math.abs(dy));
-  const major=Math.max(Math.abs(dx),Math.abs(dy));
-  // Nearly axial or diagonal legs read as a single stroke. A tiny
-  // correction either side of the main stroke makes a visible kink.
-  if(simplify&&major>26&&(d<9||major-d<Math.min(15,major*.13))){
-    return [point(a.x,a.y),point(b.x,b.y)];
-  }
   const flatX=dx-Math.sign(dx)*d,flatY=dy-Math.sign(dy)*d;
   return [point(a.x,a.y),point(a.x+flatX*bend,a.y+flatY*bend),
     point(b.x-flatX*(1-bend),b.y-flatY*(1-bend)),point(b.x,b.y)]
@@ -342,8 +336,8 @@ function turnCost(a,b){
   // A tidy arrival is a preference, not a reason to run wide for a
   // block. Keep a little extra resistance to near hairpins.
   let compact=0;
-  if(turn>2&&a.path&&b.path&&Math.min(a.path.length,b.path.length)>80){
-    const sample=Math.min(62,a.path.length*.36,b.path.length*.36);
+  if(turn>1.8&&a.path&&b.path&&Math.min(a.path.length,b.path.length)>80){
+    const sample=Math.min(45,a.path.length*.29,b.path.length*.29);
     const p=atDistance(a.path,a.path.length-sample),q=atDistance(b.path,sample);
     const gap=dist(p,q);
     if(gap>=9&&gap<=40&&Math.abs(Math.cos(p.angle-q.angle))>.965)compact=5.1;
@@ -561,8 +555,12 @@ function buildTrack(plan,legs,loop,smooth){
     // At a shared station, angular fallback must still connect offset lanes.
     const a=option.pts.at(-1),b=next.pts[0];
     if(dist(a,b)<.001)return null;
-    const mid=point((a.x+b.x)/2,(a.y+b.y)/2);
-    return {out:[a,mid],in:[mid,b]};
+    const connector=schematic(a,b);
+    // Split the octilinear connector along one of its straight pieces.
+    const path=measuredPath(connector), half=path.length*.5;
+    const seam=atDistance(path,half);
+    return {out:[...connector.filter((p,i)=>path.lengths[i]<half),seam],
+      in:[seam,...connector.filter((p,i)=>path.lengths[i]>half)]};
   });
   return legs.map(([from,to],i)=>{
     const {pts}=plan[i],entry=joins[(i+joins.length-1)%joins.length],exit=joins[i];
@@ -654,8 +652,8 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
         const nearby=stations.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<95);
-        const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<23)?1:0),0);
-        const variants=[.5,0,1].map(bend=>schematic(start,end,bend,!classic));
+        const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<12)?1:0),0);
+        const variants=[.5,0,1].map(bend=>schematic(start,end,bend));
         if(!classic){
           const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
           const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
@@ -705,6 +703,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
                   from(q,level-Math.sign(heightB)*cut),end];
               }
             }
+            if(!blocked&&!wetDirect&&Math.min(Math.abs(dx),Math.abs(dy))<22)continue;
             const detour=cleanTrack([...schematic(start,via,0,false).slice(0,-1),...schematic(via,end,1,false)]);
             if(!blocked){
               const distances=detour.slice(1).map((p,i)=>dist(p,detour[i]));
@@ -719,9 +718,6 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
         }
         if(!classic){
           const dx=Math.abs(end.x-start.x),dy=Math.abs(end.y-start.y);
-          // A very small alignment error reads better as one straight run
-          // than as a visible diagonal kick at both station approaches.
-          if(Math.min(dx,dy)<=Math.min(22,Math.max(dx,dy)*.145))variants[111]=[start,end];
           variants[112]=schematic(start,end,.26);
           variants[113]=schematic(start,end,.74);
           // A short diagonal fan-out can put two returning branches in
@@ -731,7 +727,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
             const fan=(a,b)=>{
               const x=b.x-a.x,y=b.y-a.y,short=Math.min(Math.abs(x),Math.abs(y));
               const spare=Math.max(Math.abs(x),Math.abs(y))-short;
-              const lead=20,tail=Math.min(15,spare*.18),middle=spare-tail;
+              const lead=22,tail=Math.min(18,spare*.22),middle=spare-tail;
               const from=(u,v)=>horizontal?point(a.x+Math.sign(x)*u,a.y+Math.sign(y)*v):
                 point(a.x+Math.sign(x)*v,a.y+Math.sign(y)*u);
               return [a,from(lead,lead),from(lead+middle,lead),from(short+middle,short),b];
@@ -742,7 +738,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
         }
         // Explicit bridges may take the direct chord where normal track
         // geometry prefers to follow the bank. Keep legacy variant IDs.
-        if(alignment.get(key)===true&&!classic)variants[100]=[start,end];
+        if(alignment.get(key)===true&&!classic)variants[100]=schematic(start,end,0);
         canonical.set(key,variants.flatMap((variant,index)=>{
           if(!variant)return [];
           const pts=cleanTrack(variant);
@@ -750,8 +746,8 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
           const cost=classic?used*420+Number(collision)*75+(index===0?0:1):
-            used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.09+
-            trackShapeCost(pts)+(index===0?0:.15);
+            used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.22+
+            trackShapeCost(pts)+Math.max(...pts.map(p=>project(p,start,end).gap))*.26+(index===0?0:.15);
           return [{pts,cost,index,used}];
         }));
       }

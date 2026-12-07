@@ -102,8 +102,8 @@ check(atDistance(south,60).y>0&&atDistance(north,60).y<0&&
 
 const diagonal=fixture([[0,0],[105,96]]);
 const almostAligned={id:0,ids:[0,1],loop:false};
-check(routePaths(geometry(land,diagonal,[almostAligned]),almostAligned)[0].points.length===2,
-  'an almost diagonal local track avoids two unnecessary corrective bends');
+check(routePaths(geometry(land,diagonal,[almostAligned]),almostAligned)[0].points.length>2,
+  'an almost diagonal local track corrects to the strict 45-degree grid');
 const yellowStops=fixture([[100,70],[172,204]]);
 const yellowRoute={id:0,ids:[0,1],loop:false};
 const yellow=routePaths(geometry(land,yellowStops,[yellowRoute]),yellowRoute)[0];

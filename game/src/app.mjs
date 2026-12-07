@@ -1024,7 +1024,7 @@ function loop(now){
       const p=game.s.stations[game.s.failed];
       view.cam.x+=(p.x-view.cam.x)*dt*1.7;view.cam.y+=(p.y-view.cam.y)*dt*1.7;
     }
-    const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||
+    const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||view.retiredPaint?.size>0||
       now-view.themeStart<230||screen==='failure';
     const stamp=[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
       selected,hoverLine,selectedTrain,keyboardStop,armed,n.geo,settings.access,settings.motion,game?.s.paused,
