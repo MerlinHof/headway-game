@@ -159,6 +159,12 @@ function regionalPaths(city,x,y){
   }
   return layers;
 }
+const FRONT_RIGHT=[2,4,4,2], FRONT_LEFT=[4,2,2,4];
+function vehicleCorners(train,index){
+  // Direction follows the leading end, not the physical locomotive.
+  // Keep the body orientation and all seats stable when reversing.
+  return index===0?(train.reversed?FRONT_LEFT:FRONT_RIGHT):2;
+}
 const paintedTracks=new WeakMap();
 function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
   for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);
@@ -444,7 +450,7 @@ export class MapView {
       for(const [i,p] of poses.entries()){
         const physical=physicalVehicleIndex(t,i),{length,height}=vehicleBody(physical);
         ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(physicalVehicleAngle(t,p.angle));ctx.scale(size,size);
-        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,physical===0?[2,4,4,2]:2);
+        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,vehicleCorners(t,i));
         ctx.restore();
       }
       ctx.fill();
@@ -483,7 +489,7 @@ export class MapView {
       shading.addColorStop(.47,stroke);
       shading.addColorStop(1,blend(stroke,'#172227',.18));
       ctx.fillStyle=this.settings.access?stroke:shading;ctx.strokeStyle=land;ctx.lineWidth=1.25;
-      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,physical===0?[2,4,4,2]:2);ctx.fill();ctx.stroke();
+      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,vehicleCorners(t,i));ctx.fill();ctx.stroke();
       if(i===0){ctx.fillStyle=foreground;const mark=length/2-4.3;ctx.fillRect(t.reversed?-mark-1.45:mark,-3.8,1.45,7.6);}
       ctx.restore();
       const from=physical===0?0:n.city.seats+(physical-1)*n.city.carSeats;

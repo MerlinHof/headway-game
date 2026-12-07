@@ -83,7 +83,7 @@ for(const z of [.61,1.3,1.55,3.8]){
 console.log('PASS equal visual carriage gaps, both directions, curves, terminal reversals, three coaches, zoom and untouched service intervals.');
 
 // Exercise the actual renderer: physical bodies and riders hold their places,
-// and only the direction mark switches ends.
+// and the direction mark and nose corners switch ends.
 for(const cars of [0,1,2,3]){
   const game=new Network(0,'Creative',233);
   const t={cars,history:[],line:0,people:Array.from({length:game.city.seats+cars*game.city.carSeats},(_,i)=>({id:i,shape:i%3,seat:i}))};
@@ -92,7 +92,7 @@ for(const cars of [0,1,2,3]){
     const ctx=new Proxy({}, {get(target,key){
       if(key==='translate')return (a,b)=>{x=a;y=b;};
       if(key==='rotate')return a=>{angle=a;};
-      if(key==='roundRect')return (a,b,w,h)=>bodies.push({x,y,angle,w,h});
+      if(key==='roundRect')return (a,b,w,h,radii)=>bodies.push({x,y,angle,w,h,radii});
       if(key==='fillRect')return a=>markers.push(x+Math.cos(angle)*(a+.725));
       if(key==='createLinearGradient')return ()=>({addColorStop(){}});
       return target[key]??(()=>{});
@@ -106,6 +106,10 @@ for(const cars of [0,1,2,3]){
   const after=render({...inTrain,reversed:true,departedTerminal:true},reverse,0);
   assert.equal(after.markers.length,1);
   assert(before.markers[0]>320&&after.markers[0]<320);
+  assert.deepEqual(before.bodies.at(-1).radii,[2,4,4,2]);
+  assert.deepEqual(after.bodies.at(-1).radii,[4,2,2,4]);
+  assert(before.bodies.slice(0,-1).every(p=>p.radii===2));
+  assert(after.bodies.slice(0,-1).every(p=>p.radii===2));
   for(const [i,p] of before.bodies.entries()){
     const q=after.bodies.at(-1-i);
     assert(Math.hypot(p.x-q.x,p.y-q.y)<1e-8,'same physical body center');

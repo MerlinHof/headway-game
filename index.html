@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#161e25">
   <title>Headway</title>
   <link rel="stylesheet" href="./game/style.css">
-  <script defer src="./game/game.js?v=29"></script>
+  <script defer src="./game/game.js?v=30"></script>
 </head>
 <body>
   <canvas id="map" aria-label="Interactive railway map"></canvas>
@@ -104,14 +104,21 @@
       </div>
       <p class="save-warning" id="save-warning" data-t="saveWarning" role="status" hidden>Browser autosave is unavailable. Progress won’t be saved here.</p>
     </section>
-    <section id="pause" class="screen overlay" aria-labelledby="pause-title" hidden>
-      <div><h2 id="pause-title" data-t="paused">Service paused</h2>
-      <nav class="menu" aria-label="Pause">
-        <button class="primary" id="continue" data-t="continue">Continue</button>
-        <button id="help-open" data-t="controls">Controls</button>
-        <button id="pause-settings" data-t="settings">Settings</button>
-        <button id="pause-home" data-t="home">Main menu</button>
-      </nav></div>
+    <section id="pause" class="screen overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+      <div class="pause-card">
+        <header class="pause-heading">
+          <span class="pause-symbol" data-icon="pause"></span>
+          <div><small id="pause-city"></small><h2 id="pause-title" data-t="paused">Service paused</h2></div>
+        </header>
+        <nav class="pause-actions" aria-label="Pause">
+          <button class="primary" id="continue"><span data-icon="play"></span><span data-t="continue">Continue</span></button>
+          <div class="pause-options">
+            <button id="help-open"><span data-icon="controls"></span><span data-t="controls">Controls</span></button>
+            <button id="pause-settings"><span data-icon="settings"></span><span data-t="settings">Settings</span></button>
+            <button id="pause-home"><span data-icon="home"></span><span data-t="home">Main menu</span></button>
+          </div>
+        </nav>
+      </div>
     </section>
     <section id="help" class="screen overlay" aria-labelledby="help-title" hidden>
       <div class="help-content"><h2 id="help-title" data-t="controls">Controls</h2><dl id="help-list"></dl>

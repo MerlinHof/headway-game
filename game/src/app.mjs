@@ -36,7 +36,7 @@ const view=new MapView($('map'),settings);
 const previewView=new MapView($('preview'),settings);
 let strings=settings.language==='de'?DE:EN,screen='home',returnScreen='home';
 let cityPick=profile.cityPick??game?.s.city??0,modePick=profile.modePick??'Standard',selected=null,hoverLine=null,armed=null,gesture=null;
-let noticeTimer, transitionTimer, atlasPreview, pausedBeforeMenu=false, lastFrame=performance.now(),saveClock=0;
+let noticeTimer, transitionTimer, atlasPreview, lastFrame=performance.now(),saveClock=0;
 const simulationClock=new SimulationClock(STEP,lastFrame);
 let lastHud=0,frameAverage=16.7,framesSeen=0,hudKey='',rewardsKey='',dragPoint=null,tipIndex=-1,tipUntil=0,shapePick=0,keyboardStop=null;
 let selectedTrain=null,cameraGesture=null;
@@ -94,16 +94,26 @@ function translate(){
 }
 function exhibit(city,large){
   const n=new Network(city,'Creative',432+city,null,{},true);
-  n.s.stations.forEach(p=>{p.queue=[];p.demand=1e9;});
+  n.s.stations.forEach(p=>{p.queue=[];if(!large)p.demand=1e9;});
   const sites=large?[[-290,-12],[-185,-147],[-24,-161],[130,-108],[265,-136],[-228,95],[-89,188],[69,222],[210,140],[276,50],[100,91],[-14,-36]]:
     [[-253,-3],[-97,-129],[110,-128],[228,12],[-173,126],[-5,155],[133,133]];
   sites.forEach(([x,originalY],i)=>{
     let y=originalY;
     while(wet(n.city,x,y)||n.s.stations.some(p=>dist(p,{x,y})<39))y-=28;
-    n.addStation(x,y,i%SHAPES.length,0);n.s.stations.at(-1).demand=1e9;
+    n.addStation(x,y,i%SHAPES.length,0);if(!large)n.s.stations.at(-1).demand=1e9;
   });
   const ids=large?[[3,4,0,14,2,7,12],[5,14,1,13,11,12],[8,9,10,13,6,7],[4,5,6,13]]:[[3,0,4,5,2,6],[0,1,8,7],[4,1,2,9]];
   ids.forEach((sequence,i)=>n.edit(i,sequence));
+  if(large){
+    // Populate the exhibit immediately; normal spawning takes over from here.
+    // Pick a different served shape that is reachable on the demo network.
+    for(const [i,p] of n.s.stations.entries()){
+      const line=n.s.routes.find(r=>r.ids.includes(p.id));
+      const target=line?.ids.map(id=>n.s.stations[id]).find(stop=>stop.shape!==p.shape);
+      if(target){n.addPassenger(p,target.shape);if(i%3===0)n.addPassenger(p,target.shape);}
+      p.demand=2+(i*7%19);
+    }
+  }
   n.events.length=0;
   n.s.time=6;
   return n;
@@ -116,6 +126,12 @@ function show(id){
   for(const el of all('.screen'))el.hidden=el.id!==screen;
   const hasHud=['game','pause','reward','results','failure','statistics'].includes(screen)&&game;
   $('hud').hidden=!hasHud;$('bottom').hidden=!hasHud;
+  const paused=screen==='pause';
+  $('hud').inert=paused;$('bottom').inert=paused;$('map').inert=paused;
+  if(paused){
+    $('pause-city').textContent=game.city.name+' · '+strings[game.s.mode];
+    $('continue').focus({preventScroll:true});
+  }
   if(screen==='game'&&previous==='home')view.frame(game,0,false,'game',true);
   if(screen==='home')$('resume').hidden=!game;
   if(screen==='atlas')renderAtlas();
@@ -313,7 +329,7 @@ function hud(){
   $('city-time').textContent=clockLabel(s.time,game.dayLength);
   $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
   $('clock').style.setProperty('--turn',(cityHour(s.time,game.dayLength)*30).toFixed(1)+'deg');
-  for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(s.paused?0:s.speed)));
+  for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(screen==='pause'||s.paused?0:s.speed)));
   const selectedLine=game.route(selected);
   $('cancel-train-move').hidden=screen!=='game'||!game.s.trains.some(t=>t.id===selectedTrain&&t.pending);
   $('delete-line').hidden=!selectedLine||s.mode==='Extreme';
@@ -612,7 +628,7 @@ canvas.addEventListener('pointerdown',event=>{
   if(press==='end'){
     attachGesture(event,{...stationGesture(game.s.stations[endpoint.stop],endpoint.line),touch},canvas);
   }else if(press==='train'){
-    const carriage=hit.coach&&(!hit.lead||event.altKey)&&game.s.mode!=='Extreme';
+    const carriage=hit.coach!=null&&game.s.mode!=='Extreme';
     attachGesture(event,{kind:carriage?'coach':'train',...hit,touch},canvas);
   }else if(press==='stop'){
     const g=stationGesture(station);
@@ -818,17 +834,17 @@ function mapOptions(){
     suggested:armed==='loco'&&selected!==null?game.serviceGap(selected):null};
 }
 function pauseMenu(){
-  if(!game)return;
-  pausedBeforeMenu=game.s.paused;show('pause');uiSound();
+  if(!game||screen!=='game')return;
+  show('pause');uiSound();
 }
 function speed(value){
   if(!game||screen!=='game')return;
+  if(value===0){pauseMenu();return;}
   const now=performance.now();
   // Close the previous speed segment at the click, not at the next frame.
-  if(value!==0&&!game.s.paused&&!document.hidden)simulationClock.account(now,simRate(game.s.speed));
+  if(!game.s.paused&&!document.hidden)simulationClock.account(now,simRate(game.s.speed));
   else simulationClock.reset(now);
-  if(value===0)game.s.paused=!game.s.paused;
-  else{game.s.paused=false;game.s.speed=simRate(value);}
+  game.s.paused=false;game.s.speed=simRate(value);
   uiSound();save();
 }
 for(const button of all('[data-speed]'))button.onclick=()=>speed(Number(button.dataset.speed));
@@ -874,7 +890,7 @@ $('atlas-open').onclick=()=>{progress();modePick=profile.modePick??'Standard';sh
 $('daily').onclick=()=>{modePick='Daily';show('atlas');uiSound();};
 $('start').onclick=()=>begin(cityPick,modePick);
 $('resume').onclick=()=>{show(game.s.failed!==null?'results':game.s.reward?'reward':'game');uiSound();};
-$('continue').onclick=()=>{game.s.paused=pausedBeforeMenu;show('game');uiSound();};
+$('continue').onclick=()=>{game.s.paused=false;show('game');uiSound();};
 $('pause-home').onclick=()=>{progress();save();show('home');uiSound();};
 $('settings-open').onclick=()=>{returnScreen='home';show('settings');uiSound();};
 $('pause-settings').onclick=()=>{returnScreen='pause';show('settings');uiSound();};
@@ -891,7 +907,7 @@ $('freeplay').onclick=()=>{
 $('results-home').onclick=()=>{show('home');uiSound();};
 $('export').onclick=exportMap;
 function back(){
-  if(screen==='pause')$('continue').click();
+  if(screen==='pause'){$('continue').click();return;}
   else if(screen==='settings')show(returnScreen);
   else if(screen==='help')show('pause');
   else if(screen==='statistics')show('game');
@@ -1039,7 +1055,7 @@ function loop(now){
       selected,hoverLine,selectedTrain,keyboardStop,armed,gesture,n.geo,settings.access,settings.motion,game?.s.paused,
       n.s.trains.map(t=>t.id+':'+t.distance+':'+t.cars+':'+t.dir+':'+t.pending?.line+':'+t.carMove?.coach).join(',')];
     if(!stamp||!view.drawStamp||stamp.some((value,i)=>value!==view.drawStamp[i])){
-      view.draw(n,playing||attract?alpha:1,screen==='game'?mapOptions():{noQueues:n===demo});
+      view.draw(n,playing||attract?alpha:1,screen==='game'?mapOptions():{noQueues:false});
       view.drawStamp=stamp;
     }
   }

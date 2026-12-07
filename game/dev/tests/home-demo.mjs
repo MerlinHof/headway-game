@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {Network,SHAPES,STEP,wet,dist} from '../../src/network.mjs';
+const src=readFileSync(new URL('../../src/app.mjs',import.meta.url),'utf8');
+const exhibit=runInNewContext(src.slice(src.indexOf('function exhibit('),src.indexOf('const demo=exhibit'))+'\nexhibit',{Network,SHAPES,wet,dist});
+const demo=exhibit(0,true);
+assert(demo.s.stations.some(p=>p.queue.length),'people visible at menu load');
+const generated=demo.s.records.generated;
+for(let i=0;i<60*60;i++)demo.tick(STEP);
+assert(demo.s.records.generated>generated&&demo.s.score>0,'demo generates and delivers passengers');
+assert(exhibit(0,false).s.stations.every(p=>!p.queue.length&&p.demand===1e9),'atlas preview stays quiet');

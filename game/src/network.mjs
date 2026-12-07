@@ -1,4 +1,4 @@
-import {curveSpeedLimit} from './track-speed.mjs';
+import {curveSpeedLimit,isQuarterTurn,stationCornerLimit} from './track-speed.mjs';
 import {Heap} from './priority-queue.mjs';
 import {routeTopology,nextStop,direction,connectedRoutes} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
@@ -11,7 +11,7 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=192;
-export const RULES_VERSION=21;
+export const RULES_VERSION=22;
 export const LOCOS_PER_LINE=5;
 export const MAX_LINES=7;
 export const BALANCE=Object.freeze({
@@ -1636,14 +1636,14 @@ export class Network {
     return path.length/(this.city.speed*.82)+this.city.dwell+tail+
       this.stationBendDelay(this.route(t.line),paths,station.id,t.dir);
   }
-  sharpStationBend(incoming,outgoing){
-    if(!incoming||!outgoing||(incoming.from!=null&&incoming.from===outgoing.to))return false;
-    // Read the approach before rounding and the departure after it. Older
-    // saved/retiring paths only have sampled geometry, so look past the fillet.
+  stationTurn(incoming,outgoing){
+    if(!incoming||!outgoing||(incoming.from!=null&&incoming.from===outgoing.to))return 0;
+    // Look past the rounded join to find the actual track headings.
     const a=incoming.approach??atDistance(incoming,incoming.length-Math.min(32,incoming.length*.36)).angle;
     const b=outgoing.departure??atDistance(outgoing,Math.min(32,outgoing.length*.36)).angle;
-    return angleBetween(a,b)>Math.PI/2+.025;
+    return angleBetween(a,b);
   }
+  sharpStationBend(incoming,outgoing){return this.stationTurn(incoming,outgoing)>Math.PI/2+.025;}
   stationBendDelay(route,paths,stop,dir){
     if(!route||!paths)return 0;
     const i=routeTopology(route).index.get(stop);
@@ -1952,15 +1952,11 @@ export class Network {
           t.stopPlan=this.needsStop(t)||(this.sharpStationBend(path,this.pathAfter(t))?'bend':false);
         }
         let speed=t.stopPlan?Math.max(6,Math.sqrt(Math.max(0,remaining)*260)):this.city.speed;
-        if(!t.stopPlan&&remaining<75){
-          const onward=this.pathAfter(t);
-          if(onward){
-            const corner=angleBetween(atDistance(path,path.length-19).angle,atDistance(onward,19).angle);
-            if(corner>=Math.PI/2-.025){
-              const curveSpeed=this.city.speed*.85;
-              speed=Math.min(speed,Math.sqrt(curveSpeed*curveSpeed+185*remaining));
-            }
-          }
+        if(!t.stopPlan&&remaining<90&&isQuarterTurn(this.stationTurn(path,this.pathAfter(t)))){
+          speed=Math.min(speed,stationCornerLimit(this.city.speed,remaining));
+        }
+        if(!t.stopPlan&&t.distance<18&&isQuarterTurn(this.stationTurn(t.history[0],path))){
+          speed=Math.min(speed,stationCornerLimit(this.city.speed,0));
         }
         t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed,curveSpeedLimit(path,t.distance,this.city.speed));
       }

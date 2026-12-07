@@ -1,4 +1,7 @@
 export const icons={
+  controls:'<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h.01m3.3 0h6.6"/>',
+  settings:'<path d="M5 5v14m7-14v14m7-14v14M3 9h4m3 6h4m3-4h4"/>',
+  home:'<path d="M3 11 12 4l9 7M5 10v10h14V10m-9 10v-6h4v6"/>',
   brand:'<path d="M4 20h19L34 7h30M4 31h30l11-13h19"/><circle cx="23" cy="20" r="3" fill="currentColor"/><circle cx="45" cy="18" r="3" fill="currentColor"/>',
   fit:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   menu:'<path d="M4 7h16M4 12h16M4 17h10"/>',pause:'<path d="M9 5v14m6-14v14"/>',

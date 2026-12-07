@@ -1,4 +1,11 @@
 const quarterTurn=Math.PI/2;
+const curveFraction=.80,braking=64,platformRun=18;
+export const isQuarterTurn=angle=>angle>=quarterTurn-.025;
+
+export function stationCornerLimit(cruise,remaining){
+  const reduced=cruise*curveFraction;
+  return Math.min(cruise,Math.sqrt(reduced*reduced+2*braking*Math.max(0,remaining-platformRun)));
+}
 const windows=new WeakMap();
 
 // Recognize sharp elbows even when drawn as a rounded fillet. Compare
@@ -9,7 +16,7 @@ export function sharpCurves(path){
   let run=null;
   const flush=()=>{
     if(run&&Math.abs(run.turn)>=quarterTurn-.055){
-      corners.push([Math.max(0,run.start-5),Math.min(path.length,run.end+5)]);
+      corners.push([Math.max(0,run.start-12),Math.min(path.length,run.end+12)]);
     }
     run=null;
   };
@@ -25,11 +32,10 @@ export function sharpCurves(path){
   flush();windows.set(path,corners);return corners;
 }
 export function curveSpeedLimit(path,distance,cruise){
-  const reduced=cruise*.85;
+
   for(const [start,end] of sharpCurves(path)){
     if(distance>end)continue;
-    const braking=2*108*Math.max(0,start-distance);
-    return Math.min(cruise,Math.sqrt(reduced*reduced+braking));
+    return stationCornerLimit(cruise,start+platformRun-distance);
   }
   return cruise;
 }

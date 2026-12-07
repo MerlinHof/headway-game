@@ -117,6 +117,22 @@ select {border:1px solid var(--rule);background:var(--surface);padding:5px;borde
 .overlay .menu {align-items:center;margin-top:22px}
 .overlay h2 {margin-bottom:12px}
 .overlay p {color:var(--muted)}
+#pause {background:color-mix(in srgb,var(--land) 55%,transparent)}
+.pause-card {
+  width:min(100%,390px);padding:clamp(18px,5vw,28px);text-align:left;
+  background:var(--land);border:1px solid color-mix(in srgb,var(--rule) 60%,transparent);
+  border-radius:20px;box-shadow:0 12px 40px #0003;
+}
+.pause-heading {display:flex;align-items:center;gap:14px;margin-bottom:20px}
+.pause-heading h2 {margin:3px 0 0;font-size:clamp(24px,6vw,32px);line-height:1.04}
+.pause-symbol {display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:13px;background:var(--surface);color:var(--accent)}
+.pause-card svg {width:20px;height:20px;display:block}
+.pause-actions,.pause-options {display:grid;gap:8px}
+.pause-actions button {display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:9px}
+.pause-options {grid-template-columns:repeat(3,minmax(0,1fr))}
+.pause-options button {flex-direction:column;min-height:57px;padding:7px 3px;background:var(--surface);font-size:clamp(11px,3vw,13px)}
+.pause-options button:hover {color:var(--accent)}
+
 .eyebrow {display:block;margin:0 0 8px}
 #rewards {display:flex;justify-content:center;gap:12px;margin:28px 0}
 #rewards button {display:grid;min-width:142px;min-height:105px;place-items:center;align-content:center;gap:10px;padding:13px;border:1px solid var(--rule);border-radius:7px}
