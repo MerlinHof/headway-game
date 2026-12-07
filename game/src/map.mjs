@@ -73,11 +73,13 @@ function glyph(ctx,shape,x,y,r,fill,stroke,width=1){
   if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
 }
 // Soften the quays and join even the decorative shoreline continuously.
-function shorePath(path,poly){
+export function roundedOutline(path,poly,radius=5){
+  const distinct=poly.filter((p,i)=>Math.hypot(p[0]-poly.at(i-1)[0],p[1]-poly.at(i-1)[1])>1e-7);
+  poly=distinct;
   const joins=poly.map((p,i)=>{
     const a=poly[(i-1+poly.length)%poly.length],b=poly[(i+1)%poly.length];
     const d=Math.hypot(p[0]-a[0],p[1]-a[1]),e=Math.hypot(p[0]-b[0],p[1]-b[1]);
-    const cut=Math.min(d*.34,e*.34,5);
+    const cut=Math.min(d*.34,e*.34,radius);
     return {p,before:p.map((v,j)=>mix(v,a[j],cut/(d||1))),after:p.map((v,j)=>mix(v,b[j],cut/(e||1)))};
   });
   path.moveTo(...joins.at(-1).after);
@@ -87,18 +89,18 @@ function shorePath(path,poly){
   path.closePath();
 }
 const districtPaint={
-  light:{park:'#62844D',housing:'#A78460',building:'#82694E'},
-  dark:{park:'#88AC74',housing:'#C0A487',building:'#CDB698'}
+  light:{park:'#62844D',housing:'#A78460',downtown:'#99877A',woods:'#597750',building:'#82694E'},
+  dark:{park:'#88AC74',housing:'#C0A487',downtown:'#B9A69B',woods:'#91A477',building:'#CDB698'}
 };
 function districtPaths(city){
-  return cityDistricts(city).map(({kind,boundary,trails,buildings})=>{
-    const area=new Path2D(),details=new Path2D();
-    shorePath(area,boundary);
+  return cityDistricts(city).map(({kind,boundary,trails,buildings,trees})=>{
+    const area=new Path2D(),details=new Path2D(),paths=new Path2D();
+    roundedOutline(area,boundary);
     for(const line of trails){
-      details.moveTo(...line[0]);
+      paths.moveTo(...line[0]);
       for(let i=1;i<line.length-1;i++){
         const next=line[i+1];
-        details.quadraticCurveTo(...line[i],...(i===line.length-2?next:line[i].map((v,j)=>(v+next[j])/2)));
+        paths.quadraticCurveTo(...line[i],...(i===line.length-2?next:line[i].map((v,j)=>(v+next[j])/2)));
       }
     }
     for(const block of buildings){
@@ -106,7 +108,8 @@ function districtPaths(city){
       for(const p of block.slice(1))details.lineTo(...p);
       details.closePath();
     }
-    return {kind,area,details};
+    for(const [x,y,r] of trees){details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);}
+    return {kind,area,details,paths};
   });
 }
 function polyline(ctx,points){
@@ -489,9 +492,9 @@ export class MapView {
       }
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
-      for(const poly of detailedWater(n.city))shorePath(this.waterArtwork,poly);
+      for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,poly,46);
       this.reliefPaths=reliefContours(n.city.id).map(poly=>{
-        const path=new Path2D();shorePath(path,poly);return path;
+        const path=new Path2D();roundedOutline(path,poly);return path;
       });
       this.artworkLand=new Path2D();
       this.artworkLand.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
@@ -504,18 +507,15 @@ export class MapView {
       const previous=districtPaint[(this.fromLight??light)?'light':'dark'];
       const districtInk=key=>blend(previous[key],current[key],tint);
       const detail=clamp((z-.35)/.48,0,1);
-      for(const {kind,area,details} of this.districts){
-        const park=kind==='park';
-        ctx.globalAlpha=park?.19:.115;
+      for(const {kind,area,details,paths} of this.districts){
+        const green=kind==='park'||kind==='woods';
+        ctx.globalAlpha=({park:.19,woods:.15,downtown:.14,housing:.105})[kind];
         ctx.fillStyle=districtInk(kind);ctx.fill(area);
         if(detail>0){
-          ctx.globalAlpha=detail*(park?.20:.13);
-          if(park){
-            ctx.strokeStyle=land;ctx.lineWidth=2.7;
-            ctx.stroke(details);
-          }else{
-            ctx.fillStyle=districtInk('building');ctx.fill(details);
-          }
+          ctx.globalAlpha=detail*(green?.19:.14);
+          ctx.fillStyle=districtInk(green?'woods':'building');ctx.fill(details);
+          ctx.globalAlpha=detail*(green?.34:.24);
+          ctx.strokeStyle=land;ctx.lineWidth=green?2.45:3.1;ctx.stroke(paths);
         }
       }
       ctx.globalAlpha=1;

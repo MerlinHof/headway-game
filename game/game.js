@@ -71,32 +71,49 @@ const homesSites=[
 const organic=(x,y,p)=>[x*(1+.11*Math.cos(3*p+.42)+.055*Math.sin(5*p-1.6)),
   y*(1+.09*Math.sin(4*p-.64))];
 function cityDistricts(city){
-  return [
-    ...homesSites[city].map(site=>({site,kind:'housing'})),
-    ...parkSites[city].map(site=>({site,kind:'park'}))
-  ].map(({site:[x,y,rx,ry,angle],kind},i)=>{
+  const scale=([x,y,w,h,a],u,v=u)=>[x,y,w*u,h*v,a];
+  const start=homesSites[city],green=parkSites[city];
+  const layout=[
+    {site:scale(start[0],1.43,1.35),kind:'downtown'},
+    ...start.slice(1).map((site,j)=>({site:scale(site,[1.44,.76,1.22][j],[1.22,.68,1.30][j]),kind:'housing'})),
+    ...green.map((site,j)=>({site:scale(site,[.54,1.55,1.35,1.22][j],[.71,1.2,1.3,1.15][j]),kind:'park'})),
+    {site:scale([green[2][0]*1.65,green[2][1]*1.55,170,75,green[2][4]],1.3),kind:'woods'},
+    {site:[start[1][0]*.78+18,start[1][1]*.83+46,27,17,0],kind:'park'},
+    {site:[start[2][0]*1.48,start[2][1]*1.65-23,91,46,start[2][4]],kind:'housing'}
+  ];
+  return layout.map(({site:[x,y,rx,ry,angle],kind},i)=>{
     const c=Math.cos(angle),s=Math.sin(angle);
     const point=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
-    const park=kind==='park';
-    const boundary=park?Array.from({length:28},(_,j)=>{
-      const p=j*Math.PI/14+i*.63+city*.27;
+    const normalized=(u,v)=>point(u*rx,v*ry);
+    const park=kind==='park'||kind==='woods',dense=kind==='downtown';
+    const boundary=park?Array.from({length:36},(_,j)=>{
+      const p=j*Math.PI/18+i*.63+city*.27;
       return point(...organic(rx*Math.cos(p),ry*Math.sin(p),p));
     }):[[-1,-.60],[-.65,-1],[.22,-1],[.86,-.73],[1,-.12],[.73,.54],
-      [.16,.94],[-.65,.78],[-.98,.25]].map(([u,v])=>point(u*rx,v*ry));
-    // Walkways wind through green space; a handful of offset blocks suggests
-    // streets and back gardens rather than painting a prominent full grid.
-    const trails=park?[
+      [.16,.94],[-.65,.78],[-.98,.25]].map(([u,v])=>normalized(u,v));
+    const trails=(kind==='woods'?[
+      [[-.87,.04],[-.48,-.22],[.08,.12],[.38,.29],[.76,.07]]
+    ]:park?[
       [[-.86,.17],[-.49,-.14],[-.14,-.24],[.14,-.07],[.48,.13],[.90,-.06]],
       [[-.14,-.24],[.05,-.51],[.23,-.76]]
-    ].map(line=>line.map(([u,v])=>point(u*rx,v*ry))):[];
-    const buildings=park?[]:Array.from({length:3},(_,row)=>
-      Array.from({length:5},(_,col)=>{
-        if((row*7+col*3+i+city)%6===0)return null;
-        const u=(col-2)*.28+(row-1)*.025,v=(row-1)*.37;
-        const a=.064+((row*3+col+i)%3)*.016,b=.064+(col%3)*.012;
-        return [[-a,-b],[a,-b],[a,b],[-a,b]].map(([du,dv])=>point((u+du)*rx,(v+dv)*ry));
+    ]:dense?[
+      [[-.92,.04],[-.27,-.11],[.28,-.05],[.91,-.16]],[[.05,-.87],[-.06,-.2],[.02,.52],[.03,.86]]
+    ]:[]).map(line=>line.map(([u,v])=>normalized(u,v)));
+    const columns=dense?8:rx<90?5:7,rows=dense?5:3;
+    const buildings=park?[]:Array.from({length:rows},(_,row)=>
+      Array.from({length:columns},(_,col)=>{
+        if((row*7+col*3+i+city)%6===0 || (dense&&row===2&&col>=3&&col<=4))return null;
+        const u=(col/(columns-1)-.5)*1.48+(row-1)*.025,v=(row/(rows-1)-.5)*.90;
+        const a=(.30+((row*3+col+i)%3)*.035)/columns,b=(.26+(col%3)*.045)/rows;
+        return [[-a,-b],[a,-b],[a,b],[-a,b]].map(([du,dv])=>normalized(u+du,v+dv));
       }).filter(Boolean)).flat();
-    return {kind,boundary,trails,buildings};
+    // Uneven grove clusters keep the extra low-contrast detail out of grids.
+    const trees=!park||rx<46?[]:Array.from({length:kind==='woods'?36:18},(_,j)=>{
+      const p=j*2.399963+i, r=.78*Math.sqrt((j+.5)/(kind==='woods'?36:18));
+      const [tx,ty]=normalized(Math.cos(p)*r,Math.sin(p)*r*.90);
+      return [tx,ty,2.1+(j*11+i+city)%5*.65];
+    });
+    return {kind,boundary,trails,buildings,trees};
   });
 }
 return {lakeOutline, cityDistricts, reliefContours, sunlight};
@@ -2228,15 +2245,15 @@ function detailedWater(city){
     const q=poly[(i+1)%poly.length], dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
     if(length<44||p.some(x=>Math.abs(x)>1100)||q.some(x=>Math.abs(x)>1100)||
        (Math.abs(dy)<1&&Math.min(p[1],q[1])>580))return [p];
-    // Small groups of inlets and quays; leave open stretches between them.
+    // Broad, eased shoreline indentations instead of tiny perpendicular
+    // quays. Zero displacement and slope at the ends avoid sawtooth banks.
     const variant=(i*17+bank*11+city.id*7)%13;
-
-    const count=Math.min(variant%3+1,Math.floor(length/40)),zone=length*.52;
-    const step=zone/count,start=length*(variant%2?.28:.15),out=[p];
-    const at=(d,h=0)=>[p[0]+(dx*d-dy*h)/length,p[1]+(dy*d+dx*h)/length];
-    for(let k=0;k<count;k++){
-      const a=start+k*step,b=a+Math.min(step*.56,9+(variant+k)%5*3),depth=(variant%4===0?-1:1)*(7+(variant*3+k*5)%14);
-      out.push(at(a),at(a+.85,depth*.84),at(a+2.6,depth),at(b-1.6,depth),at(b+.15,depth*.9),at(b+.8));
+    const start=length*.18, width=Math.min(length*.64,130);
+    const depth=(variant%4===0?-1:1)*Math.min(width*.12,5+variant*.65);
+    const out=[p];
+    for(let k=0;k<=10;k++){
+      const t=k/10,d=start+width*t,h=depth*Math.sin(Math.PI*t)**2;
+      out.push([p[0]+(dx*d-dy*h)/length,p[1]+(dy*d+dx*h)/length]);
     }
     return out;
   }));
@@ -2347,11 +2364,13 @@ function glyph(ctx,shape,x,y,r,fill,stroke,width=1){
   if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
 }
 // Soften the quays and join even the decorative shoreline continuously.
-function shorePath(path,poly){
+function roundedOutline(path,poly,radius=5){
+  const distinct=poly.filter((p,i)=>Math.hypot(p[0]-poly.at(i-1)[0],p[1]-poly.at(i-1)[1])>1e-7);
+  poly=distinct;
   const joins=poly.map((p,i)=>{
     const a=poly[(i-1+poly.length)%poly.length],b=poly[(i+1)%poly.length];
     const d=Math.hypot(p[0]-a[0],p[1]-a[1]),e=Math.hypot(p[0]-b[0],p[1]-b[1]);
-    const cut=Math.min(d*.34,e*.34,5);
+    const cut=Math.min(d*.34,e*.34,radius);
     return {p,before:p.map((v,j)=>mix(v,a[j],cut/(d||1))),after:p.map((v,j)=>mix(v,b[j],cut/(e||1)))};
   });
   path.moveTo(...joins.at(-1).after);
@@ -2361,18 +2380,18 @@ function shorePath(path,poly){
   path.closePath();
 }
 const districtPaint={
-  light:{park:'#62844D',housing:'#A78460',building:'#82694E'},
-  dark:{park:'#88AC74',housing:'#C0A487',building:'#CDB698'}
+  light:{park:'#62844D',housing:'#A78460',downtown:'#99877A',woods:'#597750',building:'#82694E'},
+  dark:{park:'#88AC74',housing:'#C0A487',downtown:'#B9A69B',woods:'#91A477',building:'#CDB698'}
 };
 function districtPaths(city){
-  return cityDistricts(city).map(({kind,boundary,trails,buildings})=>{
-    const area=new Path2D(),details=new Path2D();
-    shorePath(area,boundary);
+  return cityDistricts(city).map(({kind,boundary,trails,buildings,trees})=>{
+    const area=new Path2D(),details=new Path2D(),paths=new Path2D();
+    roundedOutline(area,boundary);
     for(const line of trails){
-      details.moveTo(...line[0]);
+      paths.moveTo(...line[0]);
       for(let i=1;i<line.length-1;i++){
         const next=line[i+1];
-        details.quadraticCurveTo(...line[i],...(i===line.length-2?next:line[i].map((v,j)=>(v+next[j])/2)));
+        paths.quadraticCurveTo(...line[i],...(i===line.length-2?next:line[i].map((v,j)=>(v+next[j])/2)));
       }
     }
     for(const block of buildings){
@@ -2380,7 +2399,8 @@ function districtPaths(city){
       for(const p of block.slice(1))details.lineTo(...p);
       details.closePath();
     }
-    return {kind,area,details};
+    for(const [x,y,r] of trees){details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);}
+    return {kind,area,details,paths};
   });
 }
 function polyline(ctx,points){
@@ -2763,9 +2783,9 @@ class MapView {
       }
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
-      for(const poly of detailedWater(n.city))shorePath(this.waterArtwork,poly);
+      for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,poly,46);
       this.reliefPaths=reliefContours(n.city.id).map(poly=>{
-        const path=new Path2D();shorePath(path,poly);return path;
+        const path=new Path2D();roundedOutline(path,poly);return path;
       });
       this.artworkLand=new Path2D();
       this.artworkLand.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
@@ -2778,18 +2798,15 @@ class MapView {
       const previous=districtPaint[(this.fromLight??light)?'light':'dark'];
       const districtInk=key=>blend(previous[key],current[key],tint);
       const detail=clamp((z-.35)/.48,0,1);
-      for(const {kind,area,details} of this.districts){
-        const park=kind==='park';
-        ctx.globalAlpha=park?.19:.115;
+      for(const {kind,area,details,paths} of this.districts){
+        const green=kind==='park'||kind==='woods';
+        ctx.globalAlpha=({park:.19,woods:.15,downtown:.14,housing:.105})[kind];
         ctx.fillStyle=districtInk(kind);ctx.fill(area);
         if(detail>0){
-          ctx.globalAlpha=detail*(park?.20:.13);
-          if(park){
-            ctx.strokeStyle=land;ctx.lineWidth=2.7;
-            ctx.stroke(details);
-          }else{
-            ctx.fillStyle=districtInk('building');ctx.fill(details);
-          }
+          ctx.globalAlpha=detail*(green?.19:.14);
+          ctx.fillStyle=districtInk(green?'woods':'building');ctx.fill(details);
+          ctx.globalAlpha=detail*(green?.34:.24);
+          ctx.strokeStyle=land;ctx.lineWidth=green?2.45:3.1;ctx.stroke(paths);
         }
       }
       ctx.globalAlpha=1;
