@@ -109,3 +109,50 @@ export function cityDistricts(city){
     return {kind,boundary,trails,buildings,trees};
   });
 }
+
+// A stable, viewport-driven regional layer. The authored city sits inside
+// it, rather than at its edge. No procedural features feed the simulation.
+export const REGION_TILE=520;
+const unit=(x,y,n)=>{
+  let v=Math.imul(x^0x12f3a5b7,0x27d4eb2d)^Math.imul(y,0x165667b1)^Math.imul(n,0x9e3779b9);
+  v=Math.imul(v^(v>>>15),0x85ebca6b);return ((v^(v>>>13))>>>0)/4294967296;
+};
+export function regionTileBounds(left,top,right,bottom){
+  const guard=460;
+  return [left-guard,top-guard,right+guard,bottom+guard].map(n=>Math.floor(n/REGION_TILE));
+}
+export function regionalTerrain(city,tx,ty){
+  const rnd=n=>unit(tx,ty,city*431+n),out=[];
+  for(let j=0;j<3;j++){
+    const i=j*13, x=(tx+.12+rnd(i+1)*.76)*REGION_TILE,y=(ty+.12+rnd(i+2)*.76)*REGION_TILE;
+    const r=Math.hypot(x,y), town=r<2100&&rnd(i+3)<Math.max(.14,.86-r/2350);
+    // Keep the immediate center for its hand-authored neighborhoods.
+    if(r<250||(r<550&&j===0)||(!town&&j===2&&rnd(i+4)<.52))continue;
+    const type=town?'settlement':rnd(i+5)<.44?'farmland':'woodland';
+    const w=town?42+rnd(i+6)*135:78+rnd(i+6)*235;
+    const h=(.38+rnd(i+7)*.46)*w, angle=rnd(i+8)*Math.PI*2;
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const at=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
+    const ring=Array.from({length:18},(_,k)=>{
+      const p=k*Math.PI/9,g=1+.14*Math.sin(p*3+rnd(i+9)*5)+.07*Math.cos(p*5);
+      return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
+    });
+    const detail=[];
+    if(town){
+      for(let row=-1;row<=1;row++)for(let col=-2;col<=2;col++){
+        const a=col*w*.33,b=row*h*.45, bw=w*(.07+rnd(i+10+col*3+row)*.045),bh=h*.13;
+        detail.push([[a-bw,b-bh],[a+bw,b-bh],[a+bw,b+bh],[a-bw,b+bh]].map(([u,v])=>at(u,v)));
+      }
+    }else if(type==='farmland'){
+      for(let k=-2;k<=2;k++)detail.push([at(-.68*w,k*.22*h),at(.68*w,k*.22*h)]);
+    }else{
+      for(let k=0;k<11;k++){
+        const p=k*2.399963, f=.82*Math.sqrt((k+.5)/11);
+        const [u,v]=at(Math.cos(p)*w*f,Math.sin(p)*h*f);
+        detail.push([u,v,3+rnd(i+k)*4]);
+      }
+    }
+    out.push({type,ring,detail});
+  }
+  return out;
+}

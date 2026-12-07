@@ -79,3 +79,19 @@ for(const c of CITIES){
   assert(layers.find(d=>d.kind==='woods').trees.length>30);
 }
 console.log('PASS rounded waterways have continuous tangents, and district scales and detail vary in every city.');
+
+const {regionalTerrain,regionTileBounds,REGION_TILE}=await import('../../src/terrain.mjs');
+// Photograph-sized portrait at the actual wide-zoom floor, plus panned views.
+for(const [cx,cy] of [[0,0],[1320,900],[-1320,-900]]){
+  const [x0,y0,x1,y1]=regionTileBounds(cx-2354,cy-4180,cx+2354,cy+4180);
+  assert((x1-x0+1)*(y1-y0+1)<300);
+  for(const [x,y] of [[x0,y0],[x1,y0],[x0,y1],[x1,y1]]){
+    const terrain=regionalTerrain(1,x,y);
+    assert.deepEqual(terrain,regionalTerrain(1,x,y));
+    assert(terrain.some(d=>d.type==='woodland'||d.type==='farmland'));
+    assert(terrain.flatMap(d=>d.ring).every(([px,py])=>
+      px>x*REGION_TILE-460&&px<(x+1)*REGION_TILE+460&&py>y*REGION_TILE-460&&py<(y+1)*REGION_TILE+460));
+  }
+}
+assert(Array.from({length:8},(_,i)=>regionalTerrain(1,i-4,1)).flat().some(d=>d.type==='settlement'));
+console.log('PASS regional terrain reaches all portrait zoom-out corners and pans, with deterministic scenery.');

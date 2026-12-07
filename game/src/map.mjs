@@ -1,4 +1,4 @@
-import {cityDistricts,reliefContours,sunlight} from './terrain.mjs';
+import {cityDistricts,regionalTerrain,regionTileBounds,reliefContours,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
@@ -111,6 +111,27 @@ function districtPaths(city){
     for(const [x,y,r] of trees){details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);}
     return {kind,area,details,paths};
   });
+}
+const regionalTypes=['settlement','farmland','woodland'];
+const regionalPaint={
+  light:['#AD927B','#9B9B62','#68864F'],
+  dark:['#BDA993','#B1AD79','#89A66D']
+};
+function regionalPaths(city,x,y){
+  const layers=regionalTypes.map(()=>({area:new Path2D(),details:new Path2D()}));
+  for(const {type,ring,detail} of regionalTerrain(city,x,y)){
+    const {area,details}=layers[regionalTypes.indexOf(type)];
+    roundedOutline(area,ring,12);
+    for(const shape of detail){
+      if(type==='woodland'){
+        const [x,y,r]=shape;details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);
+      }else{
+        details.moveTo(...shape[0]);for(const p of shape.slice(1))details.lineTo(...p);
+        if(type==='settlement')details.closePath();
+      }
+    }
+  }
+  return layers;
 }
 function polyline(ctx,points){
   ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
@@ -481,6 +502,7 @@ export class MapView {
     if(this.terrainCity!==n.city.id||this.waterCity!==n.city.water){
       this.terrainCity=n.city.id;
       this.districts=districtPaths(n.city.id);
+      this.regionCache=new Map();this.regionFrame=null;
       this.waterCity=n.city.water;
       this.waterPath=new Path2D();
       this.landPath=new Path2D();
@@ -503,6 +525,38 @@ export class MapView {
     if(!this.settings.access){
       // Softly tinted contour bands suggest uplands without obscuring tracks.
       ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      const left=this.cam.x-w*this.anchor[0]/z,top=this.cam.y-h*this.anchor[1]/z;
+      const bounds=regionTileBounds(left,top,left+w/z,top+h/z);
+      const hasDetail=z>.25;
+      const regionKey=bounds.join(':')+'/'+hasDetail;
+      if(this.regionKey!==regionKey||!this.regionFrame){
+        const region=regionalTypes.map(()=>new Path2D());
+        const texture=hasDetail?regionalTypes.map(()=>new Path2D()):null;
+        for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
+          const key=x+':'+y;
+          let tile=this.regionCache.get(key);
+          if(!tile){
+            tile=regionalPaths(n.city.id,x,y);
+            this.regionCache.set(key,tile);
+          }
+          for(let i=0;i<region.length;i++){
+            region[i].addPath(tile[i].area);texture?.[i].addPath(tile[i].details);
+          }
+        }
+        // Recreate evicted tiles deterministically if the player pans back.
+        while(this.regionCache.size>2500)this.regionCache.delete(this.regionCache.keys().next().value);
+        this.regionFrame={region,texture};this.regionKey=regionKey;
+      }
+      const regionColors=regionalPaint[light?'light':'dark'];
+      const old=regionalPaint[(this.fromLight??light)?'light':'dark'];
+      for(let i=0;i<regionColors.length;i++){
+        const color=blend(old[i],regionColors[i],tint);
+        ctx.globalAlpha=[.105,.075,.105][i];ctx.fillStyle=color;ctx.fill(this.regionFrame.region[i]);
+        if(hasDetail){
+          ctx.globalAlpha=clamp((z-.25)/.45,0,1)*.14;ctx.strokeStyle=color;ctx.lineWidth=1.6;
+          if(i===1)ctx.stroke(this.regionFrame.texture[i]);else ctx.fill(this.regionFrame.texture[i]);
+        }
+      }
       const current=districtPaint[light?'light':'dark'];
       const previous=districtPaint[(this.fromLight??light)?'light':'dark'];
       const districtInk=key=>blend(previous[key],current[key],tint);
