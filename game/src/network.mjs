@@ -299,17 +299,32 @@ export function visualCouplerDistance(index,zoom,ghost=false,train=null){
   const scale=vehicleBodyScale(zoom);
   return (ghost?locomotiveBody.length:(vehicleBody(index-1).length+vehicleBody(index).length)/2)*scale+bodyGap(zoom,scale);
 }
-export function visualFormation(train,path,logicalDistance,terminalApproach=false,nextPath=null,zoom=1,ghost=false){
-  const d=clamp(logicalDistance,0,path.length),cars=train.cars;
-  if(!cars)return [paintPose(train,path,nextPath,d)];
-  const desired=Array.from({length:cars},(_,i)=>visualCouplerDistance(i+1,zoom,ghost,train));
-  const span=desired.reduce((a,b)=>a+b,0), fit=Math.max(0,path.length-4);
+const couplerLayouts=new Map();
+function couplerLayout(cars,zoom,ghost){
+  const key=cars+'/'+zoom+'/'+ghost;
+  if(couplerLayouts.has(key))return couplerLayouts.get(key);
+  const desired=Array.from({length:cars},(_,i)=>visualCouplerDistance(i+1,zoom,ghost));
+  const result={desired,span:desired.reduce((a,b)=>a+b,0)};
+  if(couplerLayouts.size>=96)couplerLayouts.delete(couplerLayouts.keys().next().value);
+  couplerLayouts.set(key,result);
+  return result;
+}
+const clearanceLayouts=Array.from({length:4},(_,cars)=>couplerLayout(cars,CLEARANCE_ZOOM,false));
+function consistSpacing(train,path,d,span,terminalApproach){
+  const fit=Math.max(0,path.length-4);
   // Paint from the same terminal anchor at the reversal, but use the
   // visual footprint rather than the larger service-spacing footprint.
   const lead=train.departedTerminal&&path.length?mix(Math.min(span,fit),path.length,d/path.length):d;
   const phase=terminalApproach?clamp(1-(path.length-d)/Math.max(span+15,30),0,1):0;
   const approach=phase*phase*(3-2*phase);
   const squeeze=Math.min(train.departedTerminal?lead/span:1,span>fit?mix(1,fit/span,approach):1);
+  return {lead,squeeze};
+}
+export function visualFormation(train,path,logicalDistance,terminalApproach=false,nextPath=null,zoom=1,ghost=false){
+  const d=clamp(logicalDistance,0,path.length),cars=train.cars;
+  if(!cars)return [paintPose(train,path,nextPath,d)];
+  const {desired,span}=couplerLayout(cars,zoom,ghost);
+  const {lead,squeeze}=consistSpacing(train,path,d,span,terminalApproach);
   const onward=terminalApproach?null:nextPath;
   const poses=[paintPose(train,path,onward,lead)];
   let offset=0;
@@ -1128,8 +1143,8 @@ export class Network {
     for(let i=queue.length-1;i>=0;i--){
       const rider=queue[i];
       const waited=this.s.time-rider.waitSince+rider.waited;
-      const allowance=rider.transferred?Math.min(22,this.patience(rider)*.15):0;
-      if(waited<this.patience(rider)+allowance&&this.s.time-rider.born<(rider.maxJourney??this.patience(rider)+170))continue;
+      const patience=this.patience(rider),allowance=rider.transferred?Math.min(22,patience*.15):0;
+      if(waited<patience+allowance&&this.s.time-rider.born<(rider.maxJourney??patience+170))continue;
       queue.splice(i,1);
       station.recentLoss++;
       this.s.records.abandoned++;
@@ -1383,10 +1398,25 @@ export class Network {
     const path=this.trainPath(train),axis=this.axis(train.line);
     if(!path||!axis)return null;
     const terminal=this.reversesNext(train);
-    const poses=includeBodies?visualFormation(train,path,distance,terminal,this.pathAfter(train),CLEARANCE_ZOOM):null;
-    const front=poses?.[0]??vehiclePose(train,path,distance,0,terminal);
-    const back=poses?.at(-1)??vehiclePose(train,path,distance,train.cars,terminal);
-    let headDistance=front.distance,tailDistance=back.distance;
+    let front,back,headDistance,tailDistance;
+    if(includeBodies&&!train.retiring){
+      // Headway only needs two rail distances, not each carriage's XY
+      // position and tangent. Keep the same spacing and addition order.
+      const d=clamp(distance,0,path.length);
+      headDistance=tailDistance=d;
+      if(train.cars){
+        const {desired,span}=clearanceLayouts[train.cars]??couplerLayout(train.cars,CLEARANCE_ZOOM,false);
+        const {lead,squeeze}=consistSpacing(train,path,d,span,terminal);
+        let offset=0;
+        for(const gap of desired)offset+=gap*squeeze;
+        headDistance=lead;tailDistance=lead-offset;
+      }
+    }else{
+      const poses=includeBodies?visualFormation(train,path,distance,terminal,this.pathAfter(train),CLEARANCE_ZOOM):null;
+      front=poses?.[0]??vehiclePose(train,path,distance,0,terminal);
+      back=poses?.at(-1)??vehiclePose(train,path,distance,train.cars,terminal);
+      headDistance=front.distance;tailDistance=back.distance;
+    }
     if(train.retiring){
       const live=this.geo.lines.get(train.line)?.get(edgeKey(train.from,train.to));
       if(!live)return null;
@@ -2031,6 +2061,8 @@ export class Network {
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
       for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
     }
+    const pace=this.headwayPace??=new WeakMap();
+    const paceEase=1-Math.exp(-dt/1.05);
     for(const t of s.trains){
       if(t.pending&&this.tryPendingTrain(t))continue;
       const path=this.trainPath(t);
@@ -2063,10 +2095,9 @@ export class Network {
       const follow=separation.get(t.id);
       // Smooth the service-speed correction separately; changes such as
       // the leader reversing should not cause a sudden throttle jump.
-      const pace=this.headwayPace??=new WeakMap();
       const lastPace=pace.get(t)??this.city.speed;
       const speedTarget=follow?.pace??this.city.speed;
-      const nextPace=mix(lastPace,speedTarget,1-Math.exp(-dt/1.05));
+      const nextPace=mix(lastPace,speedTarget,paceEase);
       pace.set(t,nextPace);
       t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-100*dt));
       if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
@@ -2099,8 +2130,9 @@ export class Network {
         sample.occupancy=mix(sample.occupancy,load,.09);
       }
     }
+    const lossDecay=Math.exp(-dt/this.rules.lateWaitDecay);
     for(const p of s.stations){
-      p.recentLoss*=Math.exp(-dt/this.rules.lateWaitDecay);
+      p.recentLoss*=lossDecay;
       const pressure=(p.queue.length+p.recentLoss*this.rules.lateWaitWeight)/this.crowdLimit(p);
       const rate=pressure>=1?1+Math.min(.8,(pressure-1)*1.25):-mix(1.65,.32,clamp(pressure,0,1));
       p.crowd=clamp(p.crowd+dt*rate,0,this.city.limit);

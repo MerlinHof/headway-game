@@ -995,17 +995,32 @@ function visualCouplerDistance(index,zoom,ghost=false,train=null){
   const scale=vehicleBodyScale(zoom);
   return (ghost?locomotiveBody.length:(vehicleBody(index-1).length+vehicleBody(index).length)/2)*scale+bodyGap(zoom,scale);
 }
-function visualFormation(train,path,logicalDistance,terminalApproach=false,nextPath=null,zoom=1,ghost=false){
-  const d=clamp(logicalDistance,0,path.length),cars=train.cars;
-  if(!cars)return [paintPose(train,path,nextPath,d)];
-  const desired=Array.from({length:cars},(_,i)=>visualCouplerDistance(i+1,zoom,ghost,train));
-  const span=desired.reduce((a,b)=>a+b,0), fit=Math.max(0,path.length-4);
+const couplerLayouts=new Map();
+function couplerLayout(cars,zoom,ghost){
+  const key=cars+'/'+zoom+'/'+ghost;
+  if(couplerLayouts.has(key))return couplerLayouts.get(key);
+  const desired=Array.from({length:cars},(_,i)=>visualCouplerDistance(i+1,zoom,ghost));
+  const result={desired,span:desired.reduce((a,b)=>a+b,0)};
+  if(couplerLayouts.size>=96)couplerLayouts.delete(couplerLayouts.keys().next().value);
+  couplerLayouts.set(key,result);
+  return result;
+}
+const clearanceLayouts=Array.from({length:4},(_,cars)=>couplerLayout(cars,CLEARANCE_ZOOM,false));
+function consistSpacing(train,path,d,span,terminalApproach){
+  const fit=Math.max(0,path.length-4);
   // Paint from the same terminal anchor at the reversal, but use the
   // visual footprint rather than the larger service-spacing footprint.
   const lead=train.departedTerminal&&path.length?mix(Math.min(span,fit),path.length,d/path.length):d;
   const phase=terminalApproach?clamp(1-(path.length-d)/Math.max(span+15,30),0,1):0;
   const approach=phase*phase*(3-2*phase);
   const squeeze=Math.min(train.departedTerminal?lead/span:1,span>fit?mix(1,fit/span,approach):1);
+  return {lead,squeeze};
+}
+function visualFormation(train,path,logicalDistance,terminalApproach=false,nextPath=null,zoom=1,ghost=false){
+  const d=clamp(logicalDistance,0,path.length),cars=train.cars;
+  if(!cars)return [paintPose(train,path,nextPath,d)];
+  const {desired,span}=couplerLayout(cars,zoom,ghost);
+  const {lead,squeeze}=consistSpacing(train,path,d,span,terminalApproach);
   const onward=terminalApproach?null:nextPath;
   const poses=[paintPose(train,path,onward,lead)];
   let offset=0;
@@ -1824,8 +1839,8 @@ class Network {
     for(let i=queue.length-1;i>=0;i--){
       const rider=queue[i];
       const waited=this.s.time-rider.waitSince+rider.waited;
-      const allowance=rider.transferred?Math.min(22,this.patience(rider)*.15):0;
-      if(waited<this.patience(rider)+allowance&&this.s.time-rider.born<(rider.maxJourney??this.patience(rider)+170))continue;
+      const patience=this.patience(rider),allowance=rider.transferred?Math.min(22,patience*.15):0;
+      if(waited<patience+allowance&&this.s.time-rider.born<(rider.maxJourney??patience+170))continue;
       queue.splice(i,1);
       station.recentLoss++;
       this.s.records.abandoned++;
@@ -2079,10 +2094,25 @@ class Network {
     const path=this.trainPath(train),axis=this.axis(train.line);
     if(!path||!axis)return null;
     const terminal=this.reversesNext(train);
-    const poses=includeBodies?visualFormation(train,path,distance,terminal,this.pathAfter(train),CLEARANCE_ZOOM):null;
-    const front=poses?.[0]??vehiclePose(train,path,distance,0,terminal);
-    const back=poses?.at(-1)??vehiclePose(train,path,distance,train.cars,terminal);
-    let headDistance=front.distance,tailDistance=back.distance;
+    let front,back,headDistance,tailDistance;
+    if(includeBodies&&!train.retiring){
+      // Headway only needs two rail distances, not each carriage's XY
+      // position and tangent. Keep the same spacing and addition order.
+      const d=clamp(distance,0,path.length);
+      headDistance=tailDistance=d;
+      if(train.cars){
+        const {desired,span}=clearanceLayouts[train.cars]??couplerLayout(train.cars,CLEARANCE_ZOOM,false);
+        const {lead,squeeze}=consistSpacing(train,path,d,span,terminal);
+        let offset=0;
+        for(const gap of desired)offset+=gap*squeeze;
+        headDistance=lead;tailDistance=lead-offset;
+      }
+    }else{
+      const poses=includeBodies?visualFormation(train,path,distance,terminal,this.pathAfter(train),CLEARANCE_ZOOM):null;
+      front=poses?.[0]??vehiclePose(train,path,distance,0,terminal);
+      back=poses?.at(-1)??vehiclePose(train,path,distance,train.cars,terminal);
+      headDistance=front.distance;tailDistance=back.distance;
+    }
     if(train.retiring){
       const live=this.geo.lines.get(train.line)?.get(edgeKey(train.from,train.to));
       if(!live)return null;
@@ -2727,6 +2757,8 @@ class Network {
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
       for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
     }
+    const pace=this.headwayPace??=new WeakMap();
+    const paceEase=1-Math.exp(-dt/1.05);
     for(const t of s.trains){
       if(t.pending&&this.tryPendingTrain(t))continue;
       const path=this.trainPath(t);
@@ -2759,10 +2791,9 @@ class Network {
       const follow=separation.get(t.id);
       // Smooth the service-speed correction separately; changes such as
       // the leader reversing should not cause a sudden throttle jump.
-      const pace=this.headwayPace??=new WeakMap();
       const lastPace=pace.get(t)??this.city.speed;
       const speedTarget=follow?.pace??this.city.speed;
-      const nextPace=mix(lastPace,speedTarget,1-Math.exp(-dt/1.05));
+      const nextPace=mix(lastPace,speedTarget,paceEase);
       pace.set(t,nextPace);
       t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-100*dt));
       if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
@@ -2795,8 +2826,9 @@ class Network {
         sample.occupancy=mix(sample.occupancy,load,.09);
       }
     }
+    const lossDecay=Math.exp(-dt/this.rules.lateWaitDecay);
     for(const p of s.stations){
-      p.recentLoss*=Math.exp(-dt/this.rules.lateWaitDecay);
+      p.recentLoss*=lossDecay;
       const pressure=(p.queue.length+p.recentLoss*this.rules.lateWaitWeight)/this.crowdLimit(p);
       const rate=pressure>=1?1+Math.min(.8,(pressure-1)*1.25):-mix(1.65,.32,clamp(pressure,0,1));
       p.crowd=clamp(p.crowd+dt*rate,0,this.city.limit);
@@ -3205,24 +3237,30 @@ function dotFits(vertices,x,y,margin){
   }
   return inside;
 }
+const markerFitCache=new Map();
 function stationMarkers(p,shape,radius,scale,count){
   count=Math.min(4,count);
   if(!count)return [];
   const vertices=outline[shape],[cx,cy]=centers[shape];
-  const fit=(layout,factor)=>layout.every(([x,y])=>
-    dotFits(vertices,cx+x*scale/radius*factor,cy+y*scale/radius*factor,
-      (1.38+1.18*factor)*scale/radius));
-  // A grouped square keeps four lines legible even at a narrow triangle
-  // or star.
   const layout=count===4?markerSquare:markerRow[count];
-  let factor=1;
-  if(!fit(layout,factor)){
-    let hi=1;
-    factor=0;
-    for(let i=0;i<6;i++){
-      const candidate=(factor+hi)/2;
-      if(fit(layout,candidate))factor=candidate;else hi=candidate;
+  // Fully grown stations reuse the same normalized marker geometry at
+  // every zoom; don't rerun polygon containment on each frame.
+  const key=shape+'/'+count+'/'+(radius/scale).toFixed(12);
+  let factor=markerFitCache.get(key);
+  if(factor===undefined){
+    const fit=f=>layout.every(([x,y])=>
+      dotFits(vertices,cx+x*scale/radius*f,cy+y*scale/radius*f,(1.38+1.18*f)*scale/radius));
+    factor=1;
+    if(!fit(factor)){
+      let hi=1;
+      factor=0;
+      for(let i=0;i<6;i++){
+        const candidate=(factor+hi)/2;
+        if(fit(candidate))factor=candidate;else hi=candidate;
+      }
     }
+    if(markerFitCache.size>=512)markerFitCache.delete(markerFitCache.keys().next().value);
+    markerFitCache.set(key,factor);
   }
   return layout.map(([x,y])=>({x:p.x+cx*radius+x*scale*factor,
     y:p.y+cy*radius+y*scale*factor,radius:1.18*scale*factor}));
@@ -3564,6 +3602,13 @@ class MapView {
   queueSide(n,p){
     if(this.queueGeo!==n.geo){this.queueGeo=n.geo;this.queueSides.clear();}
     if(this.queueSides.has(p.id))return this.queueSides.get(p.id);
+    if(this.queueTrackGeo!==n.geo){
+      this.queueTrackGeo=n.geo;this.queueTrackPaths=[];
+      for(const line of n.geo.lines.values())for(const [key,path] of line){
+        const [a,b]=key.split(':').map(Number);
+        if(a<=b)this.queueTrackPaths.push(path);
+      }
+    }
     let best=0,cost=Infinity;
     const size=vehicleScale(this.cam.z),radius=this.stationRadius(n,p,size);
     for(let i=0;i<4;i++){
@@ -3572,13 +3617,14 @@ class MapView {
         const screen=this.screen(anchor);
         return total+(screen.x<24||screen.x>this.w-24||screen.y<69||screen.y>this.h-69?10:0);
       },0);
-      for(const line of n.geo.lines.values()){
-        for(const [key,path] of line){
-          const [a,b]=key.split(':').map(Number);
-          if(a>b)continue;
-          for(const anchor of anchors){
-            if(path.points.slice(1).some((q,j)=>project(anchor,path.points[j],q).gap<7*size))score+=1;
-          }
+      const clearance=7*size;
+      for(const path of this.queueTrackPaths)for(const anchor of anchors){
+        const bounds=path.bounds;
+        if(bounds&&(anchor.x<bounds[0]-clearance||anchor.x>bounds[1]+clearance||
+          anchor.y<bounds[2]-clearance||anchor.y>bounds[3]+clearance))continue;
+        for(let j=1;j<path.points.length;j++){
+          if(project(anchor,path.points[j-1],path.points[j]).gap>=clearance)continue;
+          score++;break;
         }
       }
       score+=anchors.reduce((total,anchor)=>total+(n.s.stations.some(q=>q!==p&&dist(anchor,q)<19*size)?4:0),0);
@@ -3711,13 +3757,22 @@ class MapView {
     const {w,h,dpr}=this,z=this.cam.z;
     if(!w||!h)return;
     const light=document.documentElement.dataset.theme==='light';
-    const oldPalette=colors(n.city,this.fromLight??light,this.settings.access);
-    const palette=colors(n.city,light,this.settings.access).map((color,i)=>blend(oldPalette[i],color,tint));
-    const waterLight=luminance(water);
-    const wetPalette=palette.map(color=>{
-      const a=luminance(color),b=waterLight;
-      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)<1.9?blend(color,b>.35?'#252525':'#F5F5F2',.21):color;
-    });
+    const cache=this.routePaint;
+    let palettes;
+    if(tint>=1&&cache?.city===n.city&&cache.light===light&&cache.access===this.settings.access&&cache.water===water){
+      palettes=cache;
+    }else{
+      const oldPalette=colors(n.city,this.fromLight??light,this.settings.access);
+      const palette=colors(n.city,light,this.settings.access).map((color,i)=>blend(oldPalette[i],color,tint));
+      const waterLight=luminance(water);
+      const wetPalette=palette.map(color=>{
+        const a=luminance(color),b=waterLight;
+        return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)<1.9?blend(color,b>.35?'#252525':'#F5F5F2',.21):color;
+      });
+      palettes={city:n.city,light,access:this.settings.access,water,palette,wetPalette};
+      if(tint>=1)this.routePaint=palettes;
+    }
+    const {palette,wetPalette}=palettes;
     const size=vehicleScale(z), renderDt=clamp((now-(this.lastDraw??now))/1000,0,.1);
     this.lastDraw=now;
     if(this.lastNetwork!==n){this.lastNetwork=n;this.angles.clear();this.queueSlots.clear();this.retiredPaint?.clear();}
@@ -3728,11 +3783,15 @@ class MapView {
     ctx.setTransform(dpr,0,0,dpr,0,0);
     if(this.settings.access){ctx.fillStyle=land;}
     else{
-      const paper=ctx.createLinearGradient(0,0,w,h);
-      paper.addColorStop(0,blend(land,'#EEE2C5',light?.27:.055));
-      paper.addColorStop(.56,land);
-      paper.addColorStop(1,blend(land,'#63757B',light?.13:.10));
-      ctx.fillStyle=paper;
+      const paperKey=[w,h,dpr,land,light].join('/');
+      if(this.paperKey!==paperKey){
+        const paper=ctx.createLinearGradient(0,0,w,h);
+        paper.addColorStop(0,blend(land,'#EEE2C5',light?.27:.055));
+        paper.addColorStop(.56,land);
+        paper.addColorStop(1,blend(land,'#63757B',light?.13:.10));
+        this.paperKey=paperKey;this.paper=paper;
+      }
+      ctx.fillStyle=this.paper;
     }
     ctx.fillRect(0,0,w,h);
     if(!this.settings.access){
@@ -3929,6 +3988,10 @@ class MapView {
       this.membership=preview?connectedRoutes(routes):n.geo.memberships??connectedRoutes(routes);
     }
     this.placements=this.placements.filter(e=>now-e.start<230);
+    const viewLeft=this.cam.x-w*this.anchor[0]/z,viewTop=this.cam.y-h*this.anchor[1]/z;
+    const viewRight=viewLeft+w/z,viewBottom=viewTop+h/z;
+    const trackVisible=p=>!p.bounds||(p.bounds[1]+12>=viewLeft&&p.bounds[0]-12<=viewRight&&
+      p.bounds[3]+12>=viewTop&&p.bounds[2]-12<=viewBottom);
     const drawRoutes=underwater=>{
       ctx.save();
       ctx.clip(underwater?this.waterPath:this.landPath,underwater?'nonzero':'evenodd');
@@ -3937,7 +4000,7 @@ class MapView {
         const placement=this.placements.find(e=>e.line===r.id);
         for(const [a,b] of edges(r)){
           const key=edgeKey(a,b),path=lines.get(r.id)?.get(key);
-          if(!path)continue;
+          if(!path||!trackVisible(path))continue;
           const old=preview&&n.geo.lines.get(r.id)?.get(key);
           const changed=preview&&(!old||old.points.length!==path.points.length||
             old.points.some((p,i)=>dist(p,path.points[i])>.01));
@@ -4006,7 +4069,9 @@ class MapView {
     const moving=new Set(flows.map(f=>f.passenger));
     const queued=new Set(),queueEase=this.settings.motion?1:1-Math.exp(-renderDt*22);
     if(!options.noQueues)for(const p of n.s.stations){
-      const side=this.queueSide(n,p),r=this.stationRadius(n,p,size);
+      const side=this.queueSide(n,p);
+      if(!p.queue.length)continue;
+      const r=this.stationRadius(n,p,size);
       for(let j=0;j<Math.min(p.queue.length,queueVisible);j++){
         const rider=p.queue[j],at=queuePosition(p,j,r,size,side),old=this.queueSlots.get(rider.id);
         const previous=old?.station===p.id&&dist(old,at)<27*size?old:at;
