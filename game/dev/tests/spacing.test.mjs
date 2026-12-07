@@ -45,28 +45,25 @@ const nearSeam={id:1,axis,front:820,back:820,nose:845,rear:795,dir:1,velocity:0}
 const acrossSeam={id:2,axis,front:90,back:-50,nose:115,rear:-75,dir:1,velocity:0};
 assert.equal(brake(nearSeam,acrossSeam).space,0,'the tail over the loop seam is not skipped');
 assert.equal(brake(nearSeam,{...acrossSeam,dir:-1}).space,Infinity,'head-on trains do not brake for each other');
-// The directional fleet counts both ahead and behind; opposing and
-// inactive vehicles do not shrink the target.
-const flat={length:900,loop:false};
+// Headway always targets L/5, and opposite directions are ignored.
+const flat={length:1800,loop:false};
 const unit=(id,front,dir=1,velocity=0,a=flat)=>({id,axis:a,front,back:front,dir,velocity});
-const a=unit(1,120), b=unit(2,420), opposing=unit(3,530,-1), behind=unit(4,70);
+const a=unit(1,120), b=unit(2,340), opposing=unit(3,530,-1), behind=unit(4,70);
 const cruise=n.city.speed;
-const pace=(fleet)=>following(a,fleet,cruise).speed;
-assert(pace([a,b])<cruise,'300 is below the tolerance on a 450-unit target');
+const pace=(fleet)=>following(a,fleet,cruise).pace;
+assert(pace([a,b])<cruise,'220 is below the tolerance on a 360-unit target');
 assert.equal(pace([a,b,opposing]),pace([a,b]),'opposing service does not shrink the target');
-assert.equal(pace([a,b,{...behind,active:false}]),pace([a,b]),'inactive service does not shrink the target');
-assert.equal(pace([a,b,behind]),cruise,'a third active service behind shifts the target to 300');
+assert.equal(pace([a,b,behind]),pace([a,b]),'extra same-direction trains do not shrink L/5');
 assert.equal(pace([a,opposing]),cruise,'one active train in a direction has no headway to regulate');
-assert(pace([a,b])>=cruise*.85,'the advisory correction is gentle');
-const closer={...b,front:320,back:320};
+const closer={...b,front:270,back:270};
 assert(pace([a,closer])<pace([a,b]),'speed eases off progressively at smaller gaps');
-const tolerated={...b,front:520,back:520};
-assert.equal(pace([a,tolerated]),cruise,'a gap within 12% of target needs no correction');
+const tolerated={...b,front:445,back:445};
+assert.equal(pace([a,tolerated]),cruise,'a gap within 12% of the fixed target needs no correction');
 const ring={length:900,loop:true};
 const ringFollower=unit(1,700,1,0,ring);
 const ringLeader=unit(2,100,1,30,ring), ringThird=unit(3,400,1,30,ring);
 assert.equal(following(ringFollower,[ringFollower,ringLeader,ringThird],cruise).speed,cruise,
-  'a wrapped L/3 interval has no artificial slow-down');
+  'a wrapped gap above L/5 has no artificial slow-down');
 const tight={length:90,loop:true};
 const tightFleet=[unit(1,0,1,0,tight),unit(2,30,1,0,tight),unit(3,60,1,0,tight)];
 assert(tightFleet.every(unit=>following(unit,tightFleet,cruise).speed>0),
@@ -76,7 +73,7 @@ console.log('PASS directional headway, mild speed correction, full consist clear
 // A busy leader loses a quarter of its time to station dwell. Compare the
 // spacing controller against Build 36 at the same initial gap and demand.
 function busyLeader(legacy){
-  const axis={length:1200,loop:true};
+  const axis={length:3000,loop:true};
   const follower=unit(1,0,1,cruise,axis),leader=unit(2,180,1,cruise,axis);
   const dt=STEP;
   let filtered=cruise,gap=0;

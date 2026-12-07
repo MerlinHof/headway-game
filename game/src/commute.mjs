@@ -2,17 +2,21 @@ import {cityHour} from './daylight.mjs';
 
 // A broad working-day baseline, two staggered travel peaks, and quieter
 // overnight travel. Endpoints match so midnight is not a demand boundary.
-const departures=[
+// The weights preserve the previous shape as a reference: ordinary
+// hours grow 40%, the two rush peaks double, and shoulders blend between.
+const previous=[
   [0,.49],[3,.39],[5,.57],[6.5,.90],[8,2.38],[9.5,1.21],[11,.95],
   [14,.99],[16,1.11],[17.5,2.49],[19.25,1.18],[20.75,.86],[22,.65],[24,.49]
 ];
+const departures=previous.map(([hour,rate])=>[hour,rate*
+  (hour===8||hour===17.5?2:hour===6.5||hour===9.5||hour===16||hour===19.25?1.52:1.4)]);
 const smooth=t=>t*t*(3-2*t);
-// Smoothstep integrates to 1/2, just like linear interpolation. Normalize
-// exactly over a city day so the time profile redistributes trips.
-const mean=departures.slice(1).reduce((sum,[hour,rate],i)=>{
-  const [before,previous]=departures[i];
-  return sum+(hour-before)*(rate+previous)/2;
+// Smoothstep integrates to 1/2, just like linear interpolation.
+const dailyMean=profile=>profile.slice(1).reduce((sum,[hour,rate],i)=>{
+  const [before,prior]=profile[i];
+  return sum+(hour-before)*(rate+prior)/2;
 },0)/24;
+const mean=dailyMean(departures);
 
 export function ridershipAtHour(hour){
   const phase=((hour%24)+24)%24;
@@ -31,7 +35,7 @@ export function ridershipAt(time,dayLength){
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
 // additional stop from adding a full new neighborhood of demand.
-export const DEMAND_TUNING=1.44;
+export const DEMAND_TUNING=1.44*mean/dailyMean(previous);
 export function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   // A modest size-dependent lift, capped before it can outgrow the fleet.

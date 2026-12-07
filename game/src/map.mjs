@@ -594,7 +594,7 @@ export class MapView {
         const wash=ctx.createRadialGradient(0,0,0,0,0,1);
         wash.addColorStop(0,color);wash.addColorStop(.38,color);
         wash.addColorStop(1,color+'00');
-        ctx.globalAlpha=type==='forest'?.17:.125;ctx.fillStyle=wash;ctx.fillRect(-1,-1,2,2);
+        ctx.globalAlpha=Math.hypot(x,y)>1500?(type==='forest'?.28:.23):(type==='forest'?.17:.125);ctx.fillStyle=wash;ctx.fillRect(-1,-1,2,2);
         ctx.restore();
       }
       ctx.save();ctx.clip(this.landscapeMask,'evenodd');
@@ -662,6 +662,7 @@ export class MapView {
       // Shadow falls inside each hill silhouette; the gradient fades before
       // the outer edge, so land-use patches never get a hard cast-shadow rim.
       for(const {center:[x,y],reach,paths} of this.reliefPaths){
+        if(x+reach*1.3<left||x-reach*1.3>left+w/z||y+reach*1.3<top||y-reach*1.3>top+h/z)continue;
         const [dx,dy]=sunlight;
         const shade=ctx.createLinearGradient(x-reach*dx,y-reach*dy,x+reach*dx,y+reach*dy);
         shade.addColorStop(0,'rgba(226,224,177,0)');

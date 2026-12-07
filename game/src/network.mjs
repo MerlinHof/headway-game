@@ -3,6 +3,8 @@ import {Heap} from './priority-queue.mjs';
 import {routeTopology,nextStop,direction,connectedRoutes} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
 import {openingLayout} from './opening.mjs';
+import {LOCOS_PER_LINE as lineCapacity} from './fleet-limit.mjs';
+export const LOCOS_PER_LINE=lineCapacity;
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination,neighborhoodDensity,naturalStationShape} from './commute.mjs';
 import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
@@ -11,11 +13,10 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=192;
-export const RULES_VERSION=24;
-export const LOCOS_PER_LINE=5;
+export const RULES_VERSION=25;
 export const MAX_LINES=7;
 export const BALANCE=Object.freeze({
-  demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
+  demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
   lateWaitWeight:.6, lateWaitDecay:40, boardingWindow:2.6
 });
@@ -152,7 +153,7 @@ export function shoreClear(city,p,margin=17){
 const cityRadius=(city,p)=>Math.hypot(p.x/1.17,p.y/(.83*city.spread));
 const stationSpacing=(city,p)=>{
   const t=clamp((cityRadius(city,p)-150)/350,0,1);
-  return mix(66,142,t*t*(3-2*t));
+  return mix(66,110,t*t*(3-2*t));
 };
 function alignStation(city,origin,stations,usable=null){
   const alternatives=[];
@@ -922,7 +923,7 @@ export class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
     this.s=snapshot??{city,mode,seed,mapRevision:MAP_REVISION,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
-      stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:31,week:0,reward:null,failed:null,
+      stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:BALANCE.firstSpawn,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
       records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0},intermediateMeasured:{count:0,stops:0,seconds:0}}};
     if(snapshot&&(snapshot.mapRevision!==MAP_REVISION||!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
@@ -972,29 +973,29 @@ export class Network {
   spawnDelay(){
     const base=this.city.spawn*(.76+this.rand()*.63);
     const growth=Math.max(0,this.s.stations.length-25)/12;
-    return base*(this.dayLength/140)*(1+growth*(.28+growth*.045));
+    return base*1.48*(this.dayLength/140)*(1+growth*(.28+growth*.045));
   }
   spawn(){
     const s=this.s,count=s.stations.length;
     if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
-    const extra=growth?Math.min(1880,growth*10+Math.max(0,s.time-800)*.36):0;
-    const reach=178+Math.min(545,s.time*.99)+extra;
+    const extra=growth?Math.min(1150,growth*7+Math.max(0,s.time-1250)*.20):0;
+    const reach=164+Math.min(400,(count-3)*14)+extra;
     const room=clamp((growth-22)/70,0,1);
     // Far suburbs still need more space than the core. At very large sizes,
     // use more of the existing land instead of drifting beyond coast edges.
     const compression=this.city.id===5?.62:this.city.id===9?.53:.44;
     const space=p=>mix(stationSpacing(this.city,p),66,compression*room);
     const spacing=(p,q)=>(space(p)+space(q))*.5;
-    const centralChance=mix(.68,.21,clamp(growth/95,0,1));
+    const centralChance=mix(.72,.26,clamp(growth/95,0,1));
     const {left,right,top,bottom}=LAND_LIMITS;
     const within=p=>p.x>=left+65&&p.x<=right-65&&p.y>=top+65&&p.y<=bottom-65;
     for(let attempt=0;attempt<(growth?170:95);attempt++){
       // Core growth stays active; established networks gradually get more
       // room to develop outside the old suburb ring, at the same core clearance.
       const central=this.rand()<centralChance && attempt<65;
-      const inner=central?0:Math.min(250+growth*2,reach*.72);
+      const inner=central?0:Math.min(205+growth*1.5,reach*.62);
       const outer=central?Math.min(255,reach):reach;
       const radial=this.rand(),direction=this.rand();
       const radius=Math.sqrt(mix(inner*inner,outer*outer,radial));
@@ -1941,7 +1942,12 @@ export class Network {
     const s=this.s;
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
-    if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
+    if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){
+      // Check route membership (not passenger count or whether a train is
+      // temporarily serving the line). Blocked growth never queues a burst.
+      if(s.stations.length-this.geo.memberships.size>=2)s.spawnAt=s.time+3;
+      else{this.spawn();s.spawnAt=s.time+this.spawnDelay();}
+    }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
     // Integrate rates as the clock advances; don't freeze the peak hour
     // into the next interval. Refresh the market once per simulation second.

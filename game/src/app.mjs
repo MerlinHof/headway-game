@@ -191,8 +191,24 @@ function renderAtlas(){
   previewView.frame(atlasPreview,0,false,'preview',true);
   previewView.draw(atlasPreview,1,{noQueues:true});
 }
+const replacementDialog=$('replace-service');
+let pendingReplacement=null;
+replacementDialog.addEventListener('close',()=>{
+  const options=pendingReplacement;pendingReplacement=null;
+  if(options&&replacementDialog.returnValue==='replace'){
+    progress();
+    begin(...options);
+  }else if(screen==='atlas')$('start').focus({preventScroll:true});
+});
 function begin(city,mode,replace=true,seed=null,challenge=null,challengeRules=RULES_VERSION){
-  if(replace&&game&&game.s.failed===null&&game.s.routes.length&&!confirm(strings.confirmReplace))return;
+  if(replace&&game&&game.s.failed===null){
+    if(replacementDialog.open)return;
+    pendingReplacement=[city,mode,false,seed,challenge,challengeRules];
+    $('replace-current').textContent=game.city.name+' · '+strings[game.s.mode];
+    replacementDialog.returnValue='cancel';
+    replacementDialog.showModal();
+    return;
+  }
   clearTimeout(transitionTimer);
   const scenario=mode==='Daily'?(seed===null?dailyScenario():{city,day:challenge,seed}):null;
   game=new Network(scenario?.city??city,mode,scenario?.seed??seed??freshCitySeed(),null,
@@ -943,6 +959,7 @@ $('audio-test')?.addEventListener('click',async()=>{
   say(await sound.test()?'audioPlaying':'audioBlocked');
 });
 document.addEventListener('keydown',event=>{
+  if(replacementDialog.open)return; // Escape and focus belong to the modal.
   sound.activate();
   if(event.key==='Escape'){
     if(gesture||armed){cancelDrag();return;}

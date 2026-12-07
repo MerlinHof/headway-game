@@ -10,11 +10,16 @@ assert(near(ridershipAtHour(0),ridershipAtHour(24))&&
        near(ridershipAtHour(-.001),ridershipAtHour(.001),.00001),'no jump at midnight');
 const points=Array.from({length:1440},(_,i)=>ridershipAtHour(i/60));
 assert(near(points.reduce((sum,p)=>sum+p,0)/points.length,1,.00001),'daylong average remains one');
-assert(ridershipAtHour(8)>2.20&&ridershipAtHour(17.5)>2.30,'two rush-hour peaks');
-assert(ridershipAtHour(3)<.46&&ridershipAtHour(12)>.89,'quieter overnight with a useful midday baseline');
-assert(Math.max(...points)<2.65&&Math.min(...points)>.34,'avoid exaggerated peaks or dead stops');
-assert(points.every((n,i)=>near(n,points[(i+1)%points.length],.026)),'commute changes gradually');
-assert(ridershipAt(0)>1 && ridershipAt(0)<1.29,'opening rush is gently eased in');
+const prior=[[0,.49],[3,.39],[5,.57],[6.5,.90],[8,2.38],[9.5,1.21],[11,.95],
+  [14,.99],[16,1.11],[17.5,2.49],[19.25,1.18],[20.75,.86],[22,.65],[24,.49]];
+const oldMean=prior.slice(1).reduce((sum,[h,p],i)=>sum+(h-prior[i][0])*(p+prior[i][1])/2,0)/24;
+for(const [hour,rate] of prior){
+  const before=1.44*rate/oldMean;
+  const ratio=DEMAND_TUNING*ridershipAtHour(hour)/before;
+  assert(near(ratio,hour===8||hour===17.5?2:[6.5,9.5,16,19.25].includes(hour)?1.52:1.4));
+}
+assert(points.every((n,i)=>near(n,points[(i+1)%points.length],.05)),'commute changes gradually');
+assert(ridershipAt(0)>1 && ridershipAt(0)<1.5,'opening rush is gently eased in');
 assert(near(ridershipAt(CITY_DAY),ridershipAtHour(8)),'following cycles use the full profile');
 
 function atHour(hour){

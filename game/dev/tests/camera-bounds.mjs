@@ -71,3 +71,31 @@ for(const [w,h,top,bottom] of [[1440,900,60,90],[390,844,78,132],[320,1200,95,16
     assert(near(moved.x-at.x,36)&&near(moved.y-at.y,24),'pan follows the pointer in screen space');
   }
 }
+
+// Seams bend visibly before the edge of a wide overview. They must not
+// introduce bow-tie polygons (or overlap another shore in the same chart).
+const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+const intersects=(a,b,c,d)=>cross(a,b,c)*cross(a,b,d)<-1e-10&&cross(c,d,a)*cross(c,d,b)<-1e-10;
+for(const c of CITIES){
+  assert(c.chart.right-c.chart.left>=6300&&c.chart.bottom-c.chart.top>=4500);
+  const remote=c.rawWater.filter(poly=>poly.every(([x,y])=>Math.abs(x)<3150&&Math.abs(y)<2250)
+    &&poly.every(([x,y])=>Math.hypot(x,y)>1300));
+  assert(remote.length>=3,c.name+' lacks navigable outer lakes');
+  for(const [axis,seam] of c.waterSeams){
+    if(axis===1&&c.id!==8)continue; // open ocean, not a river bank
+    const points=displayWater(c).flat().filter(p=>(p[axis]-seam)*Math.sign(seam)>100&&
+      (p[axis]-seam)*Math.sign(seam)<5500&&Math.abs(p[1-axis])<2700);
+    assert(points.length>=8,c.name+' extends an unbroken straight shore at overview zoom');
+  }
+  for(const bank of [c.water,displayWater(c),detailedWater(c)]){
+    const edges=bank.flatMap((poly,i)=>poly.map((a,j)=>[a,poly[(j+1)%poly.length],i,j,poly.length]));
+    edges.forEach(([a,b,i,j,len],k)=>{
+      for(let n=k+1;n<edges.length;n++){
+        const [p,q,h,m]=edges[n];
+        if(i===h&&(Math.abs(j-m)<=1||Math.abs(j-m)===len-1))continue;
+        assert(!intersects(a,b,p,q),c.name+' got intersecting shores');
+      }
+    });
+  }
+}
+console.log('PASS 10 expanded navigable charts with curved outer waterways and no shoreline intersections.');

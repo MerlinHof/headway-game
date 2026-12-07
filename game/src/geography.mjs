@@ -1,7 +1,7 @@
 // Each chart starts from a hand-drawn spine and keeps its open water connected
 // to the same edge both in the simulator and in the extended artwork.
-export const LAND_LIMITS={left:-2120,right:2120,top:-1510,bottom:1510};
-export const MAP_REVISION=2;
+export const LAND_LIMITS={left:-3150,right:3150,top:-2250,bottom:2250};
+export const MAP_REVISION=3;
 const river=(spine,widths)=>[
   ...spine.map(([x,y],i)=>[x,y-widths[i]/2]),
   ...spine.map(([x,y],i)=>[x,y+widths[i]/2]).reverse()
@@ -60,7 +60,47 @@ const maps=[
     lake(-613,-673,174,89,.33,1),lake(909,-669,174,102,-.5,4)
   ],[...xseams,yseams[1]]]
 ];
+// Distinct lake systems at the edge of each expanded chart: upland lochs,
+// kettle lakes, oxbows or lagoon pools depending on the sheet.
+const hinterlandLakes=[
+  [[-2440,-1250,328,128,.36],[-2180,-1570,154,79,.24],[2310,1230,300,146,-.38]],
+  [[-2375,-1130,290,152,-.3],[-2250,1310,355,113,.38],[2260,1430,190,103,-.58]],
+  [[-2370,-1180,380,169,.13],[2260,1260,328,113,-.41],[2540,1500,125,81,-.32]],
+  [[-2250,-1380,272,140,-.36],[2280,1380,348,85,.42],[2510,1690,185,69,.41]],
+  [[-2270,-1220,266,108,.58],[2300,1280,380,112,-.43],[2410,-1200,190,74,.68]],
+  [[-2480,-1350,320,184,.24],[1820,-1420,329,139,-.62],[2360,-1720,171,101,-.36]],
+  [[-2400,-1380,385,176,-.79],[-2200,1470,270,99,.34],[2390,1310,284,161,.37]],
+  [[-2370,-1240,335,158,-.48],[2170,-1250,385,112,.25],[2670,1270,180,118,.57]],
+  [[-2080,-1310,293,124,.59],[2250,1140,279,165,-.46],[490,-1690,185,86,-.1]],
+  [[-2300,-1400,349,109,.42],[1900,-1370,251,133,-.48],[2300,-1200,165,84,-.63]]
+];
+// Keep the opening and old center scale unchanged, adding space and more
+// geography toward the outer edges instead of scaling up the same artwork.
+const stretch=(v,inner,oldEnd,newEnd)=>Math.sign(v)*(Math.abs(v)<=inner?
+  Math.abs(v):inner+(Math.abs(v)-inner)*(newEnd-inner)/(oldEnd-inner));
+const longShore=([x,y])=>[stretch(x,1200,2400,3510),stretch(y,980,1760,2530)];
+const rim=([axis,seam,end])=>[axis,Math.sign(seam)*(axis?2250:3150),Math.sign(end)*(axis?2530:3510)];
+// Insets on the outer bank are actual navigable geography. Make tributary
+// mouths part of the parent polygon rather than overlapping polygons, so
+// bridge counts and the dry-land mask see a single continuous body.
+function tributary(poly,i,depth,flow){
+  const [x,y]=poly[i],[ex,ey]=poly[i+1],dx=ex-x,dy=ey-y,L=Math.hypot(dx,dy);
+  const mid=(t,k)=>[x+t*dx+k*dy/L,y+t*dy-k*dx/L];
+  return [...poly.slice(0,i+1),mid(.23,0),mid(.32,depth*.23),mid(.37+flow*.4,depth*.58),
+    mid(.50+flow,depth*.86),mid(.59+flow,depth),mid(.655+flow,depth*.73),
+    mid(.52+flow*.4,depth*.56),mid(.50,depth*.25),mid(.71,0),...poly.slice(i+1)];
+}
+const inletSites=[[0,1,410,.13],[0,1,350,-.08],[1,1,345,.10],[0,1,358,-.10],
+  [1,1,300,.08],[0,1,260,-.06],[0,1,360,.12],[0,1,406,-.10],[0,1,385,.08],[1,1,330,-.07]];
 export function cityGeography(id){
   const [description,water,waterSeams]=maps[id];
-  return {description,water,waterSeams,chart:LAND_LIMITS};
+  const [channel,bank,depth,flow]=inletSites[id];
+  const primary=water.map((p,j)=>{
+    if(!p.some(([x,y])=>Math.abs(x)>=2400||Math.abs(y)>=1760))return p;
+    const widened=p.map(longShore);
+    // Siltgate's north–south river reverses the polygon winding.
+    return j===channel?tributary(widened,bank,id===8?-depth:depth,flow):widened;
+  });
+  const lakes=hinterlandLakes[id].map(([x,y,w,h,angle],i)=>lake(x,y,w,h,angle,id*1.7+i*.51));
+  return {description,water:[...primary,...lakes],waterSeams:waterSeams.map(rim),chart:LAND_LIMITS};
 }

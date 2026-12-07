@@ -1,18 +1,13 @@
-import {MAP_REVISION} from './geography.mjs';
-
 export const SAVE_KEY='headway.save.v2';
-export const SAVE_FORMAT=2;
+export const SAVE_FORMAT=3;
 
-// A run belongs to its geography. Preserve preferences and the profile,
-// but remove incompatible runs from storage before the game can read them.
+// This edition starts fresh. Old runs, scores and unlocks are discarded,
+// never translated into the new maps and balance rules.
 export function readSave(storage){
   try{
     const state=JSON.parse(storage.getItem(SAVE_KEY));
-    if(state?.version!==SAVE_FORMAT)return null;
-    if(state.run&&state.run.mapRevision!==MAP_REVISION){
-      state.run=null;
-      try{storage.setItem(SAVE_KEY,JSON.stringify(state));}catch{}
-    }
-    return state;
-  }catch{return null;}
+    if(state?.version===SAVE_FORMAT)return state;
+    if(state)storage.removeItem(SAVE_KEY);
+  }catch{}
+  return null;
 }

@@ -128,8 +128,8 @@ return {routeTopology, nextStop, direction, connectedRoutes};
 __headwayModules["geography.mjs"] = (() => {
 // Each chart starts from a hand-drawn spine and keeps its open water connected
 // to the same edge both in the simulator and in the extended artwork.
-const LAND_LIMITS={left:-2120,right:2120,top:-1510,bottom:1510};
-const MAP_REVISION=2;
+const LAND_LIMITS={left:-3150,right:3150,top:-2250,bottom:2250};
+const MAP_REVISION=3;
 const river=(spine,widths)=>[
   ...spine.map(([x,y],i)=>[x,y-widths[i]/2]),
   ...spine.map(([x,y],i)=>[x,y+widths[i]/2]).reverse()
@@ -188,9 +188,49 @@ const maps=[
     lake(-613,-673,174,89,.33,1),lake(909,-669,174,102,-.5,4)
   ],[...xseams,yseams[1]]]
 ];
+// Distinct lake systems at the edge of each expanded chart: upland lochs,
+// kettle lakes, oxbows or lagoon pools depending on the sheet.
+const hinterlandLakes=[
+  [[-2440,-1250,328,128,.36],[-2180,-1570,154,79,.24],[2310,1230,300,146,-.38]],
+  [[-2375,-1130,290,152,-.3],[-2250,1310,355,113,.38],[2260,1430,190,103,-.58]],
+  [[-2370,-1180,380,169,.13],[2260,1260,328,113,-.41],[2540,1500,125,81,-.32]],
+  [[-2250,-1380,272,140,-.36],[2280,1380,348,85,.42],[2510,1690,185,69,.41]],
+  [[-2270,-1220,266,108,.58],[2300,1280,380,112,-.43],[2410,-1200,190,74,.68]],
+  [[-2480,-1350,320,184,.24],[1820,-1420,329,139,-.62],[2360,-1720,171,101,-.36]],
+  [[-2400,-1380,385,176,-.79],[-2200,1470,270,99,.34],[2390,1310,284,161,.37]],
+  [[-2370,-1240,335,158,-.48],[2170,-1250,385,112,.25],[2670,1270,180,118,.57]],
+  [[-2080,-1310,293,124,.59],[2250,1140,279,165,-.46],[490,-1690,185,86,-.1]],
+  [[-2300,-1400,349,109,.42],[1900,-1370,251,133,-.48],[2300,-1200,165,84,-.63]]
+];
+// Keep the opening and old center scale unchanged, adding space and more
+// geography toward the outer edges instead of scaling up the same artwork.
+const stretch=(v,inner,oldEnd,newEnd)=>Math.sign(v)*(Math.abs(v)<=inner?
+  Math.abs(v):inner+(Math.abs(v)-inner)*(newEnd-inner)/(oldEnd-inner));
+const longShore=([x,y])=>[stretch(x,1200,2400,3510),stretch(y,980,1760,2530)];
+const rim=([axis,seam,end])=>[axis,Math.sign(seam)*(axis?2250:3150),Math.sign(end)*(axis?2530:3510)];
+// Insets on the outer bank are actual navigable geography. Make tributary
+// mouths part of the parent polygon rather than overlapping polygons, so
+// bridge counts and the dry-land mask see a single continuous body.
+function tributary(poly,i,depth,flow){
+  const [x,y]=poly[i],[ex,ey]=poly[i+1],dx=ex-x,dy=ey-y,L=Math.hypot(dx,dy);
+  const mid=(t,k)=>[x+t*dx+k*dy/L,y+t*dy-k*dx/L];
+  return [...poly.slice(0,i+1),mid(.23,0),mid(.32,depth*.23),mid(.37+flow*.4,depth*.58),
+    mid(.50+flow,depth*.86),mid(.59+flow,depth),mid(.655+flow,depth*.73),
+    mid(.52+flow*.4,depth*.56),mid(.50,depth*.25),mid(.71,0),...poly.slice(i+1)];
+}
+const inletSites=[[0,1,410,.13],[0,1,350,-.08],[1,1,345,.10],[0,1,358,-.10],
+  [1,1,300,.08],[0,1,260,-.06],[0,1,360,.12],[0,1,406,-.10],[0,1,385,.08],[1,1,330,-.07]];
 function cityGeography(id){
   const [description,water,waterSeams]=maps[id];
-  return {description,water,waterSeams,chart:LAND_LIMITS};
+  const [channel,bank,depth,flow]=inletSites[id];
+  const primary=water.map((p,j)=>{
+    if(!p.some(([x,y])=>Math.abs(x)>=2400||Math.abs(y)>=1760))return p;
+    const widened=p.map(longShore);
+    // Siltgate's north–south river reverses the polygon winding.
+    return j===channel?tributary(widened,bank,id===8?-depth:depth,flow):widened;
+  });
+  const lakes=hinterlandLakes[id].map(([x,y,w,h,angle],i)=>lake(x,y,w,h,angle,id*1.7+i*.51));
+  return {description,water:[...primary,...lakes],waterSeams:waterSeams.map(rim),chart:LAND_LIMITS};
 }
 return {cityGeography, LAND_LIMITS, MAP_REVISION};
 })();
@@ -235,8 +275,15 @@ function freshCitySeed(){
 return {openingLayout, freshCitySeed};
 })();
 
+// fleet-limit.mjs
+__headwayModules["fleet-limit.mjs"] = (() => {
+const LOCOS_PER_LINE=5;
+return {LOCOS_PER_LINE};
+})();
+
 // service.mjs
 __headwayModules["service.mjs"] = (() => {
+const {LOCOS_PER_LINE} = __headwayModules["fleet-limit.mjs"];
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 
 function journeyOutcomes(delivered,failed){
@@ -308,15 +355,11 @@ function following(current,others,cruise){
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
   let speed=cruise;
   if(current.active!==false&&leader.active!==false){
-    const count=others.reduce((sum,t)=>sum+Number(t.dir===current.dir&&t.active!==false),0);
-    if(count>1){
-      // A small margin avoids fighting an already healthy gap. A badly
-      // bunched follower must lose enough speed to make up for the leader
-      // spending more time serving busy platforms.
-      const target=current.axis.length/count;
-      const t=clamp(1-frontGap/(.88*target),0,1);
-      speed*=1-.76*t*t*(3-2*t);
-    }
+    // Use the line's fixed capacity, not its changing fleet or direction split.
+    // The target stays advisory; only physical clearance can stop a train.
+    const target=current.axis.length/LOCOS_PER_LINE;
+    const t=clamp(1-frontGap/(.88*target),0,1);
+    speed*=1-.76*t*t*(3-2*t);
   }
   return {space,speed:Math.min(safe,speed),pace:speed,safe};
 }
@@ -402,17 +445,21 @@ __headwayModules["commute.mjs"] = (() => {
 const {cityHour} = __headwayModules["daylight.mjs"];
 // A broad working-day baseline, two staggered travel peaks, and quieter
 // overnight travel. Endpoints match so midnight is not a demand boundary.
-const departures=[
+// The weights preserve the previous shape as a reference: ordinary
+// hours grow 40%, the two rush peaks double, and shoulders blend between.
+const previous=[
   [0,.49],[3,.39],[5,.57],[6.5,.90],[8,2.38],[9.5,1.21],[11,.95],
   [14,.99],[16,1.11],[17.5,2.49],[19.25,1.18],[20.75,.86],[22,.65],[24,.49]
 ];
+const departures=previous.map(([hour,rate])=>[hour,rate*
+  (hour===8||hour===17.5?2:hour===6.5||hour===9.5||hour===16||hour===19.25?1.52:1.4)]);
 const smooth=t=>t*t*(3-2*t);
-// Smoothstep integrates to 1/2, just like linear interpolation. Normalize
-// exactly over a city day so the time profile redistributes trips.
-const mean=departures.slice(1).reduce((sum,[hour,rate],i)=>{
-  const [before,previous]=departures[i];
-  return sum+(hour-before)*(rate+previous)/2;
+// Smoothstep integrates to 1/2, just like linear interpolation.
+const dailyMean=profile=>profile.slice(1).reduce((sum,[hour,rate],i)=>{
+  const [before,prior]=profile[i];
+  return sum+(hour-before)*(rate+prior)/2;
 },0)/24;
+const mean=dailyMean(departures);
 
 function ridershipAtHour(hour){
   const phase=((hour%24)+24)%24;
@@ -431,7 +478,7 @@ function ridershipAt(time,dayLength){
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
 // additional stop from adding a full new neighborhood of demand.
-const DEMAND_TUNING=1.44;
+const DEMAND_TUNING=1.44*mean/dailyMean(previous);
 function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   // A modest size-dependent lift, capped before it can outgrow the fleet.
@@ -500,18 +547,23 @@ const {Heap} = __headwayModules["priority-queue.mjs"];
 const {routeTopology, nextStop, direction, connectedRoutes} = __headwayModules["route-topology.mjs"];
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
+const {LOCOS_PER_LINE: lineCapacity} = __headwayModules["fleet-limit.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape} = __headwayModules["commute.mjs"];
 const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
+const LOCOS_PER_LINE=lineCapacity;
+
+
+
+
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=192;
-const RULES_VERSION=24;
-const LOCOS_PER_LINE=5;
+const RULES_VERSION=25;
 const MAX_LINES=7;
 const BALANCE=Object.freeze({
-  demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
+  demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
   lateWaitWeight:.6, lateWaitDecay:40, boardingWindow:2.6
 });
@@ -648,7 +700,7 @@ function shoreClear(city,p,margin=17){
 const cityRadius=(city,p)=>Math.hypot(p.x/1.17,p.y/(.83*city.spread));
 const stationSpacing=(city,p)=>{
   const t=clamp((cityRadius(city,p)-150)/350,0,1);
-  return mix(66,142,t*t*(3-2*t));
+  return mix(66,110,t*t*(3-2*t));
 };
 function alignStation(city,origin,stations,usable=null){
   const alternatives=[];
@@ -1418,7 +1470,7 @@ class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
     this.s=snapshot??{city,mode,seed,mapRevision:MAP_REVISION,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
-      stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:31,week:0,reward:null,failed:null,
+      stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:BALANCE.firstSpawn,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
       records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0},intermediateMeasured:{count:0,stops:0,seconds:0}}};
     if(snapshot&&(snapshot.mapRevision!==MAP_REVISION||!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
@@ -1468,29 +1520,29 @@ class Network {
   spawnDelay(){
     const base=this.city.spawn*(.76+this.rand()*.63);
     const growth=Math.max(0,this.s.stations.length-25)/12;
-    return base*(this.dayLength/140)*(1+growth*(.28+growth*.045));
+    return base*1.48*(this.dayLength/140)*(1+growth*(.28+growth*.045));
   }
   spawn(){
     const s=this.s,count=s.stations.length;
     if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
-    const extra=growth?Math.min(1880,growth*10+Math.max(0,s.time-800)*.36):0;
-    const reach=178+Math.min(545,s.time*.99)+extra;
+    const extra=growth?Math.min(1150,growth*7+Math.max(0,s.time-1250)*.20):0;
+    const reach=164+Math.min(400,(count-3)*14)+extra;
     const room=clamp((growth-22)/70,0,1);
     // Far suburbs still need more space than the core. At very large sizes,
     // use more of the existing land instead of drifting beyond coast edges.
     const compression=this.city.id===5?.62:this.city.id===9?.53:.44;
     const space=p=>mix(stationSpacing(this.city,p),66,compression*room);
     const spacing=(p,q)=>(space(p)+space(q))*.5;
-    const centralChance=mix(.68,.21,clamp(growth/95,0,1));
+    const centralChance=mix(.72,.26,clamp(growth/95,0,1));
     const {left,right,top,bottom}=LAND_LIMITS;
     const within=p=>p.x>=left+65&&p.x<=right-65&&p.y>=top+65&&p.y<=bottom-65;
     for(let attempt=0;attempt<(growth?170:95);attempt++){
       // Core growth stays active; established networks gradually get more
       // room to develop outside the old suburb ring, at the same core clearance.
       const central=this.rand()<centralChance && attempt<65;
-      const inner=central?0:Math.min(250+growth*2,reach*.72);
+      const inner=central?0:Math.min(205+growth*1.5,reach*.62);
       const outer=central?Math.min(255,reach):reach;
       const radial=this.rand(),direction=this.rand();
       const radius=Math.sqrt(mix(inner*inner,outer*outer,radial));
@@ -2437,7 +2489,12 @@ class Network {
     const s=this.s;
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
-    if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){this.spawn();s.spawnAt+=this.spawnDelay();}
+    if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){
+      // Check route membership (not passenger count or whether a train is
+      // temporarily serving the line). Blocked growth never queues a burst.
+      if(s.stations.length-this.geo.memberships.size>=2)s.spawnAt=s.time+3;
+      else{this.spawn();s.spawnAt=s.time+this.spawnDelay();}
+    }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
     // Integrate rates as the clock advances; don't freeze the peak hour
     // into the next interval. Refresh the market once per simulation second.
@@ -2610,6 +2667,11 @@ function reliefLandforms(city){
       const width=w*(i?.46:.59),height=h*(i?.55:.72);
       return [x+(i?-.12:.12)*w,y-h*.09,width,height];
     })];
+  // Distant hills follow each atlas belt but sit off its axis. Keep the
+  // open coastal side clear, and avoid copying the same crest profile.
+  const [a,b]=atlasBelts[city];
+  relief.push([a[0]*2.05,a[1]*1.66,430+city%3*70,172+city%4*36],
+    [b[0]*2.08,b[1]*(city===5||city===9?-1.28:1.75),296+city%4*52,142+city%5*24]);
   return relief.map(([x,y,rx,ry],k)=>({center:[x,y], reach:Math.max(rx,ry), rings:Array.from({length:8},(_,level)=>{
     const scale=1-level*.104;
     return Array.from({length:64},(_,i)=>{
@@ -2816,7 +2878,16 @@ const atlasBelts=[
   [[-1330,-180,1120,626,-.79,'forest'],[790,670,1240,430,-.16,'fields'],[1140,-620,837,426,.36,'heath']],
   [[-1280,-660,1360,485,.12,'forest'],[1030,-570,1080,655,-.48,'fields'],[-750,735,985,295,.32,'heath']]
 ];
-function atlasBackdrop(city){return atlasBelts[city];}
+const atlasCache=new Map();
+function atlasBackdrop(city){
+  if(atlasCache.has(city))return atlasCache.get(city);
+  const local=atlasBelts[city],outer=local.map(([x,y,w,h,angle,type],i)=>{
+    const stretch=1.94+(city+i)%4*.17,high=(city===5||city===9)&&y>0?-1:1;
+    return [x*stretch+(i===2?124:0),y*1.83*high,w*(1.46+(city+i)%3*.22),h*1.48,
+      angle+(i===2?.18:-.14),type];
+  });
+  const scene=[...local,...outer];atlasCache.set(city,scene);return scene;
+}
 const smooth=t=>t*t*(3-2*t);
 function regionalField(city,x,y,scale,salt){
   const u=x/scale,v=y/scale,i=Math.floor(u),j=Math.floor(v),a=smooth(u-i),b=smooth(v-j);
@@ -2897,16 +2968,18 @@ return {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTile
 
 // camera.mjs
 __headwayModules["camera.mjs"] = (() => {
+const {LAND_LIMITS} = __headwayModules["geography.mjs"];
 // The camera center stays near the city, but its viewport may show the
 // surrounding land and water. This is separate from buildable geography.
-const regular={left:-2120,right:2120,top:-1510,bottom:1510};
+
+const regular=LAND_LIMITS;
 const WATER_EXTENT=131072;
 function chartBounds(city){
   return city?.chart??regular;
 }
 function cameraZoomMin(width,height){
   // Numerical/readability floor, not a crop to the authored map boundaries.
-  return Math.max(.06,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
+  return Math.max(Math.min(.06,(width-48)/(regular.right-regular.left)),width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
 }
 // Reserve a little space around the symbols and fit to the limiting axis.
 // The zoom-out stop always leaves 50% more room than fit, at every aspect ratio.
@@ -2937,13 +3010,13 @@ function detailedWater(city){
   const banks=displayWater(city);
   const results=banks.map((poly,bank)=>poly.flatMap((p,i)=>{
     const q=poly[(i+1)%poly.length], dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
-    if(length<44||p.some(x=>Math.abs(x)>1100)||q.some(x=>Math.abs(x)>1100)||
-       (Math.abs(dy)<1&&Math.min(p[1],q[1])>580))return [p];
+    if(length<44||length>2400||p.some(x=>Math.abs(x)>21000)||q.some(x=>Math.abs(x)>21000))return [p];
     // Broad, eased shoreline indentations instead of tiny perpendicular
     // quays. Zero displacement and slope at the ends avoid sawtooth banks.
     const variant=(i*17+bank*11+city.id*7)%13;
-    const start=length*.18, width=Math.min(length*.64,130);
-    const depth=(variant%4===0?-1:1)*Math.min(width*.12,5+variant*.65);
+    const outside=Math.hypot(...p)>1500&&Math.hypot(...q)>1500;
+    const start=length*.14,width=Math.min(length*.65,outside?550:145);
+    const depth=(variant%4===0?-1:1)*Math.min(width*.085,outside?Math.min(city.id===1||city.id===9?10:29,12+variant*2):5+variant*.65);
     const out=[p];
     for(let k=0;k<=10;k++){
       const t=k/10,d=start+width*t,h=depth*Math.sin(Math.PI*t)**2;
@@ -2959,21 +3032,53 @@ function displayWater(city){
   if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
   const sides=city.waterSeams??[];
   const polys=city.water.map(poly=>poly.flatMap((p,i)=>{
-    const q=poly[(i+1)%poly.length], cuts=[0];
+    const q=poly[(i+1)%poly.length], cuts=[0,1];
     for(const [axis,seam] of sides){
       const t=(seam-p[axis])/(q[axis]-p[axis]);
       if(t>0&&t<1)cuts.push(t);
     }
-    // Preserve all bank segments inside the chart unchanged. Extend only
-    // the outermost tails; permit calculations still use city.water.
-    return cuts.sort((a,b)=>a-b).map(t=>{
-      const point=p.map((v,axis)=>v+t*(q[axis]-v));
+    const parts=cuts.sort((a,b)=>a-b).map(t=>p.map((v,axis)=>v+t*(q[axis]-v)));
+    const extend=point=>{
+      const result=[...point];
       for(const [axis,seam,oldEnd] of sides){
+        // Keep real shore geometry close to the chart; only the terminal
+        // cross-section goes to the horizon. Spread far reaches along their
+        // outgoing direction while leaving the first seam exactly unchanged.
         const fraction=(point[axis]-seam)/(oldEnd-seam);
-        if(fraction>1e-10)point[axis]=seam+fraction*(Math.sign(oldEnd)*WATER_EXTENT-seam);
+        if(fraction>1e-10){
+          const t=Math.min(1,fraction);
+          result[axis]=seam+(Math.sign(oldEnd)*WATER_EXTENT-seam)*(t);
+        }
       }
-      return point;
+      return result;
+    };
+    return parts.slice(0,-1).flatMap((a,k)=>{
+      const b=parts[k+1],u=extend(a),v=extend(b),out=[u];
+      const side=sides.find(([axis,seam])=>Math.min(u[axis]*Math.sign(seam),v[axis]*Math.sign(seam))>=Math.abs(seam)-.01
+        &&Math.abs(u[axis]-v[axis])>220&&Math.max(Math.abs(u[1-axis]),Math.abs(v[1-axis]))<3400);
+      if(!side)return out;
+      const [axis,seam]=side,sign=Math.sign(seam);
+      // All nearby channels on the same side share the same eased drift:
+      // each pair of banks remains parallel in the far reach and separate
+      // channels cannot cross just because they continue off the chart.
+      for(const d of [220,480,810,1220,1750,2500,3500,5100,7400,10800,15200,21900]){
+        const position=seam+sign*d,t=(position-u[axis])/(v[axis]-u[axis]);
+        if(t<=0||t>=1)continue;
+        out.push(u.map((x,j)=>j===axis?position:x+(v[j]-x)*t));
+      }
+      out.splice(1,out.length-1,...out.slice(1).sort((a,b)=>(a[axis]-b[axis])*Math.sign(v[axis]-u[axis])));
+      return out;
     });
+  })).map(poly=>poly.map(p=>{
+    const result=[...p];
+    for(const [axis,seam] of sides){
+      const d=(p[axis]-seam)*Math.sign(seam);
+      if(d<1e-8||Math.abs(p[1-axis])>3400)continue;
+      const phase=city.id*.91+(seam<0?1.39:0)+(axis?1.25:0);
+      const envelope=(1-Math.exp(-d/1200))*Math.max(0,1-d/21900);
+      result[1-axis]+=envelope*(510*Math.sin(d/1730+phase)+275*Math.sin(d/755+phase*.6));
+    }
+    return result;
   }));
   waterDisplayCache.set(city.water,polys);return polys;
 }
@@ -3577,7 +3682,7 @@ class MapView {
         const wash=ctx.createRadialGradient(0,0,0,0,0,1);
         wash.addColorStop(0,color);wash.addColorStop(.38,color);
         wash.addColorStop(1,color+'00');
-        ctx.globalAlpha=type==='forest'?.17:.125;ctx.fillStyle=wash;ctx.fillRect(-1,-1,2,2);
+        ctx.globalAlpha=Math.hypot(x,y)>1500?(type==='forest'?.28:.23):(type==='forest'?.17:.125);ctx.fillStyle=wash;ctx.fillRect(-1,-1,2,2);
         ctx.restore();
       }
       ctx.save();ctx.clip(this.landscapeMask,'evenodd');
@@ -3645,6 +3750,7 @@ class MapView {
       // Shadow falls inside each hill silhouette; the gradient fades before
       // the outer edge, so land-use patches never get a hard cast-shadow rim.
       for(const {center:[x,y],reach,paths} of this.reliefPaths){
+        if(x+reach*1.3<left||x-reach*1.3>left+w/z||y+reach*1.3<top||y-reach*1.3>top+h/z)continue;
         const [dx,dy]=sunlight;
         const shade=ctx.createLinearGradient(x-reach*dx,y-reach*dy,x+reach*dx,y+reach*dy);
         shade.addColorStop(0,'rgba(226,224,177,0)');
@@ -4277,7 +4383,7 @@ const EN={
   ended:'Service ended',retry:'Run again',freeplay:'Continue in Endless',export:'Export network map',journeys:'Journeys completed',routes:'Routes',stock:'Infrastructure',
   Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
   abandoned:'Left the queue',best:'Best',day:'Day',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
-  confirmReplace:'Replace the current saved service?',noCross:'No crossing permits available',noSlots:'No route slots available',
+  confirmReplace:'Replace your saved service?',replaceDescription:'Starting a new service replaces your current city. Your records and unlocks stay.',replaceCancel:'Keep current service',replaceStart:'Start new service',noCross:'No crossing permits available',noSlots:'No route slots available',
   selfCross:'This line would cross itself. Try a different stop order.',
   chooseStop:'Choose a different stop',permanent:'Established track is permanent in Extreme',tryDrop:'Drop the item on a compatible target.',
   lineFull:'A line can hold at most five locomotives.',
@@ -4314,7 +4420,7 @@ const DE={
   ended:'Betrieb beendet',retry:'Erneut spielen',freeplay:'Endlos weiterspielen',export:'Netzplan exportieren',journeys:'Abgeschlossene Fahrten',routes:'Linien',stock:'Infrastruktur',
   Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
   abandoned:'Warteschlange verlassen',best:'Rekord',day:'Tag',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
-  confirmReplace:'Den aktuellen Spielstand ersetzen?',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
+  confirmReplace:'Aktuellen Spielstand ersetzen?',replaceDescription:'Ein neuer Betrieb ersetzt deine aktuelle Stadt. Deine Rekorde und Freischaltungen bleiben erhalten.',replaceCancel:'Spielstand behalten',replaceStart:'Neuen Betrieb starten',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
   selfCross:'Diese Linie würde sich selbst kreuzen. Versuche eine andere Reihenfolge der Haltestellen.',
   chooseStop:'Wähle eine andere Station',permanent:'Bestehende Gleise sind im Extremmodus dauerhaft',tryDrop:'Wähle ein geeignetes Ziel.',
   lineFull:'Pro Linie sind höchstens fünf Loks möglich.',
@@ -4394,22 +4500,18 @@ return {departureDrag, routePress, draftPlan};
 
 // save.mjs
 __headwayModules["save.mjs"] = (() => {
-const {MAP_REVISION} = __headwayModules["geography.mjs"];
 const SAVE_KEY='headway.save.v2';
-const SAVE_FORMAT=2;
+const SAVE_FORMAT=3;
 
-// A run belongs to its geography. Preserve preferences and the profile,
-// but remove incompatible runs from storage before the game can read them.
+// This edition starts fresh. Old runs, scores and unlocks are discarded,
+// never translated into the new maps and balance rules.
 function readSave(storage){
   try{
     const state=JSON.parse(storage.getItem(SAVE_KEY));
-    if(state?.version!==SAVE_FORMAT)return null;
-    if(state.run&&state.run.mapRevision!==MAP_REVISION){
-      state.run=null;
-      try{storage.setItem(SAVE_KEY,JSON.stringify(state));}catch{}
-    }
-    return state;
-  }catch{return null;}
+    if(state?.version===SAVE_FORMAT)return state;
+    if(state)storage.removeItem(SAVE_KEY);
+  }catch{}
+  return null;
 }
 return {SAVE_KEY, SAVE_FORMAT, readSave};
 })();
@@ -4607,8 +4709,24 @@ function renderAtlas(){
   previewView.frame(atlasPreview,0,false,'preview',true);
   previewView.draw(atlasPreview,1,{noQueues:true});
 }
+const replacementDialog=$('replace-service');
+let pendingReplacement=null;
+replacementDialog.addEventListener('close',()=>{
+  const options=pendingReplacement;pendingReplacement=null;
+  if(options&&replacementDialog.returnValue==='replace'){
+    progress();
+    begin(...options);
+  }else if(screen==='atlas')$('start').focus({preventScroll:true});
+});
 function begin(city,mode,replace=true,seed=null,challenge=null,challengeRules=RULES_VERSION){
-  if(replace&&game&&game.s.failed===null&&game.s.routes.length&&!confirm(strings.confirmReplace))return;
+  if(replace&&game&&game.s.failed===null){
+    if(replacementDialog.open)return;
+    pendingReplacement=[city,mode,false,seed,challenge,challengeRules];
+    $('replace-current').textContent=game.city.name+' · '+strings[game.s.mode];
+    replacementDialog.returnValue='cancel';
+    replacementDialog.showModal();
+    return;
+  }
   clearTimeout(transitionTimer);
   const scenario=mode==='Daily'?(seed===null?dailyScenario():{city,day:challenge,seed}):null;
   game=new Network(scenario?.city??city,mode,scenario?.seed??seed??freshCitySeed(),null,
@@ -5359,6 +5477,7 @@ $('audio-test')?.addEventListener('click',async()=>{
   say(await sound.test()?'audioPlaying':'audioBlocked');
 });
 document.addEventListener('keydown',event=>{
+  if(replacementDialog.open)return; // Escape and focus belong to the modal.
   sound.activate();
   if(event.key==='Escape'){
     if(gesture||armed){cancelDrag();return;}

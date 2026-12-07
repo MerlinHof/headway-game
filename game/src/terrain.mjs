@@ -29,6 +29,11 @@ export function reliefLandforms(city){
       const width=w*(i?.46:.59),height=h*(i?.55:.72);
       return [x+(i?-.12:.12)*w,y-h*.09,width,height];
     })];
+  // Distant hills follow each atlas belt but sit off its axis. Keep the
+  // open coastal side clear, and avoid copying the same crest profile.
+  const [a,b]=atlasBelts[city];
+  relief.push([a[0]*2.05,a[1]*1.66,430+city%3*70,172+city%4*36],
+    [b[0]*2.08,b[1]*(city===5||city===9?-1.28:1.75),296+city%4*52,142+city%5*24]);
   return relief.map(([x,y,rx,ry],k)=>({center:[x,y], reach:Math.max(rx,ry), rings:Array.from({length:8},(_,level)=>{
     const scale=1-level*.104;
     return Array.from({length:64},(_,i)=>{
@@ -235,7 +240,16 @@ const atlasBelts=[
   [[-1330,-180,1120,626,-.79,'forest'],[790,670,1240,430,-.16,'fields'],[1140,-620,837,426,.36,'heath']],
   [[-1280,-660,1360,485,.12,'forest'],[1030,-570,1080,655,-.48,'fields'],[-750,735,985,295,.32,'heath']]
 ];
-export function atlasBackdrop(city){return atlasBelts[city];}
+const atlasCache=new Map();
+export function atlasBackdrop(city){
+  if(atlasCache.has(city))return atlasCache.get(city);
+  const local=atlasBelts[city],outer=local.map(([x,y,w,h,angle,type],i)=>{
+    const stretch=1.94+(city+i)%4*.17,high=(city===5||city===9)&&y>0?-1:1;
+    return [x*stretch+(i===2?124:0),y*1.83*high,w*(1.46+(city+i)%3*.22),h*1.48,
+      angle+(i===2?.18:-.14),type];
+  });
+  const scene=[...local,...outer];atlasCache.set(city,scene);return scene;
+}
 const smooth=t=>t*t*(3-2*t);
 function regionalField(city,x,y,scale,salt){
   const u=x/scale,v=y/scale,i=Math.floor(u),j=Math.floor(v),a=smooth(u-i),b=smooth(v-j);

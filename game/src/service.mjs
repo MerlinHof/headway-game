@@ -1,3 +1,5 @@
+import {LOCOS_PER_LINE} from './fleet-limit.mjs';
+
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 
 export function journeyOutcomes(delivered,failed){
@@ -69,15 +71,11 @@ export function following(current,others,cruise){
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
   let speed=cruise;
   if(current.active!==false&&leader.active!==false){
-    const count=others.reduce((sum,t)=>sum+Number(t.dir===current.dir&&t.active!==false),0);
-    if(count>1){
-      // A small margin avoids fighting an already healthy gap. A badly
-      // bunched follower must lose enough speed to make up for the leader
-      // spending more time serving busy platforms.
-      const target=current.axis.length/count;
-      const t=clamp(1-frontGap/(.88*target),0,1);
-      speed*=1-.76*t*t*(3-2*t);
-    }
+    // Use the line's fixed capacity, not its changing fleet or direction split.
+    // The target stays advisory; only physical clearance can stop a train.
+    const target=current.axis.length/LOCOS_PER_LINE;
+    const t=clamp(1-frontGap/(.88*target),0,1);
+    speed*=1-.76*t*t*(3-2*t);
   }
   return {space,speed:Math.min(safe,speed),pace:speed,safe};
 }

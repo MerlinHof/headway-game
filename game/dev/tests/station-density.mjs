@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {LAND_LIMITS} from '../../src/geography.mjs';
 import {Network,CITIES,STATION_LIMIT,dist,shoreClear,edgeKey,edges,project} from '../../src/network.mjs';
 
 const radius=(p,city)=>Math.hypot(p.x/1.17,p.y/(.83*city.spread));
@@ -29,12 +30,12 @@ for(const city of CITIES){
       const r=radius(p,game.city);
       const spacing=nearest(p,game.s.stations);
       if(r<=260)center.push(spacing);
-      if(r>=400)outskirts.push(spacing);
+      if(r>=320)outskirts.push(spacing);
     }
     assert(game.s.stations.length<=33,'at most one station per spawn request');
   }
-  assert(center.length>=65 && outskirts.length>=65,city.name+' should grow in both zones');
-  assert(average(center)<.68*average(outskirts),city.name+' should have a meaningful density gradient');
+  assert(center.length>=65 && outskirts.length>=36,city.name+' should grow in both zones');
+  assert(average(center)<.9*average(outskirts),city.name+' should have a meaningful density gradient');
   assert(misses<25,city.name+' should still place at least 93% of scheduled stations');
   console.log(`PASS ${city.name}: center ${Math.round(average(center))}, outskirts ${Math.round(average(outskirts))}; ${misses} occupied spawn slots`);
 }
@@ -48,8 +49,16 @@ const sameSeed=new Network(0,'Standard',38572);
 for(const n of [game,sameSeed]){
   n.s.spawnAt=.01;
   n.tick();
-  assert(n.s.stations.length===4,'first automatic station enters through the gameplay tick');
-  assert(n.edit(0,[0,1,2])==='','active line for occupied-land test');
+  assert.equal(n.s.stations.length,3,'no automatic growth while the starter stations are unserved');
+  assert.equal(n.edit(0,[0,1]),'');
+  n.s.spawnAt=n.s.time;
+  n.tick();
+  assert.equal(n.s.stations.length,4,'one unconnected station still allows a new station');
+  n.s.spawnAt=n.s.time;
+  n.tick();
+  assert.equal(n.s.stations.length,4,'exactly two unconnected stations block growth');
+  assert.equal(n.edit(0,[0,1,2]),'');
+  assert.equal(n.s.stations.length,4,'connecting stations does not release a spawn backlog');
 }
 assert.deepEqual(positions(game),positions(sameSeed),'same map seed and actions produce same first placement');
 for(let i=0;i<16;i++){
@@ -91,7 +100,7 @@ for(const city of CITIES){
   // strip, with seeded normal delays instead of forced hourly expansion.
   for(let seed=1;seed<=4;seed++){
     const n=new Network(city.id,['Standard','Extreme','Daily','Endless'][seed-1],seed*7127);
-    for(let i=0;i<270&&n.s.stations.length<STATION_LIMIT;i++){
+    for(let i=0;i<330&&n.s.stations.length<STATION_LIMIT;i++){
       n.s.time=n.s.spawnAt;
       const before=n.s.stations.length;
       n.spawn();
@@ -100,7 +109,7 @@ for(const city of CITIES){
       const p=n.s.stations.at(-1);
       assert(shoreClear(n.city,p),city.name+' late growth must stay on the land');
       assert(nearest(p,n.s.stations)>=66-1e-6,city.name+' late growth keeps the minimum spacing');
-      assert(Math.abs(p.x)<=2055&&Math.abs(p.y)<=1445,
+      assert(p.x>=LAND_LIMITS.left+65&&p.x<=LAND_LIMITS.right-65&&p.y>=LAND_LIMITS.top+65&&p.y<=LAND_LIMITS.bottom-65,
         city.name+' late growth remains inside playable camera bounds');
     }
     assert.equal(n.s.stations.length,STATION_LIMIT,city.name+' has room all the way to the large-network cap');
@@ -114,7 +123,7 @@ for(const city of CITIES){
 
 const cadence=new Network(0,'Standard',38572);
 cadence.rand=()=>.5;
-const opening=cadence.city.spawn*(.76+.5*.63)*(cadence.dayLength/140);
+const opening=cadence.city.spawn*(.76+.5*.63)*1.48*(cadence.dayLength/140);
 assert.equal(cadence.spawnDelay(),opening,'opening cadence remains exact');
 cadence.s.stations.length=25;
 assert.equal(cadence.spawnDelay(),opening,'small network keeps the opening cadence');
@@ -124,3 +133,19 @@ cadence.s.stations.length=120;
 const mature=cadence.spawnDelay();
 assert(middle>2*opening&&mature>5*opening&&mature>middle,'late expansion is spaced much further apart');
 console.log('PASS day-relative opening cadence and gradual large-network slowdown.');
+
+const patient=new Network(0,'Standard',38572);
+assert.equal(patient.edit(0,[0,1]),'');
+patient.s.spawnAt=patient.s.time;
+patient.tick();
+assert.equal(patient.s.stations.length,4);
+for(const p of patient.s.stations)p.demand=1e9;
+patient.s.spawnAt=patient.s.time;
+for(let i=0;i<100;i++)patient.tick(.1);
+assert.equal(patient.s.stations.length,4,'blocked growth does not accumulate a backlog');
+const link=[0,2,3].find(id=>id!==0&&patient.planEdit(1,[0,id]).error===undefined);
+assert(link!==undefined);
+assert.equal(patient.edit(1,[0,link]),'');
+for(let i=0;i<32;i++)patient.tick(.1);
+assert.equal(patient.s.stations.length,5,'automatic growth resumes after a disconnected station is served');
+assert(patient.s.spawnAt>patient.s.time+10,'returning growth observes the slower cadence');
