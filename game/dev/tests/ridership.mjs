@@ -16,7 +16,7 @@ const oldMean=prior.slice(1).reduce((sum,[h,p],i)=>sum+(h-prior[i][0])*(p+prior[
 for(const [hour,rate] of prior){
   const before=1.44*rate/oldMean;
   const ratio=DEMAND_TUNING*ridershipAtHour(hour)/before;
-  assert(near(ratio,hour===8||hour===17.5?2:[6.5,9.5,16,19.25].includes(hour)?1.52:1.4));
+  assert(near(ratio,hour===8||hour===17.5?1.8:[6.5,9.5,16,19.25].includes(hour)?1.52:1.4));
 }
 assert(points.every((n,i)=>near(n,points[(i+1)%points.length],.05)),'commute changes gradually');
 assert(ridershipAt(0)>1 && ridershipAt(0)<1.5,'opening rush is gently eased in');

@@ -68,7 +68,7 @@ const tight={length:90,loop:true};
 const tightFleet=[unit(1,0,1,0,tight),unit(2,30,1,0,tight),unit(3,60,1,0,tight)];
 assert(tightFleet.every(unit=>following(unit,tightFleet,cruise).speed>0),
   'a loop that is too short for the ordinary tail clearance does not deadlock at a standstill');
-console.log('PASS directional headway, mild speed correction, full consist clearance and loop seams.');
+console.log('PASS fixed-target headway, smooth speed correction, full consist clearance and loop seams.');
 
 // A busy leader loses a quarter of its time to station dwell. Compare the
 // spacing controller against Build 36 at the same initial gap and demand.
@@ -93,3 +93,13 @@ function busyLeader(legacy){
 }
 assert(busyLeader(false)>busyLeader(true)+100,'stronger progressive braking rebuilds spacing through repeated busy stops');
 assert(busyLeader(false)>250,'busy-stop spacing improves from an initial 180-unit gap');
+
+// An outbound train just short of the terminal and the return train
+// just beyond it are adjacent in service, but never collide head-on.
+for(const [dir,front,leaderFront] of [[1,1750,1740],[-1,50,60]]){
+  const first=unit(11,front,dir,cruise), returning=unit(12,leaderFront,-dir,cruise);
+  const control=following(first,[first,returning],cruise);
+  assert(control.pace<cruise,'the approaching follower accounts for a train that just reversed');
+  assert.equal(control.space,Infinity,'no physical limit on opposing movements');
+  assert.equal(following(returning,[first,returning],cruise).pace,cruise,'the departing leader does not also yield');
+}

@@ -64,17 +64,28 @@ function leaderAhead(current,others){
 export function following(current,others,cruise){
   if(!current)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
-  if(!leader)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
-  const buffer=physicalBuffer(current,others);
-  const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
-  const aheadVelocity=Math.max(0,leader.velocity??0);
+  const {axis}=current;
+  const buffer=leader?physicalBuffer(current,others):0;
+  const space=leader?Math.max(0,Math.min(bodyGap-buffer,frontGap-1)):Infinity;
+  const aheadVelocity=Math.max(0,leader?.velocity??0);
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
   let speed=cruise;
-  if(current.active!==false&&leader.active!==false){
-    // Use the line's fixed capacity, not its changing fleet or direction split.
-    // The target stays advisory; only physical clearance can stop a train.
-    const target=current.axis.length/LOCOS_PER_LINE;
-    const t=clamp(1-frontGap/(.88*target),0,1);
+  if(current.active!==false){
+    // On a shuttle, measure service progress on the out-and-back cycle.
+    // An oncoming train can be just ahead in the cycle after reversing,
+    // but it never becomes a physical obstacle in the opposite direction.
+    const phase=t=>t.dir===1?t.front:2*axis.length-t.front;
+    let gap=Infinity;
+    for(const next of others){
+      if(next.id===current.id||next.active===false)continue;
+      if(axis.loop&&next.dir!==current.dir)continue;
+      const raw=axis.loop?(next.front-current.front)*current.dir:phase(next)-phase(current);
+      const ahead=mod(raw,axis.length*(axis.loop?1:2));
+      if(ahead===0&&next.id>current.id)continue;
+      gap=Math.min(gap,ahead);
+    }
+    const target=axis.length/LOCOS_PER_LINE;
+    const t=clamp(1-gap/(.88*target),0,1);
     speed*=1-.76*t*t*(3-2*t);
   }
   return {space,speed:Math.min(safe,speed),pace:speed,safe};

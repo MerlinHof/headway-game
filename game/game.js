@@ -348,17 +348,28 @@ function leaderAhead(current,others){
 function following(current,others,cruise){
   if(!current)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
-  if(!leader)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
-  const buffer=physicalBuffer(current,others);
-  const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
-  const aheadVelocity=Math.max(0,leader.velocity??0);
+  const {axis}=current;
+  const buffer=leader?physicalBuffer(current,others):0;
+  const space=leader?Math.max(0,Math.min(bodyGap-buffer,frontGap-1)):Infinity;
+  const aheadVelocity=Math.max(0,leader?.velocity??0);
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
   let speed=cruise;
-  if(current.active!==false&&leader.active!==false){
-    // Use the line's fixed capacity, not its changing fleet or direction split.
-    // The target stays advisory; only physical clearance can stop a train.
-    const target=current.axis.length/LOCOS_PER_LINE;
-    const t=clamp(1-frontGap/(.88*target),0,1);
+  if(current.active!==false){
+    // On a shuttle, measure service progress on the out-and-back cycle.
+    // An oncoming train can be just ahead in the cycle after reversing,
+    // but it never becomes a physical obstacle in the opposite direction.
+    const phase=t=>t.dir===1?t.front:2*axis.length-t.front;
+    let gap=Infinity;
+    for(const next of others){
+      if(next.id===current.id||next.active===false)continue;
+      if(axis.loop&&next.dir!==current.dir)continue;
+      const raw=axis.loop?(next.front-current.front)*current.dir:phase(next)-phase(current);
+      const ahead=mod(raw,axis.length*(axis.loop?1:2));
+      if(ahead===0&&next.id>current.id)continue;
+      gap=Math.min(gap,ahead);
+    }
+    const target=axis.length/LOCOS_PER_LINE;
+    const t=clamp(1-gap/(.88*target),0,1);
     speed*=1-.76*t*t*(3-2*t);
   }
   return {space,speed:Math.min(safe,speed),pace:speed,safe};
@@ -446,13 +457,13 @@ const {cityHour} = __headwayModules["daylight.mjs"];
 // A broad working-day baseline, two staggered travel peaks, and quieter
 // overnight travel. Endpoints match so midnight is not a demand boundary.
 // The weights preserve the previous shape as a reference: ordinary
-// hours grow 40%, the two rush peaks double, and shoulders blend between.
+// hours grow 40%, the two rush peaks rise 80%, and shoulders blend between.
 const previous=[
   [0,.49],[3,.39],[5,.57],[6.5,.90],[8,2.38],[9.5,1.21],[11,.95],
   [14,.99],[16,1.11],[17.5,2.49],[19.25,1.18],[20.75,.86],[22,.65],[24,.49]
 ];
 const departures=previous.map(([hour,rate])=>[hour,rate*
-  (hour===8||hour===17.5?2:hour===6.5||hour===9.5||hour===16||hour===19.25?1.52:1.4)]);
+  (hour===8||hour===17.5?1.8:hour===6.5||hour===9.5||hour===16||hour===19.25?1.52:1.4)]);
 const smooth=t=>t*t*(3-2*t);
 // Smoothstep integrates to 1/2, just like linear interpolation.
 const dailyMean=profile=>profile.slice(1).reduce((sum,[hour,rate],i)=>{
@@ -3348,6 +3359,8 @@ class MapView {
     this.bounds=chartBounds(n.city);
     const points=n.s.stations;
     const wide=kind==='home'&&this.w>680;
+    const menu=kind==='home'&&!wide?document.querySelector('.home-content'):null;
+    const menuBottom=menu?.getBoundingClientRect?.().bottom??0;
     const hud=kind==='game'&&document.getElementById('hud');
     const dock=kind==='game'&&document.getElementById('bottom');
     const top=hud?.getBoundingClientRect?.().height??0,bottom=dock?.getBoundingClientRect?.().height??0;
@@ -3361,23 +3374,26 @@ class MapView {
     const bounds=this.fitInputs.bounds,fit=kind==='game'?bounds:null;
     const {x,y}=bounds;
     this.minZoom=fit?.minimum;
-    this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.54,.66]:[.5,.48]);
+    const demoTop=Math.max(0,Math.min(this.h-1,menuBottom+12));
+    const demoHeight=Math.max(1,this.h-demoTop-14);
+    this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.5,(demoTop+demoHeight/2)/this.h]:[.5,.48]);
     if(kind==='game'&&(this.manual||drag)&&!instant){
       this.cam=this.constrain();
       return;
     }
     const maxW=Math.max(410,bounds.spanX+162);
     const maxH=Math.max(235,bounds.spanY+90);
-    const z=fit?.z??clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),
+    const z=fit?.z??clamp(Math.min(this.w*(wide?.52:.94)/maxW,(menu?demoHeight:usable*(kind==='home'?.7:1))/maxH),
       cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
-    const mapping=[n,kind,this.w,this.h,points.length,top,bottom];
+    const mapping=[n,kind,this.w,this.h,points.length,top,bottom,menuBottom];
     const change=!this.mapping||mapping.some((value,i)=>value!==this.mapping[i]);
     if(change||instant||this.wasManual){
       const extents=points.map(p=>this.screen(p));
       const outside=extents.some(p=>p.x<27||p.x>this.w-27||p.y<top+25||p.y>this.h-bottom-29);
       const layoutChanged=change&&mapping.some((value,i)=>i!==4&&value!==this.mapping?.[i]);
       if(kind!=='game'||instant||outside||layoutChanged||!this.target||this.wasManual)
-        this.target=this.constrain({x:fit?.x??x+16,y:fit?.y??y+6,z});
+        this.target=this.constrain({x:fit?.x??x+(menu?0:16),y:fit?.y??y+(menu?0:6),z});
+      if(menu&&layoutChanged)instant=true;
       this.mapping=mapping;this.wasManual=false;
     }
     const factor=instant||this.settings.motion?1:1-Math.exp(-dt*1.65);
@@ -3895,23 +3911,8 @@ class MapView {
         ctx.arc(dot.x,dot.y,dot.radius,0,TAU);ctx.fill();
       }
     }
-    const onboard=[];
-    const stockSize=vehicleScale(z);
-    const liveTrains=n.s.trains.map(t=>{
-      const path=n.trainPath(t);
-      if(!path)return null;
-      const d=mix(t.prev,t.distance,alpha),reverses=n.reversesNext(t),next=n.pathAfter(t);
-      return {t,poses:visualFormation(t,path,d,reverses,next,z)};
-    }).filter(Boolean).sort((a,b)=>a.t.id-b.t.id);
-    if(!this.settings.access&&z>.23)for(const {t,poses} of liveTrains)this.trainShadows(t,poses,stockSize);
-    for(const {t,poses} of liveTrains){
-      this.formation(n,t,poses,palette,land,z,renderDt,onboard);
-      if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32);
-    }
     const flows=n.s.visualFlow.filter(f=>f.start<=n.s.time&&f.end>n.s.time);
     const moving=new Set(flows.map(f=>f.passenger));
-    this.seatPositions=new Map(onboard.map(p=>[p.id,p]));
-    for(const seat of onboard)if(!moving.has(seat.id))glyph(ctx,seat.shape,seat.x,seat.y,seat.radius,seat.color);
     const queued=new Set(),queueEase=this.settings.motion?1:1-Math.exp(-renderDt*22);
     if(!options.noQueues)for(const p of n.s.stations){
       const side=this.queueSide(n,p),r=this.stationRadius(n,p,size);
@@ -3935,6 +3936,21 @@ class MapView {
         ctx.fillText('+'+(p.queue.length-queueVisible),at.x,at.y);
       }
     }
+    const onboard=[];
+    const stockSize=vehicleScale(z);
+    const liveTrains=n.s.trains.map(t=>{
+      const path=n.trainPath(t);
+      if(!path)return null;
+      const d=mix(t.prev,t.distance,alpha),reverses=n.reversesNext(t),next=n.pathAfter(t);
+      return {t,poses:visualFormation(t,path,d,reverses,next,z)};
+    }).filter(Boolean).sort((a,b)=>a.t.id-b.t.id);
+    if(!this.settings.access&&z>.23)for(const {t,poses} of liveTrains)this.trainShadows(t,poses,stockSize);
+    for(const {t,poses} of liveTrains){
+      this.formation(n,t,poses,palette,land,z,renderDt,onboard);
+      if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32);
+    }
+    this.seatPositions=new Map(onboard.map(p=>[p.id,p]));
+    for(const seat of onboard)if(!moving.has(seat.id))glyph(ctx,seat.shape,seat.x,seat.y,seat.radius,seat.color);
     if(!options.noQueues)for(const flow of flows){
       const p=n.s.stations[flow.station],seat=this.seatPositions.get(flow.passenger);
       const into=flow.type==='board';
