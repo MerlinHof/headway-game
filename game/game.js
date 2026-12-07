@@ -52,7 +52,6 @@ function curveSpeedLimit(path,distance,cruise){
 const EXPRESS_SPEED=3.6;
 const EXPRESS_ACCEL=170;
 const EXPRESS_BRAKE=235;
-const EXPRESS_UNLOCKS=Object.freeze([{day:4,stops:18},{day:7,stops:30}].map(Object.freeze));
 function expressCurveLimit(path,distance,base){
   const max=base*EXPRESS_SPEED;
   let cap=max;
@@ -102,7 +101,7 @@ function expressTripTime(path,base){
   }
   speeds.set(base,time);return time;
 }
-return {EXPRESS_UNLOCKS, curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime};
+return {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime};
 })();
 
 // priority-queue.mjs
@@ -916,7 +915,7 @@ return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestinatio
 
 // network.mjs
 __headwayModules["network.mjs"] = (() => {
-const {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, EXPRESS_UNLOCKS, expressCurveLimit, expressTripTime} = __headwayModules["track-speed.mjs"];
+const {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime} = __headwayModules["track-speed.mjs"];
 const {Heap} = __headwayModules["priority-queue.mjs"];
 const {routeTopology, nextStop, direction, connectedRoutes, localHookCost} = __headwayModules["route-topology.mjs"];
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
@@ -936,6 +935,7 @@ const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const RULES_VERSION=25;
 const MAX_LINES=7;
+const MAX_EXPRESS=2;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1953,15 +1953,16 @@ class Network {
       const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.standardFleet()));
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
-    const expressActive=this.s.trains.filter(t=>t.kind==='express').length;
-    this.s.stock.express=clamp(this.s.stock.express??0,0,Math.max(0,EXPRESS_UNLOCKS.length-expressActive));
-    this.s.expressGranted=clamp(Math.max(this.s.expressGranted??0,expressActive+this.s.stock.express),0,EXPRESS_UNLOCKS.length);
+    this.s.stock.express??=0;
+    if(this.s.reward){
+      const choices=this.s.reward.filter(kind=>kind!=='express');
+      this.s.reward=this.expressFleet()<MAX_EXPRESS?[...choices,'express']:choices;
+    }
     if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
        p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
     for(const train of this.s.trains)this.repairTrainMotion(train);
-    this.unlockExpress();
     this.dirty=true;
   }
   repairTrainMotion(train){
@@ -2411,12 +2412,11 @@ class Network {
     return this.s.trains.reduce((count,t)=>count+Number(t!==except&&(t.line===line||t.pending?.line===line)),0)<LOCOS_PER_LINE;
   }
   standardFleet(){return this.s.trains.reduce((sum,t)=>sum+Number(t.kind!=='express'),0);}
-  unlockExpress(){
-    const s=this.s,step=EXPRESS_UNLOCKS[s.expressGranted];
-    if(!step||serviceDay(s.time,this.dayLength)+1<step.day||this.geo.memberships.size<step.stops)return false;
-    s.stock.express++;s.expressGranted++;
-    this.events.push({type:'expressUnlock'});
-    return true;
+  expressFleet(){return this.s.stock.express+this.s.trains.reduce((sum,t)=>sum+Number(t.kind==='express'),0);}
+  dailyRewardOptions(){
+    const pool=['car','cross','hub',...(this.s.stock.lines<MAX_LINES?['lines']:[])];
+    const a=pool.splice(Math.floor(this.rand()*pool.length),1)[0],b=pool[Math.floor(this.rand()*pool.length)];
+    return this.expressFleet()<MAX_EXPRESS?[a,b,'express']:[a,b];
   }
   trainCruise(train){return this.city.speed*(train.kind==='express'?EXPRESS_SPEED:1);}
   legTravelTime(path,train,remaining=path.length){
@@ -3151,7 +3151,6 @@ class Network {
       if(crowded!==wasCrowded)this.dirty=true;
     }
     this.graph();
-    if(s.expressGranted<EXPRESS_UNLOCKS.length)this.unlockExpress();
     const lineTrains=new Map();
     for(const t of s.trains){
       if(!Number.isFinite(t.distance)||!Number.isFinite(t.velocity))this.repairTrainMotion(t);
@@ -3266,13 +3265,11 @@ class Network {
       s.stock[s.grantKind]++;
       s.reliefUntil=s.time+21;this.dirty=true;
       s.spawnAt=Math.max(s.spawnAt,s.time+9);
-      const pool=['car','cross','hub',...(s.stock.lines<MAX_LINES?['lines']:[])];
-      const a=pool.splice(Math.floor(this.rand()*pool.length),1)[0],b=pool[Math.floor(this.rand()*pool.length)];
-      s.reward=[a,b];this.events.push({type:'week'});
+      s.reward=this.dailyRewardOptions();this.events.push({type:'week'});
     }
   }
   reward(kind){
-    if(!this.s.reward?.includes(kind))return false;
+    if(!this.s.reward?.includes(kind)||kind==='express'&&this.expressFleet()>=MAX_EXPRESS)return false;
     this.s.stock[kind]+=kind==='cross'?2:1;
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }
@@ -4976,7 +4973,7 @@ const EN={
   motion:'Reduce motion',language:'Language',resolution:'Render resolution',native:'Native',display:'Display mode',fullscreen:'Toggle fullscreen',tutorial:'Tutorial',reset:'Reset',
   removeRoute:'Remove selected route',placeStation:'Place a station',continue:'Continue',home:'Main menu',back:'Back',upgrade:'Expand service',grant:'Choose another upgrade.',
   ended:'Service ended',retry:'Run again',freeplay:'Continue in Endless',export:'Export network map',journeys:'Journeys completed',routes:'Routes',stock:'Infrastructure',
-  Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',express:'High-speed train',expressUnlocked:'High-speed train unlocked. Drag it from Infrastructure onto a line.',expressDeployed:'Both high-speed trains are in service.',expressGate:'High-speed train: day {day} and {stops} connected stations.',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
+  Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',express:'High-speed train',expressReward:'Choose a high-speed train as your daily reward.',expressDeployed:'Both high-speed trains are in service.',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
   abandoned:'Left the queue',best:'Best',day:'Day',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
   confirmReplace:'Replace your saved service?',replaceDescription:'Starting a new service replaces your current city. Your records and unlocks stay.',replaceCancel:'Keep current service',replaceStart:'Start new service',noCross:'No crossing permits available',noSlots:'No route slots available',
   selfCross:'This line would cross itself. Try a different stop order.',
@@ -5014,7 +5011,7 @@ const DE={
   motion:'Bewegung reduzieren',language:'Sprache',resolution:'Renderauflösung',native:'Nativ',display:'Fenstermodus',fullscreen:'Vollbild umschalten',tutorial:'Einführung',reset:'Zurücksetzen',
   removeRoute:'Ausgewählte Linie entfernen',placeStation:'Station platzieren',continue:'Fortsetzen',home:'Hauptmenü',back:'Zurück',upgrade:'Netz ausbauen',grant:'Wähle eine weitere Erweiterung.',
   ended:'Betrieb beendet',retry:'Erneut spielen',freeplay:'Endlos weiterspielen',export:'Netzplan exportieren',journeys:'Abgeschlossene Fahrten',routes:'Linien',stock:'Infrastruktur',
-  Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',express:'Hochgeschwindigkeitszug',expressUnlocked:'Hochgeschwindigkeitszug freigeschaltet. Ziehe ihn aus der Infrastruktur auf eine Linie.',expressDeployed:'Beide Hochgeschwindigkeitszüge sind im Einsatz.',expressGate:'Hochgeschwindigkeitszug: Tag {day} und {stops} angeschlossene Stationen.',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
+  Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',express:'Hochgeschwindigkeitszug',expressReward:'Wähle einen Hochgeschwindigkeitszug als Tagesbelohnung.',expressDeployed:'Beide Hochgeschwindigkeitszüge sind im Einsatz.',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
   abandoned:'Warteschlange verlassen',best:'Rekord',day:'Tag',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
   confirmReplace:'Aktuellen Spielstand ersetzen?',replaceDescription:'Ein neuer Betrieb ersetzt deine aktuelle Stadt. Deine Rekorde und Freischaltungen bleiben erhalten.',replaceCancel:'Spielstand behalten',replaceStart:'Neuen Betrieb starten',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
   selfCross:'Diese Linie würde sich selbst kreuzen. Versuche eine andere Reihenfolge der Haltestellen.',
@@ -5114,7 +5111,6 @@ return {SAVE_KEY, SAVE_FORMAT, readSave};
 })();
 
 // app.mjs
-const {EXPRESS_UNLOCKS} = __headwayModules["track-speed.mjs"];
 const {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} = __headwayModules["network.mjs"];
 const {MapView, previewLink, lineInk} = __headwayModules["map.mjs"];
 const {cityHour, clockLabel, cityMinutes, serviceDay} = __headwayModules["daylight.mjs"];
@@ -5528,7 +5524,7 @@ function hud(){
   }else $('hint').textContent='';
   const qty={loco:s.stock.loco,express:s.stock.express,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
   const palette=colors(city,document.documentElement.dataset.theme==='light',settings.access);
-  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,s.expressGranted,qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
+  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,game.expressFleet(),qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
   if(key===hudKey)return;
   hudKey=key;
   const routeBar=$('lines');
@@ -5980,9 +5976,7 @@ function cancelDrag(resetPointers=true){
 const isEngineStock=kind=>kind==='loco'||kind==='express';
 function stockTip(kind){
   if(kind==='express'&&!game?.s.stock.express){
-    const step=EXPRESS_UNLOCKS[game?.s.expressGranted??0];
-    if(step)return strings.expressGate.replace('{day}',count(step.day)).replace('{stops}',count(step.stops));
-    return strings.expressDeployed;
+    return game?.expressFleet()>=2?strings.expressDeployed:strings.expressReward;
   }
   return strings.stockTips?.[kind]??strings[kind];
 }
@@ -6209,7 +6203,6 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
-      if(action.type==='expressUnlock'){say(strings.expressUnlocked);uiSound();save();}
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

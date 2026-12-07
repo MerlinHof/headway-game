@@ -1,4 +1,4 @@
-import {curveSpeedLimit,isQuarterTurn,stationCornerLimit,EXPRESS_SPEED,EXPRESS_ACCEL,EXPRESS_BRAKE,EXPRESS_UNLOCKS,expressCurveLimit,expressTripTime} from './track-speed.mjs';
+import {curveSpeedLimit,isQuarterTurn,stationCornerLimit,EXPRESS_SPEED,EXPRESS_ACCEL,EXPRESS_BRAKE,expressCurveLimit,expressTripTime} from './track-speed.mjs';
 import {Heap} from './priority-queue.mjs';
 import {routeTopology,nextStop,direction,connectedRoutes,localHookCost} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
@@ -15,6 +15,7 @@ export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const RULES_VERSION=25;
 export const MAX_LINES=7;
+export const MAX_EXPRESS=2;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1032,15 +1033,16 @@ export class Network {
       const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.standardFleet()));
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
-    const expressActive=this.s.trains.filter(t=>t.kind==='express').length;
-    this.s.stock.express=clamp(this.s.stock.express??0,0,Math.max(0,EXPRESS_UNLOCKS.length-expressActive));
-    this.s.expressGranted=clamp(Math.max(this.s.expressGranted??0,expressActive+this.s.stock.express),0,EXPRESS_UNLOCKS.length);
+    this.s.stock.express??=0;
+    if(this.s.reward){
+      const choices=this.s.reward.filter(kind=>kind!=='express');
+      this.s.reward=this.expressFleet()<MAX_EXPRESS?[...choices,'express']:choices;
+    }
     if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
        p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
     for(const train of this.s.trains)this.repairTrainMotion(train);
-    this.unlockExpress();
     this.dirty=true;
   }
   repairTrainMotion(train){
@@ -1490,12 +1492,11 @@ export class Network {
     return this.s.trains.reduce((count,t)=>count+Number(t!==except&&(t.line===line||t.pending?.line===line)),0)<LOCOS_PER_LINE;
   }
   standardFleet(){return this.s.trains.reduce((sum,t)=>sum+Number(t.kind!=='express'),0);}
-  unlockExpress(){
-    const s=this.s,step=EXPRESS_UNLOCKS[s.expressGranted];
-    if(!step||serviceDay(s.time,this.dayLength)+1<step.day||this.geo.memberships.size<step.stops)return false;
-    s.stock.express++;s.expressGranted++;
-    this.events.push({type:'expressUnlock'});
-    return true;
+  expressFleet(){return this.s.stock.express+this.s.trains.reduce((sum,t)=>sum+Number(t.kind==='express'),0);}
+  dailyRewardOptions(){
+    const pool=['car','cross','hub',...(this.s.stock.lines<MAX_LINES?['lines']:[])];
+    const a=pool.splice(Math.floor(this.rand()*pool.length),1)[0],b=pool[Math.floor(this.rand()*pool.length)];
+    return this.expressFleet()<MAX_EXPRESS?[a,b,'express']:[a,b];
   }
   trainCruise(train){return this.city.speed*(train.kind==='express'?EXPRESS_SPEED:1);}
   legTravelTime(path,train,remaining=path.length){
@@ -2230,7 +2231,6 @@ export class Network {
       if(crowded!==wasCrowded)this.dirty=true;
     }
     this.graph();
-    if(s.expressGranted<EXPRESS_UNLOCKS.length)this.unlockExpress();
     const lineTrains=new Map();
     for(const t of s.trains){
       if(!Number.isFinite(t.distance)||!Number.isFinite(t.velocity))this.repairTrainMotion(t);
@@ -2345,13 +2345,11 @@ export class Network {
       s.stock[s.grantKind]++;
       s.reliefUntil=s.time+21;this.dirty=true;
       s.spawnAt=Math.max(s.spawnAt,s.time+9);
-      const pool=['car','cross','hub',...(s.stock.lines<MAX_LINES?['lines']:[])];
-      const a=pool.splice(Math.floor(this.rand()*pool.length),1)[0],b=pool[Math.floor(this.rand()*pool.length)];
-      s.reward=[a,b];this.events.push({type:'week'});
+      s.reward=this.dailyRewardOptions();this.events.push({type:'week'});
     }
   }
   reward(kind){
-    if(!this.s.reward?.includes(kind))return false;
+    if(!this.s.reward?.includes(kind)||kind==='express'&&this.expressFleet()>=MAX_EXPRESS)return false;
     this.s.stock[kind]+=kind==='cross'?2:1;
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }

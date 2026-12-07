@@ -1,4 +1,3 @@
-import {EXPRESS_UNLOCKS} from './track-speed.mjs';
 import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} from './network.mjs';
 import {MapView,previewLink,lineInk} from './map.mjs';
 import {cityHour,clockLabel,cityMinutes,serviceDay} from './daylight.mjs';
@@ -413,7 +412,7 @@ function hud(){
   }else $('hint').textContent='';
   const qty={loco:s.stock.loco,express:s.stock.express,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
   const palette=colors(city,document.documentElement.dataset.theme==='light',settings.access);
-  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,s.expressGranted,qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
+  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,game.expressFleet(),qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
   if(key===hudKey)return;
   hudKey=key;
   const routeBar=$('lines');
@@ -865,9 +864,7 @@ function cancelDrag(resetPointers=true){
 const isEngineStock=kind=>kind==='loco'||kind==='express';
 function stockTip(kind){
   if(kind==='express'&&!game?.s.stock.express){
-    const step=EXPRESS_UNLOCKS[game?.s.expressGranted??0];
-    if(step)return strings.expressGate.replace('{day}',count(step.day)).replace('{stops}',count(step.stops));
-    return strings.expressDeployed;
+    return game?.expressFleet()>=2?strings.expressDeployed:strings.expressReward;
   }
   return strings.stockTips?.[kind]??strings[kind];
 }
@@ -1094,7 +1091,6 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
-      if(action.type==='expressUnlock'){say(strings.expressUnlocked);uiSound();save();}
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

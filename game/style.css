@@ -119,8 +119,8 @@ select {border:1px solid var(--rule);background:var(--surface);padding:5px;borde
 .overlay p {color:var(--muted)}
 
 .eyebrow {display:block;margin:0 0 8px}
-#rewards {display:flex;justify-content:center;gap:12px;margin:28px 0}
-#rewards button {display:grid;min-width:142px;min-height:105px;place-items:center;align-content:center;gap:10px;padding:13px;border:1px solid var(--rule);border-radius:7px}
+#rewards {display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:28px 0}
+#rewards button {display:grid;width:clamp(120px,24vw,160px);min-height:105px;place-items:center;align-content:center;gap:10px;padding:13px;border:1px solid var(--rule);border-radius:7px;text-align:center}
 #rewards button:hover {border-color:var(--accent);background:var(--surface)}
 #rewards svg {width:35px;height:35px}
 #final-score {display:block;font-size:clamp(68px,13vw,136px);font-weight:630;line-height:1.04;color:var(--accent);letter-spacing:-.055em}

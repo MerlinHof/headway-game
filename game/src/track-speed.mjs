@@ -45,7 +45,6 @@ export function curveSpeedLimit(path,distance,cruise){
 export const EXPRESS_SPEED=3.6;
 export const EXPRESS_ACCEL=170;
 export const EXPRESS_BRAKE=235;
-export const EXPRESS_UNLOCKS=Object.freeze([{day:4,stops:18},{day:7,stops:30}].map(Object.freeze));
 export function expressCurveLimit(path,distance,base){
   const max=base*EXPRESS_SPEED;
   let cap=max;
