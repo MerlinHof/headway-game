@@ -10,10 +10,10 @@ assert(near(ridershipAtHour(0),ridershipAtHour(24))&&
        near(ridershipAtHour(-.001),ridershipAtHour(.001),.00001),'no jump at midnight');
 const points=Array.from({length:1440},(_,i)=>ridershipAtHour(i/60));
 assert(near(points.reduce((sum,p)=>sum+p,0)/points.length,1,.00001),'daylong average remains one');
-assert(ridershipAtHour(8)>1.30&&ridershipAtHour(17.5)>1.33,'two rush-hour peaks');
-assert(ridershipAtHour(3)<.60&&ridershipAtHour(12)>1,'quieter overnight with a useful midday baseline');
-assert(Math.max(...points)<1.45&&Math.min(...points)>.53,'avoid exaggerated peaks or dead stops');
-assert(points.every((n,i)=>near(n,points[(i+1)%points.length],.009)),'commute changes gradually');
+assert(ridershipAtHour(8)>1.69&&ridershipAtHour(17.5)>1.75,'two rush-hour peaks');
+assert(ridershipAtHour(3)<.46&&ridershipAtHour(12)>1,'quieter overnight with a useful midday baseline');
+assert(Math.max(...points)<1.9&&Math.min(...points)>.4,'avoid exaggerated peaks or dead stops');
+assert(points.every((n,i)=>near(n,points[(i+1)%points.length],.018)),'commute changes gradually');
 assert(ridershipAt(0)>1 && ridershipAt(0)<1.14,'opening rush is gently eased in');
 assert(near(ridershipAt(CITY_DAY),ridershipAtHour(8)),'following cycles use the full profile');
 

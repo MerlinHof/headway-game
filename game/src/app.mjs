@@ -868,7 +868,7 @@ $('cancel-train-move').onclick=()=>{
 };
 const picker=document.createElement('select');
 picker.id='shape-picker';picker.hidden=true;picker.setAttribute('aria-label','Station shape');
-for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⬡','☾'].entries()){
+for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⛨','☾'].entries()){
   const option=document.createElement('option');option.value=i;option.textContent=mark;picker.append(option);
 }
 picker.onchange=()=>{shapePick=Number(picker.value);};

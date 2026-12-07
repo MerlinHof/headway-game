@@ -3,8 +3,8 @@ import {cityHour} from './daylight.mjs';
 // A broad working-day baseline, two staggered travel peaks, and quieter
 // overnight travel. Endpoints match so midnight is not a demand boundary.
 const departures=[
-  [0,.62],[3,.56],[5,.73],[6.5,1.02],[8,1.33],[9.5,1.18],[11,1.04],
-  [14,1.07],[16,1.19],[17.5,1.36],[19.25,1.17],[20.75,.96],[22,.81],[24,.62]
+  [0,.54],[3,.43],[5,.64],[6.5,1.04],[8,1.77],[9.5,1.26],[11,1.04],
+  [14,1.07],[16,1.19],[17.5,1.83],[19.25,1.25],[20.75,.96],[22,.74],[24,.54]
 ];
 const smooth=t=>t*t*(3-2*t);
 // Smoothstep integrates to 1/2, just like linear interpolation. Normalize
@@ -24,14 +24,14 @@ export function ridershipAtHour(hour){
 
 export function ridershipAt(time,dayLength){
   // Let the first trains get moving before applying the full rush pattern.
-  const emphasis=.36+.64*smooth(Math.max(0,Math.min(1,time/65)));
+  const emphasis=.18+.82*smooth(Math.max(0,Math.min(1,time/65)));
   return 1+(ridershipAtHour(cityHour(time,dayLength))-1)*emphasis;
 }
 
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
 // additional stop from adding a full new neighborhood of demand.
-export const DEMAND_TUNING=1.24;
+export const DEMAND_TUNING=1.29;
 export function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   // A modest size-dependent lift, capped before it can outgrow the fleet.

@@ -7,11 +7,11 @@ import {routeAxis,formationInterval,following,departureHeadway,intervalGap,servi
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination,neighborhoodDensity,naturalStationShape} from './commute.mjs';
 import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
-export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem','crescent'];
+export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=192;
-export const RULES_VERSION=23;
+export const RULES_VERSION=24;
 export const LOCOS_PER_LINE=5;
 export const MAX_LINES=7;
 export const BALANCE=Object.freeze({
@@ -1877,6 +1877,7 @@ export class Network {
       this.finishExchange(train,exchange);train.dwell=0;
     }
   }
+  activeFleetSize(line){return this.s.trains.reduce((count,train)=>count+Number(train.line===line&&!train.parked),0);}
   holdDeparture(train,exchange){
     if(train.pending||train.carMove||train.retiring||train.parked||!exchange.future)return false;
     const now=this.s.time;
@@ -1892,7 +1893,7 @@ export class Network {
       const footprint=this.interval(other,other.distance,true);
       if(footprint)fleet.push(footprint);
     }
-    if(!departureHeadway(current,fleet,this.city.speed))return false;
+    if(!departureHeadway(current,fleet,this.activeFleetSize(train.line)))return false;
     exchange.holdUntil??=now+2.6;
     exchange.holdCheck=now+.10;
     return true;
@@ -2004,7 +2005,8 @@ export class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
+      const activeCount=trains.reduce((count,t)=>count+Number(!t.parked),0);
+      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,activeCount));
     }
     for(const t of s.trains){
       if(t.pending&&this.tryPendingTrain(t))continue;

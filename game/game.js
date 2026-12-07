@@ -265,57 +265,71 @@ function formationInterval(axis,train,head,tail){
 }
 
 const mod=(n,length)=>((n%length)+length)%length;
-function following(current,others,cruise){
-  if(!current)return {space:Infinity,speed:cruise};
+const noseReach=train=>((train.nose??train.front+train.dir*15)-train.front)*train.dir;
+const rearReach=train=>(train.front-(train.rear??train.back-train.dir*15))*train.dir;
+const clearance=15;
+
+function serviceEnvelope(current,others,leader,fleetSize){
+  const {axis,dir}=current;
+  const ideal=axis.length/Math.max(1,fleetSize);
+  const nose=noseReach(current),tail=rearReach(leader);
+  // Share the free track after allowing room for complete consists. On
+  // short crowded routes, don't demand an equal gap that the fleet cannot
+  // physically fit. Body clearance remains an independent hard limit.
+  const same=others.filter(train=>train.dir===dir);
+  const lengths=same.reduce((sum,train)=>sum+noseReach(train)+rearReach(train),0);
+  const slots=Math.max(1,same.length-(axis.loop?0:1));
+  const free=(axis.length-lengths)/slots;
+  // Only a saturated loop has no open end at which the whole queue can
+  // drain. Compress its physical buffer if the ordinary clearance won't
+  // fit. If track edits shrink it even below the total body lengths, some
+  // visual overlap is unavoidable; keep front order and let trains move.
+  const buffer=axis.loop?Math.min(clearance,free-.65):clearance;
+  const fitted=Math.max(1,nose+tail+Math.max(buffer,free));
+  const target=Math.min(Math.max(ideal,nose+tail+buffer),fitted);
+  return {buffer,target};
+}
+
+function leaderAhead(current,others){
   const {axis,front,dir}=current;
-  let gap=Infinity, aheadVelocity=0;
+  let leader=null,frontGap=Infinity,bodyGap=Infinity;
   for(const next of others){
-    if(next===current||next.dir!==dir)continue;
+    if(next.id===current.id||next.dir!==dir)continue;
     let ahead=(next.front-front)*dir;
     if(axis.loop)ahead=mod(ahead,axis.length);
     if(ahead<0||(ahead===0&&next.id>current.id))continue;
-    const nose=current.nose??front+dir*15;
-    const rear=next.rear??next.back-dir*15;
-    const distance=ahead-(next.front-rear)*dir-(nose-front)*dir;
-    if(distance<gap){gap=distance;aheadVelocity=next.velocity;}
+    const distance=ahead-rearReach(next)-noseReach(current);
+    // A longer consist's tail can be closer even if its front is farther.
+    bodyGap=Math.min(bodyGap,distance);
+    if(ahead<frontGap){leader=next;frontGap=ahead;}
   }
-  const standstill=15;
-  const serviceCount=axis.loop?others.filter(train=>train.dir===dir).length:others.length;
-  const ideal=axis.length*(axis.loop?1:2)/Math.max(1,serviceCount);
-  const desired=clamp(ideal*.58,55,180);
-  const error=gap-desired;
-  const assist=clamp(-error/desired,0,1)*.20;
-  const space=Math.max(0,gap-standstill);
-  // A reaction-distance target and a speed cap based on the leader's braking distance.
-  const reaction=Math.max(0,(space+aheadVelocity*.43)/.43);
-  const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
-  // Match and then give up distance to a moving leader when a stopped train has bunched the service.
-  const recovery=aheadVelocity>cruise*.24&&gap<desired*1.25?
-    Math.max(cruise*.14,aheadVelocity+clamp(error*.30,-cruise*.29,cruise*.24)):cruise;
-  return {space,speed:Math.min(cruise*(1-assist),reaction,safe,recovery)};
+  return {leader,frontGap,bodyGap};
 }
 
-// A stopped train should give the unit ahead room to clear the platform.
-// Use the nearest same-direction train's tail; an opposing service is not
-// a leader, even if it is physically closer on a bidirectional route.
-function departureHeadway(current,fleet,cruise){
-  const {axis,front,dir}=current;
-  let gap=Infinity, count=0;
-  for(const other of fleet){
-    if(other.dir!==dir)continue;
-    count++;
-    if(other.id===current.id)continue;
-    let ahead=(other.front-front)*dir;
-    if(axis.loop)ahead=mod(ahead,axis.length);
-    if(ahead<0||(ahead===0&&other.id>current.id))continue;
-    const tail=(other.front-(other.rear??other.back))*dir;
-    const nose=((current.nose??front)-front)*dir;
-    gap=Math.min(gap,ahead-tail-nose);
-  }
-  if(!Number.isFinite(gap))return false;
-  const ideal=axis.length*(axis.loop?1:2)/Math.max(1,axis.loop?count:fleet.length);
-  const target=clamp(ideal*.50,cruise*.85,cruise*3);
-  return gap<target;
+function following(current,others,cruise,fleetSize=others.length){
+  if(!current)return {space:Infinity,speed:cruise};
+  const {leader,frontGap,bodyGap}=leaderAhead(current,others);
+  if(!leader)return {space:Infinity,speed:cruise};
+  const {buffer,target}=serviceEnvelope(current,others,leader,fleetSize);
+  const error=frontGap-target;
+  const aheadVelocity=Math.max(0,leader.velocity??0);
+  const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
+  // Regulate the front-to-front service interval, but retain a separate
+  // tail-to-nose safety allowance. Falling below the target slows a
+  // follower below the leader's speed, so a bunch can spread back out.
+  // A tiny positive bias lets an already-even loop accelerate together.
+  const pace=aheadVelocity+(error+.65)*.63;
+  const motion=error<-.65?aheadVelocity*.28:0;
+  const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
+  return {space,speed:clamp(Math.min(safe,Math.max(motion,pace)),0,cruise)};
+}
+
+// A brief platform hold uses the same service interval as rolling control.
+// It is just an early opportunity to regulate; the rolling controller will
+// still respond to a leader after the bounded hold has expired.
+function departureHeadway(current,fleet,fleetSize=fleet.length){
+  const {leader,frontGap}=leaderAhead(current,fleet);
+  return Boolean(leader&&frontGap<serviceEnvelope(current,fleet,leader,fleetSize).target-.65);
 }
 
 function intervalGap(a,b){
@@ -400,8 +414,8 @@ const {cityHour} = __headwayModules["daylight.mjs"];
 // A broad working-day baseline, two staggered travel peaks, and quieter
 // overnight travel. Endpoints match so midnight is not a demand boundary.
 const departures=[
-  [0,.62],[3,.56],[5,.73],[6.5,1.02],[8,1.33],[9.5,1.18],[11,1.04],
-  [14,1.07],[16,1.19],[17.5,1.36],[19.25,1.17],[20.75,.96],[22,.81],[24,.62]
+  [0,.54],[3,.43],[5,.64],[6.5,1.04],[8,1.77],[9.5,1.26],[11,1.04],
+  [14,1.07],[16,1.19],[17.5,1.83],[19.25,1.25],[20.75,.96],[22,.74],[24,.54]
 ];
 const smooth=t=>t*t*(3-2*t);
 // Smoothstep integrates to 1/2, just like linear interpolation. Normalize
@@ -421,14 +435,14 @@ function ridershipAtHour(hour){
 
 function ridershipAt(time,dayLength){
   // Let the first trains get moving before applying the full rush pattern.
-  const emphasis=.36+.64*smooth(Math.max(0,Math.min(1,time/65)));
+  const emphasis=.18+.82*smooth(Math.max(0,Math.min(1,time/65)));
   return 1+(ridershipAtHour(cityHour(time,dayLength))-1)*emphasis;
 }
 
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
 // additional stop from adding a full new neighborhood of demand.
-const DEMAND_TUNING=1.24;
+const DEMAND_TUNING=1.29;
 function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   // A modest size-dependent lift, capped before it can outgrow the fleet.
@@ -500,11 +514,11 @@ const {openingLayout} = __headwayModules["opening.mjs"];
 const {routeAxis, formationInterval, following, departureHeadway, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape} = __headwayModules["commute.mjs"];
 const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
-const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem','crescent'];
+const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=192;
-const RULES_VERSION=23;
+const RULES_VERSION=24;
 const LOCOS_PER_LINE=5;
 const MAX_LINES=7;
 const BALANCE=Object.freeze({
@@ -2370,6 +2384,7 @@ class Network {
       this.finishExchange(train,exchange);train.dwell=0;
     }
   }
+  activeFleetSize(line){return this.s.trains.reduce((count,train)=>count+Number(train.line===line&&!train.parked),0);}
   holdDeparture(train,exchange){
     if(train.pending||train.carMove||train.retiring||train.parked||!exchange.future)return false;
     const now=this.s.time;
@@ -2385,7 +2400,7 @@ class Network {
       const footprint=this.interval(other,other.distance,true);
       if(footprint)fleet.push(footprint);
     }
-    if(!departureHeadway(current,fleet,this.city.speed))return false;
+    if(!departureHeadway(current,fleet,this.activeFleetSize(train.line)))return false;
     exchange.holdUntil??=now+2.6;
     exchange.holdCheck=now+.10;
     return true;
@@ -2497,7 +2512,8 @@ class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
+      const activeCount=trains.reduce((count,t)=>count+Number(!t.parked),0);
+      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,activeCount));
     }
     for(const t of s.trains){
       if(t.pending&&this.tryPendingTrain(t))continue;
@@ -3012,10 +3028,10 @@ const crescent=[
   ...Array.from({length:23},(_,i)=>{const t=(i+1)/24;return [.562-.64*Math.sin(Math.PI*t),.827*(1-2*t)];})
 ];
 const outline=[
-  polygon(48),polygon(3),[[-.77,-.77],[.77,-.77],[.77,.77],[-.77,.77]],[[0,-1.13],[.66,0],[0,1.13],[-.66,0]],
+  polygon(48),polygon(3),[[-.77,-.77],[.77,-.77],[.77,.77],[-.77,.77]],polygon(4),
   polygon(10).map(([x,y],i)=>i%2?[x*.46,y*.46]:[x,y]),
   [[-.31,-.92],[.31,-.92],[.31,-.31],[.92,-.31],[.92,.31],[.31,.31],[.31,.92],[-.31,.92],[-.31,.31],[-.92,.31],[-.92,-.31],[-.31,-.31]],
-  polygon(5),[[0,-.96],[.82,-.48],[.72,.38],[.35,.85],[-.35,.85],[-.72,.38],[-.82,-.48]],crescent
+  polygon(5),[[-.79,-.67],[-.43,-.76],[0,-.88],[.43,-.76],[.79,-.67],[.72,.16],[.49,.56],[0,1.03],[-.49,.56],[-.72,.16]],crescent
 ];
 function inkCenter(vertices){
   let area=0,x=0,y=0;
@@ -5298,7 +5314,7 @@ $('cancel-train-move').onclick=()=>{
 };
 const picker=document.createElement('select');
 picker.id='shape-picker';picker.hidden=true;picker.setAttribute('aria-label','Station shape');
-for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⬡','☾'].entries()){
+for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⛨','☾'].entries()){
   const option=document.createElement('option');option.value=i;option.textContent=mark;picker.append(option);
 }
 picker.onchange=()=>{shapePick=Number(picker.value);};

@@ -15,7 +15,7 @@ for(const scale of [.77,1,2.4]){
         assert(near(single.x,p.x) && near(single.y,p.y),SHAPES[shape]+' has a centered ink balance');
       }
       if(shape===7){
-        assert(single.y<p.y-.1*scale && near(single.x,p.x),'gem balances slightly above the origin');
+        assert(single.y<p.y-.1*scale && near(single.x,p.x),'shield markers balance within the broad shoulders');
       }
       if(shape===8)assert(single.x<p.x&&near(single.y,p.y),'crescent markers sit on the solid arc');
       for(let count=2;count<=4;count++){

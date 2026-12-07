@@ -26,57 +26,71 @@ export function formationInterval(axis,train,head,tail){
 }
 
 const mod=(n,length)=>((n%length)+length)%length;
-export function following(current,others,cruise){
-  if(!current)return {space:Infinity,speed:cruise};
+const noseReach=train=>((train.nose??train.front+train.dir*15)-train.front)*train.dir;
+const rearReach=train=>(train.front-(train.rear??train.back-train.dir*15))*train.dir;
+const clearance=15;
+
+function serviceEnvelope(current,others,leader,fleetSize){
+  const {axis,dir}=current;
+  const ideal=axis.length/Math.max(1,fleetSize);
+  const nose=noseReach(current),tail=rearReach(leader);
+  // Share the free track after allowing room for complete consists. On
+  // short crowded routes, don't demand an equal gap that the fleet cannot
+  // physically fit. Body clearance remains an independent hard limit.
+  const same=others.filter(train=>train.dir===dir);
+  const lengths=same.reduce((sum,train)=>sum+noseReach(train)+rearReach(train),0);
+  const slots=Math.max(1,same.length-(axis.loop?0:1));
+  const free=(axis.length-lengths)/slots;
+  // Only a saturated loop has no open end at which the whole queue can
+  // drain. Compress its physical buffer if the ordinary clearance won't
+  // fit. If track edits shrink it even below the total body lengths, some
+  // visual overlap is unavoidable; keep front order and let trains move.
+  const buffer=axis.loop?Math.min(clearance,free-.65):clearance;
+  const fitted=Math.max(1,nose+tail+Math.max(buffer,free));
+  const target=Math.min(Math.max(ideal,nose+tail+buffer),fitted);
+  return {buffer,target};
+}
+
+function leaderAhead(current,others){
   const {axis,front,dir}=current;
-  let gap=Infinity, aheadVelocity=0;
+  let leader=null,frontGap=Infinity,bodyGap=Infinity;
   for(const next of others){
-    if(next===current||next.dir!==dir)continue;
+    if(next.id===current.id||next.dir!==dir)continue;
     let ahead=(next.front-front)*dir;
     if(axis.loop)ahead=mod(ahead,axis.length);
     if(ahead<0||(ahead===0&&next.id>current.id))continue;
-    const nose=current.nose??front+dir*15;
-    const rear=next.rear??next.back-dir*15;
-    const distance=ahead-(next.front-rear)*dir-(nose-front)*dir;
-    if(distance<gap){gap=distance;aheadVelocity=next.velocity;}
+    const distance=ahead-rearReach(next)-noseReach(current);
+    // A longer consist's tail can be closer even if its front is farther.
+    bodyGap=Math.min(bodyGap,distance);
+    if(ahead<frontGap){leader=next;frontGap=ahead;}
   }
-  const standstill=15;
-  const serviceCount=axis.loop?others.filter(train=>train.dir===dir).length:others.length;
-  const ideal=axis.length*(axis.loop?1:2)/Math.max(1,serviceCount);
-  const desired=clamp(ideal*.58,55,180);
-  const error=gap-desired;
-  const assist=clamp(-error/desired,0,1)*.20;
-  const space=Math.max(0,gap-standstill);
-  // A reaction-distance target and a speed cap based on the leader's braking distance.
-  const reaction=Math.max(0,(space+aheadVelocity*.43)/.43);
-  const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
-  // Match and then give up distance to a moving leader when a stopped train has bunched the service.
-  const recovery=aheadVelocity>cruise*.24&&gap<desired*1.25?
-    Math.max(cruise*.14,aheadVelocity+clamp(error*.30,-cruise*.29,cruise*.24)):cruise;
-  return {space,speed:Math.min(cruise*(1-assist),reaction,safe,recovery)};
+  return {leader,frontGap,bodyGap};
 }
 
-// A stopped train should give the unit ahead room to clear the platform.
-// Use the nearest same-direction train's tail; an opposing service is not
-// a leader, even if it is physically closer on a bidirectional route.
-export function departureHeadway(current,fleet,cruise){
-  const {axis,front,dir}=current;
-  let gap=Infinity, count=0;
-  for(const other of fleet){
-    if(other.dir!==dir)continue;
-    count++;
-    if(other.id===current.id)continue;
-    let ahead=(other.front-front)*dir;
-    if(axis.loop)ahead=mod(ahead,axis.length);
-    if(ahead<0||(ahead===0&&other.id>current.id))continue;
-    const tail=(other.front-(other.rear??other.back))*dir;
-    const nose=((current.nose??front)-front)*dir;
-    gap=Math.min(gap,ahead-tail-nose);
-  }
-  if(!Number.isFinite(gap))return false;
-  const ideal=axis.length*(axis.loop?1:2)/Math.max(1,axis.loop?count:fleet.length);
-  const target=clamp(ideal*.50,cruise*.85,cruise*3);
-  return gap<target;
+export function following(current,others,cruise,fleetSize=others.length){
+  if(!current)return {space:Infinity,speed:cruise};
+  const {leader,frontGap,bodyGap}=leaderAhead(current,others);
+  if(!leader)return {space:Infinity,speed:cruise};
+  const {buffer,target}=serviceEnvelope(current,others,leader,fleetSize);
+  const error=frontGap-target;
+  const aheadVelocity=Math.max(0,leader.velocity??0);
+  const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
+  // Regulate the front-to-front service interval, but retain a separate
+  // tail-to-nose safety allowance. Falling below the target slows a
+  // follower below the leader's speed, so a bunch can spread back out.
+  // A tiny positive bias lets an already-even loop accelerate together.
+  const pace=aheadVelocity+(error+.65)*.63;
+  const motion=error<-.65?aheadVelocity*.28:0;
+  const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
+  return {space,speed:clamp(Math.min(safe,Math.max(motion,pace)),0,cruise)};
+}
+
+// A brief platform hold uses the same service interval as rolling control.
+// It is just an early opportunity to regulate; the rolling controller will
+// still respond to a leader after the bounded hold has expired.
+export function departureHeadway(current,fleet,fleetSize=fleet.length){
+  const {leader,frontGap}=leaderAhead(current,fleet);
+  return Boolean(leader&&frontGap<serviceEnvelope(current,fleet,leader,fleetSize).target-.65);
 }
 
 export function intervalGap(a,b){
