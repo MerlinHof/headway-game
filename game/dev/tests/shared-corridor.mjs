@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {Network,atDistance,dist} from '../../src/network.mjs';
+function fixture(stations){
+  const n=new Network(0,'Creative',233,null,{},true);
+  n.city.water=[];
+  n.s.stations=stations.map(([x,y],id)=>({x,y,id,queue:[]}));
+  n.s.nextStation=stations.length;
+  return n;
+}
+// Vellum screenshot approximation: two branches return south from the star.
+const n=fixture([[-105,200],[14,180],[0,0],[86,172],[72,218]]);
+assert.equal(n.edit(0,[0,1,2,3,4]),'');
+const edges=n.geo.lines.get(0),a=edges.get('2:1'),b=edges.get('2:3');
+const p=atDistance(a,50),q=atDistance(b,50);
+assert(Math.abs(p.x)<12,'the straighter branch no longer bows outward');
+assert(dist(p,q)>8&&dist(p,q)<30,'distinct lanes run close together after the station');
+assert(Math.abs(Math.cos(p.angle-q.angle))>.96,'the two legs use the same corridor before splitting');
+assert(!n.geo.conflicts.size,'compactness cannot override crossing protection');
+const parallel=fixture([[-125,0],[130,0],[-100,13],[104,15]]);
+assert.equal(parallel.edit(0,[0,1]),'');
+assert.equal(parallel.edit(1,[2,3]),'');
+const path=(line,key)=>parallel.geo.lines.get(line).get(key);
+const x=path(0,'0:1'),y=path(1,'2:3');
+const midGap=dist(atDistance(x,x.length/2),atDistance(y,y.length/2));
+assert(midGap>=8&&midGap<32,'different routes share a right of way without merging');
+console.log('PASS compact Vellum-style approaches and separate parallel lanes.');

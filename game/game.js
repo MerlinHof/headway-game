@@ -753,7 +753,16 @@ function heading(a,b){return Math.atan2(b.y-a.y,b.x-a.x);}
 const angleBetween=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
 function turnCost(a,b){
   const turn=angleBetween(a.exit,b.entry)/(Math.PI/4);
-  return turn*turn*2.8+(turn>=1.99?7:0)+(turn>=2.99?13:0);
+  // A tidy arrival is a preference, not a reason to run wide for a
+  // block. Keep a little extra resistance to near hairpins.
+  let compact=0;
+  if(turn>2&&a.path&&b.path&&Math.min(a.path.length,b.path.length)>80){
+    const sample=Math.min(62,a.path.length*.36,b.path.length*.36);
+    const p=atDistance(a.path,a.path.length-sample),q=atDistance(b.path,sample);
+    const gap=dist(p,q);
+    if(gap>=9&&gap<=40&&Math.abs(Math.cos(p.angle-q.angle))>.965)compact=5.1;
+  }
+  return turn*.95+turn*turn*.28-compact;
 }
 function chooseRoute(candidates,loop){
   let winner;
@@ -825,18 +834,27 @@ function crossingCount(path,other,stations){
   }
   return hits.length;
 }
-function overlapCost(path,others,stations){
+function corridorCost(path,others,stations){
   const [x1,x2,y1,y2]=path.bounds;
-  let cost=0;
+  const samples=[.18,.34,.50,.66,.82].map(f=>atDistance(path,path.length*f));
+  let cost=0,shared=0;
   for(const other of others){
     const [a,b,c,d]=other.bounds;
-    if(b+12<x1||a-12>x2||d+12<y1||c-12>y2)continue;
-    for(const f of [.22,.42,.58,.78]){
-      if(projectPath(atDistance(path,path.length*f),other).gap<11)cost+=1.2;
+    if(b+32<x1||a-32>x2||d+32<y1||c-32>y2)continue;
+    let aligned=0;
+    for(const pos of samples){
+      const hit=projectPath(pos,other);
+      if(hit.gap>=32)continue;
+      // Do not reward a perpendicular crossing or two tracks simply
+      // converging on the same station. Look for an actual parallel run.
+      if(hit.distance<12||hit.distance>other.length-12)continue;
+      const along=atDistance(other,hit.distance).angle;
+      if(Math.abs(Math.cos(pos.angle-along))>.975)aligned++;
     }
+    if(aligned>=2)shared=Math.max(shared,aligned);
     cost+=crossingCost*crossingCount(path,other,stations);
   }
-  return cost;
+  return {crossings:cost,corridor:shared*Math.min(2.2,path.length*.018)};
 }
 const laneGap=11.8;
 function parallelPath(path,others){
@@ -1113,6 +1131,29 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
             variants[3+j]=detour;
           }
         }
+        if(!classic){
+          const dx=Math.abs(end.x-start.x),dy=Math.abs(end.y-start.y);
+          // A very small alignment error reads better as one straight run
+          // than as a visible diagonal kick at both station approaches.
+          if(Math.min(dx,dy)<=Math.min(22,Math.max(dx,dy)*.145))variants[111]=[start,end];
+          variants[112]=schematic(start,end,.26);
+          variants[113]=schematic(start,end,.74);
+          // A short diagonal fan-out can put two returning branches in
+          // adjacent lanes before they split toward different stations.
+          if(Math.min(dx,dy)>28&&Math.max(dx,dy)-Math.min(dx,dy)>48){
+            const horizontal=dx>dy;
+            const fan=(a,b)=>{
+              const x=b.x-a.x,y=b.y-a.y,short=Math.min(Math.abs(x),Math.abs(y));
+              const spare=Math.max(Math.abs(x),Math.abs(y))-short;
+              const lead=20,tail=Math.min(15,spare*.18),middle=spare-tail;
+              const from=(u,v)=>horizontal?point(a.x+Math.sign(x)*u,a.y+Math.sign(y)*v):
+                point(a.x+Math.sign(x)*v,a.y+Math.sign(y)*u);
+              return [a,from(lead,lead),from(lead+middle,lead),from(short+middle,short),b];
+            };
+            variants[114]=fan(start,end);
+            variants[115]=fan(end,start).reverse();
+          }
+        }
         // Explicit bridges may take the direct chord where normal track
         // geometry prefers to follow the bank. Keep legacy variant IDs.
         if(alignment.get(key)===true&&!classic)variants[100]=[start,end];
@@ -1141,10 +1182,10 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         const directed=a>b?pts.slice().reverse():pts;
         const path={...pathOf(directed,style==='smooth'),from:a,to:b};
         path.bounds=pathBounds(path);
-        const overlap=classic||group.ids.length>1?0:overlapCost(path,rendered,stations);
-        const stability=old!=null&&old!==option.index?7:0;
-        const baseCost=option.cost+stability+(preferDry.has(key)?option.used*10000:0);
-        return {...option,baseCost,cost:baseCost+overlap,pts:directed,entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1))};
+        const sharing=classic||group.ids.length>1?{crossings:0,corridor:0}:corridorCost(path,rendered,stations);
+        const stability=old!=null&&old!==option.index?3.5:0;
+        const baseCost=option.cost+stability-sharing.corridor+(preferDry.has(key)?option.used*10000:0);
+        return {...option,path,baseCost,cost:baseCost+sharing.crossings,pts:directed,entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1))};
       });
     });
     if(!legs.length){lines.set(route.id,paths);continue;}
