@@ -24,7 +24,18 @@ const events={
 
 export class Sound {
   constructor(settings){this.settings=settings;this.last={};this.active=0;this.engines=new Map();this.voices={};this.phrases=new Map();}
-  activate(){
+  activate(fromGesture=false){
+    // On iOS a running Web Audio context can still be inaudible in Silent
+    // mode. Assign the media session on the first trusted gesture, before
+    // creating or resuming audio, just as the sound test does.
+    if(fromGesture&&!this.playbackSession&&(this.settings.music||this.settings.effects)&&this.settings.volume>0){
+      try{
+        if(window.navigator.audioSession){
+          window.navigator.audioSession.type='playback';
+          this.playbackSession=true;
+        }
+      }catch{}
+    }
     const Audio=window.AudioContext??window.webkitAudioContext;
     if(!Audio)return Promise.resolve(false);
     if(!this.ctx){
@@ -60,10 +71,7 @@ export class Sound {
       this.ctx.resume().then(()=>this.ctx.state==='running',()=>false);
   }
   async test(){
-    // Let an intentional audio action opt into media playback on iOS.
-    // Ordinary gameplay does not override the phone's Silent mode.
-    try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{}
-    if(!await Promise.race([this.activate(),new Promise(resolve=>setTimeout(()=>resolve(false),1100))]))return false;
+    if(!await Promise.race([this.activate(true),new Promise(resolve=>setTimeout(()=>resolve(false),1100))]))return false;
     const ctx=this.ctx,now=ctx.currentTime;
     for(const [i,pitch] of [440,554,660].entries()){
       const tone=ctx.createOscillator(),gain=ctx.createGain(),t=now+.018+i*.09;

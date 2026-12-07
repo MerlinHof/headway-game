@@ -153,7 +153,7 @@ export function shoreClear(city,p,margin=17){
 const cityRadius=(city,p)=>Math.hypot(p.x/1.17,p.y/(.83*city.spread));
 const stationSpacing=(city,p)=>{
   const t=clamp((cityRadius(city,p)-150)/350,0,1);
-  return mix(66,110,t*t*(3-2*t));
+  return mix(71,110,t*t*(3-2*t));
 };
 function alignStation(city,origin,stations,usable=null){
   const alternatives=[];
@@ -986,7 +986,7 @@ export class Network {
     // Far suburbs still need more space than the core. At very large sizes,
     // use more of the existing land instead of drifting beyond coast edges.
     const compression=this.city.id===5?.62:this.city.id===9?.53:.44;
-    const space=p=>mix(stationSpacing(this.city,p),66,compression*room);
+    const space=p=>mix(stationSpacing(this.city,p),71,compression*room);
     const spacing=(p,q)=>(space(p)+space(q))*.5;
     const centralChance=mix(.72,.26,clamp(growth/95,0,1));
     const {left,right,top,bottom}=LAND_LIMITS;

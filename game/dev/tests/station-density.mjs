@@ -21,7 +21,7 @@ for(const city of CITIES){
       const station=game.s.stations.at(-1);
       assert(shoreClear(game.city,station),city.name+' spawned on its riverbank');
       const gap=nearest(station,game.s.stations);
-      assert(gap>=66-1e-6,city.name+' spawned stations too close');
+      assert(gap>=71-1e-6,city.name+' spawned stations too close');
       if(radius(station,game.city)<=260)newCoreGaps.push(gap);
       assert(station.born===game.s.time && game.events.at(-1)?.type==='station');
     }
@@ -40,9 +40,9 @@ for(const city of CITIES){
   console.log(`PASS ${city.name}: center ${Math.round(average(center))}, outskirts ${Math.round(average(outskirts))}; ${misses} occupied spawn slots`);
 }
 
-const tightFraction=newCoreGaps.filter(gap=>gap<72).length/newCoreGaps.length;
+const tightFraction=newCoreGaps.filter(gap=>gap<77).length/newCoreGaps.length;
 assert(tightFraction>.04&&tightFraction<.115,'near-minimum downtown pairs are rarer, but remain possible');
-console.log(`PASS ${(tightFraction*100).toFixed(1)}% of new core stops have a neighbor within 72 units.`);
+console.log(`PASS ${(tightFraction*100).toFixed(1)}% of new core stops have a neighbor within 77 units.`);
 
 const game=new Network(0,'Standard',38572);
 const sameSeed=new Network(0,'Standard',38572);
@@ -108,7 +108,7 @@ for(const city of CITIES){
       if(n.s.stations.length===before)continue;
       const p=n.s.stations.at(-1);
       assert(shoreClear(n.city,p),city.name+' late growth must stay on the land');
-      assert(nearest(p,n.s.stations)>=66-1e-6,city.name+' late growth keeps the minimum spacing');
+      assert(nearest(p,n.s.stations)>=71-1e-6,city.name+' late growth keeps the minimum spacing');
       assert(p.x>=LAND_LIMITS.left+65&&p.x<=LAND_LIMITS.right-65&&p.y>=LAND_LIMITS.top+65&&p.y<=LAND_LIMITS.bottom-65,
         city.name+' late growth remains inside playable camera bounds');
     }

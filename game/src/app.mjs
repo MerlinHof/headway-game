@@ -951,8 +951,8 @@ for(const id of Object.keys(settings)){
 }
 systemTheme.addEventListener('change',theme);
 // Touches grant user activation on release, not on pointerdown in Safari.
-const activateSound=()=>{sound.activate();};
-document.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse')activateSound();},{passive:true,capture:true});
+const activateSound=event=>{if(event.isTrusted)sound.activate(true);};
+document.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse')activateSound(event);},{passive:true,capture:true});
 for(const name of ['pointerup','touchend','click'])document.addEventListener(name,activateSound,{passive:true,capture:true});
 $('audio-test')?.addEventListener('click',async()=>{
   if(!settings.volume){say('audioVolume');return;}
@@ -960,7 +960,7 @@ $('audio-test')?.addEventListener('click',async()=>{
 });
 document.addEventListener('keydown',event=>{
   if(replacementDialog.open)return; // Escape and focus belong to the modal.
-  sound.activate();
+  activateSound(event);
   if(event.key==='Escape'){
     if(gesture||armed){cancelDrag();return;}
     if(screen==='game'){

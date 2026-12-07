@@ -711,7 +711,7 @@ function shoreClear(city,p,margin=17){
 const cityRadius=(city,p)=>Math.hypot(p.x/1.17,p.y/(.83*city.spread));
 const stationSpacing=(city,p)=>{
   const t=clamp((cityRadius(city,p)-150)/350,0,1);
-  return mix(66,110,t*t*(3-2*t));
+  return mix(71,110,t*t*(3-2*t));
 };
 function alignStation(city,origin,stations,usable=null){
   const alternatives=[];
@@ -1544,7 +1544,7 @@ class Network {
     // Far suburbs still need more space than the core. At very large sizes,
     // use more of the existing land instead of drifting beyond coast edges.
     const compression=this.city.id===5?.62:this.city.id===9?.53:.44;
-    const space=p=>mix(stationSpacing(this.city,p),66,compression*room);
+    const space=p=>mix(stationSpacing(this.city,p),71,compression*room);
     const spacing=(p,q)=>(space(p)+space(q))*.5;
     const centralChance=mix(.72,.26,clamp(growth/95,0,1));
     const {left,right,top,bottom}=LAND_LIMITS;
@@ -4105,7 +4105,18 @@ const events={
 
 class Sound {
   constructor(settings){this.settings=settings;this.last={};this.active=0;this.engines=new Map();this.voices={};this.phrases=new Map();}
-  activate(){
+  activate(fromGesture=false){
+    // On iOS a running Web Audio context can still be inaudible in Silent
+    // mode. Assign the media session on the first trusted gesture, before
+    // creating or resuming audio, just as the sound test does.
+    if(fromGesture&&!this.playbackSession&&(this.settings.music||this.settings.effects)&&this.settings.volume>0){
+      try{
+        if(window.navigator.audioSession){
+          window.navigator.audioSession.type='playback';
+          this.playbackSession=true;
+        }
+      }catch{}
+    }
     const Audio=window.AudioContext??window.webkitAudioContext;
     if(!Audio)return Promise.resolve(false);
     if(!this.ctx){
@@ -4141,10 +4152,7 @@ class Sound {
       this.ctx.resume().then(()=>this.ctx.state==='running',()=>false);
   }
   async test(){
-    // Let an intentional audio action opt into media playback on iOS.
-    // Ordinary gameplay does not override the phone's Silent mode.
-    try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{}
-    if(!await Promise.race([this.activate(),new Promise(resolve=>setTimeout(()=>resolve(false),1100))]))return false;
+    if(!await Promise.race([this.activate(true),new Promise(resolve=>setTimeout(()=>resolve(false),1100))]))return false;
     const ctx=this.ctx,now=ctx.currentTime;
     for(const [i,pitch] of [440,554,660].entries()){
       const tone=ctx.createOscillator(),gain=ctx.createGain(),t=now+.018+i*.09;
@@ -5485,8 +5493,8 @@ for(const id of Object.keys(settings)){
 }
 systemTheme.addEventListener('change',theme);
 // Touches grant user activation on release, not on pointerdown in Safari.
-const activateSound=()=>{sound.activate();};
-document.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse')activateSound();},{passive:true,capture:true});
+const activateSound=event=>{if(event.isTrusted)sound.activate(true);};
+document.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse')activateSound(event);},{passive:true,capture:true});
 for(const name of ['pointerup','touchend','click'])document.addEventListener(name,activateSound,{passive:true,capture:true});
 $('audio-test')?.addEventListener('click',async()=>{
   if(!settings.volume){say('audioVolume');return;}
@@ -5494,7 +5502,7 @@ $('audio-test')?.addEventListener('click',async()=>{
 });
 document.addEventListener('keydown',event=>{
   if(replacementDialog.open)return; // Escape and focus belong to the modal.
-  sound.activate();
+  activateSound(event);
   if(event.key==='Escape'){
     if(gesture||armed){cancelDrag();return;}
     if(screen==='game'){
