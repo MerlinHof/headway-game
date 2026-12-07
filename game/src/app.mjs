@@ -202,10 +202,11 @@ function begin(city,mode,replace=true,seed=null,challenge=null,challengeRules=RU
 }
 function renderReward(){
   if(!game?.s.reward)return;
-  const key=game.s.week+'/'+settings.language;
+  const grant=game.s.grantKind??'loco',key=game.s.week+'/'+settings.language+'/'+grant;
   if(rewardsKey===key)return;
   rewardsKey=key;$('reward-week').textContent=strings.day+' '+count(serviceDay(game.s.time,game.dayLength)+1);
-  $('grant-label').textContent='+1 '+strings.loco;
+  $('grant-label').textContent='+1 '+strings[grant];
+  $('grant-summary').firstElementChild.innerHTML=icon(grant);
   const completed=game.statistics().previous;
   $('completed-week').textContent=completed?strings.lastDay+' · '+count(completed.delivered)+' '+strings.journeys.toLowerCase():'';
 
@@ -531,6 +532,10 @@ function targetFor(kind,p,g=null,track=null){
   const reverse=g?.direction?.line===hit.line&&g.direction.reverse;
   const from=reverse?hit.to:hit.from,to=reverse?hit.from:hit.to;
   const train=g?.kind==='train'?g.train:null;
+  if(!game.lineHasRoom(hit.line,train)){
+    if(g)g.dropError='lineFull';
+    return null;
+  }
   const fraction=game.placement(hit.line,from,to,reverse?1-hit.fraction:hit.fraction,train);
   if(fraction==null)return null;
   const path=game.geo.lines.get(hit.line)?.get(from+':'+to);
@@ -538,6 +543,7 @@ function targetFor(kind,p,g=null,track=null){
   return {...hit,from,to,fraction,point:atDistance(path,fraction*path.length)};
 }
 function resourceDrop(g,p){
+  g.dropError=null;
   if(!validSource(g))return null;
   if(g.kind!=='stock'&&inInventory(g.client,$('stock-dock').getBoundingClientRect(),g.touch))
     return {storage:true};
@@ -545,7 +551,7 @@ function resourceDrop(g,p){
 }
 function applyStock(kind,p,g=null,hit=targetFor(kind,p,g)){
   const success=hit&&(kind==='loco'?game.addTrain(hit.line,hit.from,hit.to,hit.fraction,true):game.upgrade(kind,hit));
-  if(!success){reject('tryDrop');return;}
+  if(!success){reject(g?.dropError??'tryDrop');return;}
   if(kind==='car')uiSound('car');
   if(kind==='loco'&&game.s.tutorial===3){game.s.tutorial=4;tutorial(4);}
   armed=null;save();
@@ -743,7 +749,7 @@ function dragEnd(event){
   }else if(g.kind==='train'&&g.moved){
     if(drop&&game.moveTrain(g.train,drop)){
       selectedTrain=g.train.id;save();
-    }else reject('tryDrop');
+    }else reject(g.dropError??'tryDrop');
   }else if(g.kind==='coach'||g.kind==='train'){
     selectedTrain=g.train.id;selected=g.train.line;
   }else if(g.unhook){

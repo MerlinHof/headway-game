@@ -27,12 +27,14 @@ function makeNetwork(count,fleet,seed=89){
     n.addStation(x,y,i%3,0,{x,y});
   }
   n.s.time=16*CITY_DAY;
-  n.s.stock.loco=40;
+  n.s.stock.loco=35;
   if(fleet){
     assert.equal(n.edit(0,n.s.stations.map(p=>p.id),true),'');
+    const route=n.s.stations.map(p=>p.id);
     for(let i=1;i<fleet;i++){
-      const a=Math.floor(i*count/fleet);
-      assert(n.addTrain(0,a,(a+1)%count,0));
+      const a=Math.floor(i*count/fleet),line=Math.floor(i/5);
+      if(i%5===0)assert.equal(n.edit(line,[...route.slice(a),...route.slice(0,a)],true),'');
+      else assert(n.addTrain(line,a,(a+1)%count,0));
     }
     for(const t of n.s.trains)assert(n.upgrade('car',t));
   }

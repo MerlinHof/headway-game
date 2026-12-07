@@ -8,7 +8,9 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=192;
-export const RULES_VERSION=19;
+export const RULES_VERSION=20;
+export const LOCOS_PER_LINE=5;
+export const MAX_LINES=7;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -931,12 +933,18 @@ export class Network {
     this.events=[];
     if(!snapshot){
       this.s.spawnAt=this.rules.firstSpawn;
-      if(mode==='Creative')this.s.stock={loco:40,car:40,cross:80,hub:80,lines:7};
+      if(mode==='Creative')this.s.stock={loco:LOCOS_PER_LINE*MAX_LINES,car:40,cross:80,hub:80,lines:MAX_LINES};
       const opening=openingLayout(this.city.starting,seed,p=>shoreClear(this.city,p),!fixedOpening&&mode!=='Daily');
       opening.forEach((p,i)=>this.addStation(p.x,p.y,i,0,fixedOpening||mode==='Daily'?null:p));
       this.addPassenger(this.s.stations[0],1);
       this.addPassenger(this.s.stations[1],2);
       this.addPassenger(this.s.stations[2],0);
+    }
+    if(snapshot){
+      // Don't delete a running train or its riders from an older city. Convert
+      // excess undeployed stock, and prevent any further over-cap placements.
+      const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.s.trains.length));
+      this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
@@ -1275,9 +1283,14 @@ export class Network {
     this.dirty=true;
     return true;
   }
+  fleetLimit(){return LOCOS_PER_LINE*Math.min(MAX_LINES,this.s.stock.lines);}
+  lineHasRoom(line,except=null){
+    if(except?.line===line)return true;
+    return this.s.trains.reduce((count,t)=>count+Number(t!==except&&(t.line===line||t.pending?.line===line)),0)<LOCOS_PER_LINE;
+  }
   addTrain(line,from,to,fraction=0,avoidOverlap=false){
     const route=this.route(line),path=this.geo.lines.get(line)?.get(edgeKey(from,to));
-    if(!route||!path||this.s.stock.loco<1)return false;
+    if(!route||!path||this.s.stock.loco<1||this.s.trains.length>=this.fleetLimit()||!this.lineHasRoom(line))return false;
     if(avoidOverlap){
       const adjusted=this.placement(line,from,to,fraction);
       if(adjusted===null)return false;
@@ -1343,7 +1356,7 @@ export class Network {
   }
   placement(line,from,to,fraction,except=null){
     const path=this.geo.lines.get(line)?.get(edgeKey(from,to)),route=this.route(line);
-    if(!path||!route)return null;
+    if(!path||!route||!this.lineHasRoom(line,except))return null;
     const train={line,from,to,dir:direction(route,from,to),cars:except?.cars??0,history:[]};
     this.primeTrail(train);
     const limit=this.reversesNext(train)?path.length-Math.min(path.length*.34,29):path.length;
@@ -1510,8 +1523,10 @@ export class Network {
     return true;
   }
   storeTrain(train){
-    this.s.stock.loco++;this.s.stock.car+=train.cars;
+    if(!this.s.trains.includes(train))return;
     this.s.trains=this.s.trains.filter(other=>other!==train);
+    const kind=this.s.trains.length+this.s.stock.loco<this.fleetLimit()?'loco':'car';
+    this.s.stock[kind]++;this.s.stock.car+=train.cars;
     this.dirty=true;
   }
   metric(kind,route=null,wait=0){
@@ -1996,9 +2011,12 @@ export class Network {
       }
     }
     if(s.mode!=='Creative'&&week>s.week){
-      s.week++;s.stock.loco++;s.reliefUntil=s.time+21;this.dirty=true;
+      s.week++;
+      s.grantKind=s.stock.loco+s.trains.length<this.fleetLimit()?'loco':'car';
+      s.stock[s.grantKind]++;
+      s.reliefUntil=s.time+21;this.dirty=true;
       s.spawnAt=Math.max(s.spawnAt,s.time+9);
-      const pool=['car','cross','hub',...(s.stock.lines<7?['lines']:[])];
+      const pool=['car','cross','hub',...(s.stock.lines<MAX_LINES?['lines']:[])];
       const a=pool.splice(Math.floor(this.rand()*pool.length),1)[0],b=pool[Math.floor(this.rand()*pool.length)];
       s.reward=[a,b];this.events.push({type:'week'});
     }
