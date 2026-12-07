@@ -649,6 +649,27 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
           // Keep the search local. A viable lakeshore route can need more
           // room than the small offsets used for clearing a station.
           if(wetDirect&&(preferDry.has(key)||alignment.get(key)===false))shifts.push(156,-156,200,-200,250,-250);
+          // Try the actual bank extrema, not just fixed offsets from the
+          // chord. This handles long and off-center lakes without letting
+          // a river crossing turn into a map-wide detour.
+          if(wetDirect&&(preferDry.has(key)||alignment.get(key)===false)){
+            const horizontal=Math.abs(dx)>=Math.abs(dy);
+            const axis=p=>horizontal?p.x:p.y, normal=p=>horizontal?p.y:p.x;
+            const from=(u,v)=>horizontal?point(u,v):point(v,u);
+            const p=axis(start),q=axis(end),dir=Math.sign(q-p);
+            const direct=pathOf([start,end]);
+            const obstacles=city.water.filter(poly=>waterSpans({water:[poly]},pathOf(direct.points)).length);
+            if(obstacles.length){
+              const normals=obstacles.flatMap(poly=>poly.map(([x,y])=>horizontal?y:x));
+              for(const [i,level] of [Math.min(...normals)-30,Math.max(...normals)+30].entries()){
+                if(Math.max(Math.abs(level-normal(start)),Math.abs(level-normal(end)))>Math.min(600,2.4*len+90))continue;
+                const d1=level-normal(start),d2=level-normal(end);
+                const cut=Math.min(Math.abs(q-p)*.23,Math.abs(d1),Math.abs(d2),42);
+                if(cut>2&&d1*d2>0)variants[101+i]=[start,from(p,level-Math.sign(d1)*cut),
+                  from(p+dir*cut,level),from(q-dir*cut,level),from(q,level-Math.sign(d2)*cut),end];
+              }
+            }
+          }
           for(const [j,d] of shifts.entries()){
             const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
             if(wetDirect){

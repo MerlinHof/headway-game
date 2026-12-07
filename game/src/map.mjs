@@ -611,6 +611,8 @@ export class MapView {
     }
     const preview=options.preview, active=n.geo.lines, routes=n.s.routes;
     this.placements=this.placements.filter(e=>now-e.start<230);
+    const proposal=preview?.routes.find(r=>r.id===preview.line);
+    const proposedPaths=proposal&&preview.lines.get(proposal.id);
     const drawRoutes=underwater=>{
       ctx.save();
       ctx.clip(underwater?this.waterPath:this.landPath,underwater?'nonzero':'evenodd');
@@ -619,9 +621,8 @@ export class MapView {
         const placement=this.placements.find(e=>e.line===r.id);
         for(const [a,b] of edges(r)){
           const path=active.get(r.id)?.get(edgeKey(a,b));
-          if(!path)continue;
-          const drafting=(preview||options.ghost)&&r.id===(preview?.line??options.ghostLine);
-          ctx.globalAlpha=drafting?(preview&&!preview.invalid?.29:.74):options.focus!=null&&!focus?.68:1;
+          if(!path || (proposal?.id===r.id&&proposedPaths.get(edgeKey(a,b))!==path))continue;
+          ctx.globalAlpha=options.focus!=null&&!focus?.68:1;
           const width=trackStrokeWidth(size,focus);
           if(underwater){
             ctx.lineCap='butt';
@@ -642,16 +643,13 @@ export class MapView {
       ctx.restore();
     };
     drawRoutes(false);drawRoutes(true);
-    if(preview){
-      const proposal=preview.routes.find(r=>r.id===preview.line);
-      if(proposal){
+    if(proposal){
         ctx.globalAlpha=preview.invalid?.42:.73;
         for(const [a,b] of edges(proposal)){
           const path=preview.lines.get(proposal.id)?.get(edgeKey(a,b));
-          if(path)this.stroke(path,preview.invalid?warn:palette[proposal.id],6*size);
+          if(path&&path!==active.get(proposal.id)?.get(edgeKey(a,b)))this.stroke(path,preview.invalid?warn:palette[proposal.id],6*size);
         }
         ctx.setLineDash([]);ctx.globalAlpha=1;
-      }
     }
     if(!options.noQueues)for(const e of this.endpointGeometry(n)){
       ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle);

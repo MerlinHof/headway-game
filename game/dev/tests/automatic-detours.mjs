@@ -40,3 +40,7 @@ assert.equal(legacy.edit(0,[0,1],false,{'0:1':true}),'');
 assert.equal(legacy.edit(0,[0,1,2]),'');
 assert.equal(legacy.route(0).alignment['0:1'],true,'existing explicit bridges are not torn down');
 console.log('PASS automatic dry routes in preview and commit, bridge-only fallback, exact permits, and legacy alignments.');
+const longLake=[[[-70,-290],[70,-290],[70,290],[-70,290]]];
+const longDetour=fixture(0,longLake,[[-145,0],[145,0]]);
+assert.equal(longDetour.edit(0,[0,1]),'','dry detour uses actual banks beyond fixed offsets');
+assert.equal(longDetour.geo.total,0);

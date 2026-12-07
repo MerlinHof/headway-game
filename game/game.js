@@ -1063,6 +1063,27 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
           // Keep the search local. A viable lakeshore route can need more
           // room than the small offsets used for clearing a station.
           if(wetDirect&&(preferDry.has(key)||alignment.get(key)===false))shifts.push(156,-156,200,-200,250,-250);
+          // Try the actual bank extrema, not just fixed offsets from the
+          // chord. This handles long and off-center lakes without letting
+          // a river crossing turn into a map-wide detour.
+          if(wetDirect&&(preferDry.has(key)||alignment.get(key)===false)){
+            const horizontal=Math.abs(dx)>=Math.abs(dy);
+            const axis=p=>horizontal?p.x:p.y, normal=p=>horizontal?p.y:p.x;
+            const from=(u,v)=>horizontal?point(u,v):point(v,u);
+            const p=axis(start),q=axis(end),dir=Math.sign(q-p);
+            const direct=pathOf([start,end]);
+            const obstacles=city.water.filter(poly=>waterSpans({water:[poly]},pathOf(direct.points)).length);
+            if(obstacles.length){
+              const normals=obstacles.flatMap(poly=>poly.map(([x,y])=>horizontal?y:x));
+              for(const [i,level] of [Math.min(...normals)-30,Math.max(...normals)+30].entries()){
+                if(Math.max(Math.abs(level-normal(start)),Math.abs(level-normal(end)))>Math.min(600,2.4*len+90))continue;
+                const d1=level-normal(start),d2=level-normal(end);
+                const cut=Math.min(Math.abs(q-p)*.23,Math.abs(d1),Math.abs(d2),42);
+                if(cut>2&&d1*d2>0)variants[101+i]=[start,from(p,level-Math.sign(d1)*cut),
+                  from(p+dir*cut,level),from(q-dir*cut,level),from(q,level-Math.sign(d2)*cut),end];
+              }
+            }
+          }
           for(const [j,d] of shifts.entries()){
             const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
             if(wetDirect){
@@ -2254,7 +2275,7 @@ class Network {
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }
 }
-return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance};
+return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet, mix, pathOf, project, schematic, visualFormation, vehicleBody, vehicleBodyScale, visualCouplerDistance};
 })();
 
 // camera.mjs
@@ -2949,6 +2970,8 @@ class MapView {
     }
     const preview=options.preview, active=n.geo.lines, routes=n.s.routes;
     this.placements=this.placements.filter(e=>now-e.start<230);
+    const proposal=preview?.routes.find(r=>r.id===preview.line);
+    const proposedPaths=proposal&&preview.lines.get(proposal.id);
     const drawRoutes=underwater=>{
       ctx.save();
       ctx.clip(underwater?this.waterPath:this.landPath,underwater?'nonzero':'evenodd');
@@ -2957,9 +2980,8 @@ class MapView {
         const placement=this.placements.find(e=>e.line===r.id);
         for(const [a,b] of edges(r)){
           const path=active.get(r.id)?.get(edgeKey(a,b));
-          if(!path)continue;
-          const drafting=(preview||options.ghost)&&r.id===(preview?.line??options.ghostLine);
-          ctx.globalAlpha=drafting?(preview&&!preview.invalid?.29:.74):options.focus!=null&&!focus?.68:1;
+          if(!path || (proposal?.id===r.id&&proposedPaths.get(edgeKey(a,b))!==path))continue;
+          ctx.globalAlpha=options.focus!=null&&!focus?.68:1;
           const width=trackStrokeWidth(size,focus);
           if(underwater){
             ctx.lineCap='butt';
@@ -2980,16 +3002,13 @@ class MapView {
       ctx.restore();
     };
     drawRoutes(false);drawRoutes(true);
-    if(preview){
-      const proposal=preview.routes.find(r=>r.id===preview.line);
-      if(proposal){
+    if(proposal){
         ctx.globalAlpha=preview.invalid?.42:.73;
         for(const [a,b] of edges(proposal)){
           const path=preview.lines.get(proposal.id)?.get(edgeKey(a,b));
-          if(path)this.stroke(path,preview.invalid?warn:palette[proposal.id],6*size);
+          if(path&&path!==active.get(proposal.id)?.get(edgeKey(a,b)))this.stroke(path,preview.invalid?warn:palette[proposal.id],6*size);
         }
         ctx.setLineDash([]);ctx.globalAlpha=1;
-      }
     }
     if(!options.noQueues)for(const e of this.endpointGeometry(n)){
       ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle);
@@ -3593,8 +3612,40 @@ const cityGerman=['Ein Gezeitenfluss durchquert das alte Bahnviertel.','Ein dich
 return {EN, DE, icon, cityGerman};
 })();
 
+// route-drag.mjs
+__headwayModules["route-drag.mjs"] = (() => {
+// Pick by what is visibly under the finger, not the enlarged drop target.
+function routePress(stationGap,trackGap,handleGap,vehicleGap,touch){
+  if(touch){
+    if(handleGap<=10&&handleGap+2<stationGap&&handleGap<=trackGap+3&&vehicleGap>8)return 'end';
+    if(stationGap<=10&&vehicleGap>6)return 'stop';
+    if(vehicleGap<=10&&vehicleGap<=trackGap+4)return 'train';
+    if(trackGap<=16&&(stationGap>15||trackGap+5<stationGap))return 'track';
+    if(stationGap<=19)return 'stop';
+    if(trackGap<=16)return 'track';
+    if(vehicleGap<=19)return 'train';
+    if(handleGap<=14)return 'end';
+    return null;
+  }
+  if(handleGap<13&&stationGap>12&&vehicleGap===Infinity)return 'end';
+  if(vehicleGap<17&&(stationGap===Infinity||vehicleGap<8||stationGap>11))return 'train';
+  if(stationGap<21)return 'stop';
+  if(trackGap<12)return 'track';
+  return null;
+}
+
+function departureDrag(anchor,stop,point,zoom,touch){
+  const reach=touch?51:36, threshold=touch?20:24;
+  if(Math.hypot(anchor.x-stop.x,anchor.y-stop.y)*zoom>reach)return false;
+  const dx=point.x-anchor.x,dy=point.y-anchor.y;
+  const sideways=Math.abs(dx*Math.sin(anchor.angle)-dy*Math.cos(anchor.angle))*zoom;
+  return sideways>=threshold&&Math.hypot(point.x-stop.x,point.y-stop.y)*zoom>=threshold;
+}
+return {departureDrag, routePress};
+})();
+
 // app.mjs
-const {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet} = __headwayModules["network.mjs"];
+const {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} = __headwayModules["network.mjs"];
 const {MapView, previewLink, lineInk} = __headwayModules["map.mjs"];
 const {cityHour, clockLabel, cityMinutes, serviceDay} = __headwayModules["daylight.mjs"];
 const {SimulationClock, simRate} = __headwayModules["sim-clock.mjs"];
@@ -3602,6 +3653,7 @@ const {journeyOutcomes} = __headwayModules["service.mjs"];
 const {Sound} = __headwayModules["sound.mjs"];
 const {snapTrack, snapCoach, inInventory} = __headwayModules["drop.mjs"];
 const {EN, DE, icon, cityGerman} = __headwayModules["ui.mjs"];
+const {departureDrag, routePress} = __headwayModules["route-drag.mjs"];
 const {freshCitySeed} = __headwayModules["opening.mjs"];
 const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
@@ -4019,6 +4071,16 @@ function stationGesture(p,line=null){
     loop:false,original:route,side:route?.ids[0]===p.id?'start':'end',changed:false,preview:null,invalid:null,seen:p.id};
   return g;
 }
+// Only the changed route is drawn while dragging. Full-network routing and
+// permit validation run exactly once, when the player commits the edit.
+function draftPreview(g,ids,loop,removing=null){
+  const route={id:g.id,ids,loop},known=game.geo.lines.get(g.id),paths=new Map();
+  for(const [a,b] of edges(route)){
+    const key=edgeKey(a,b);
+    paths.set(key,known?.get(key)??previewLink(game.s.stations[a],game.s.stations[b]));
+  }
+  return {line:g.id,routes:[route],lines:new Map([[g.id,paths]]),removing};
+}
 function updateDraft(g,p){
   if(!p||g.seen===p.id||g.at?.id===p.id)return;
   g.seen=p.id;
@@ -4060,12 +4122,8 @@ function updateDraft(g,p){
       g.invalid='chooseStop';return;
     }
   }
-  const plan=game.validate(g.id,ids,loop);
-  g.invalid=plan.error??null;
-  g.remaining=plan.remaining;
-  if(plan.geo)g.preview={...plan.geo,routes:plan.routes,line:g.id,invalid:!!plan.error,
-    removing:g.original?.ids.find(id=>!ids.includes(id))};
-  if(plan.error)return;
+  g.invalid=null;
+  g.preview=draftPreview(g,ids,loop,g.original?.ids.find(id=>!ids.includes(id)));
   if(rewind>=0)prior.length=rewind;
   else prior.push({ids:g.ids,loop:g.loop,retract:g.retract,at:g.at});
   g.ids=ids;g.loop=loop;g.at=p;g.retract=retract;
@@ -4085,19 +4143,13 @@ function shortcutStop(g,destination){
 }
 function pullOffStop(g,p){
   if(g.kind!=='insert'||g.changed||g.hover!=null)return null;
-  const radius=g.touch?42:36;
   const options=[g.fromId,g.toId].filter(id=>outerNeighbor(g,id)!==null)
     .map(id=>({id,stop:game.s.stations[id]})).sort((a,b)=>dist(g.anchor,a.stop)-dist(g.anchor,b.stop));
   const nearest=g.detachGrip??options[0];
-  if(!nearest)return null;
-  const anchor=nearest.anchor??g.anchor;
-  if(dist(anchor,nearest.stop)*view.cam.z>radius)return null;
-  const dx=p.x-anchor.x,dy=p.y-anchor.y;
-  const lateral=Math.abs(dx*Math.sin(anchor.angle)-dy*Math.cos(anchor.angle))*view.cam.z;
-  if(lateral<(g.touch?30:24)||dist(p,nearest.stop)<dist(anchor,nearest.stop)+12/view.cam.z)return null;
-  const ids=g.original.ids.filter(id=>id!==nearest.id);
-  const loop=g.original.loop&&ids.length>=3;
-  return {id:nearest.id,ids,loop,plan:game.validate(g.id,ids,loop)};
+  if(!nearest||!departureDrag(nearest.anchor??g.anchor,nearest.stop,p,view.cam.z,g.touch))return null;
+  if(g.unhook?.id===nearest.id)return g.unhook;
+  const ids=g.original.ids.filter(id=>id!==nearest.id),loop=g.original.loop&&ids.length>=3;
+  return {id:nearest.id,ids,loop,preview:draftPreview(g,ids,loop,nearest.id)};
 }
 function attachGesture(event,g,capture){
   gesture={...g,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,capture,samples:[]};
@@ -4105,7 +4157,7 @@ function attachGesture(event,g,capture){
     const current=gesture;
     current.hold=setTimeout(()=>{
       if(gesture===current&&!current.changed&&!current.moved){
-        removeStop(current.from);gesture=null;dragPoint=null;
+        removeStop(current.from);cancelDrag(false);
       }
     },565);
   }
@@ -4198,20 +4250,21 @@ canvas.addEventListener('pointerdown',event=>{
   const arrow=view.directionHit(game,p,selectedTrain,touch?22:14);
   if(arrow&&game.reverseTrain(arrow)){uiSound('confirm');save();return;}
   const endpoint=view.endpointHit(game,p,touch?22:13);
-  const station=view.stationHit(game,p,touch?33:21);
+  const station=view.stationHit(game,p,touch?19:21);
   const hit=view.vehicleHit(game,p,touch?27:17);
-  const track=view.trackHit(game,p,touch?22:12);
+  const track=view.trackHit(game,p,touch?16:12);
+  const press=routePress(station?dist(p,station)*view.cam.z:Infinity,track?.gap??Infinity,endpoint?.gap??Infinity,hit?.gap??Infinity,touch);
   if(event.altKey&&station){removeStop(station);return;}
-  if(endpoint&&(!station||dist(p,station)*view.cam.z>12)&&!hit){
+  if(press==='end'){
     attachGesture(event,{...stationGesture(game.s.stations[endpoint.stop],endpoint.line),touch},canvas);
-  }else if(hit&&(!station||hit.gap<8||dist(station,p)*view.cam.z>11)){
+  }else if(press==='train'){
     const carriage=hit.coach&&(!hit.lead||event.altKey)&&game.s.mode!=='Extreme';
     attachGesture(event,{kind:carriage?'coach':'train',...hit,touch},canvas);
-  }else if(station){
+  }else if(press==='stop'){
     const g=stationGesture(station);
     if(g.id==null){reject('noSlots');return;}
     attachGesture(event,{...g,touch},canvas);
-  }else if(track){
+  }else if(press==='track'){
     const route=game.route(track.line);
     attachGesture(event,{kind:'insert',id:route.id,original:route,fromId:track.from,toId:track.to,
       at:null,anchor:track.point,ids:route.ids.slice(),loop:route.loop,touch},canvas);
@@ -4285,14 +4338,14 @@ function dragMove(event){
     }
     if(g.kind!=='route'&&g.kind!=='insert')continue;
     const held=game.s.stations[g.hover];
-    const radius=g.touch?28:20,near=view.stationHit(game,p,radius);
+    const radius=g.touch?18:16,near=view.stationHit(game,p,radius);
     // Keep a little hysteresis around the station but never let it hide a
     // closer stop on a busy map, especially when retracing the latest leg.
-    if(held&&dist(p,held)*view.cam.z<(g.touch?42:30)&&
+    if(held&&dist(p,held)*view.cam.z<(g.touch?22:21)&&
       (!near||near.id===held.id||(dist(p,near)+3/view.cam.z)>=dist(p,held))){g.unhook=null;continue;}
     g.hover=null;g.seen=null;
     for(const found of view.stationsAlong(game,previous,p,radius,g.at?.id)){
-      if(found.id===g.from?.id&&!g.changed)continue;
+      if(found.id===held?.id || found.id===g.from?.id&&!g.changed)continue;
       updateDraft(g,found);
     }
     if(near){
@@ -4304,14 +4357,10 @@ function dragMove(event){
       g.hover=near.id;updateDraft(g,near);
     }else if(g.invalid){
       g.invalid=null;g.remaining=null;
-      g.preview=g.changed?validPreview(g):null;
+      if(!g.changed)g.preview=null;
     }
     if(g.kind==='insert')g.unhook=pullOffStop(g,p);
   }
-}
-function validPreview(g){
-  const plan=game.validate(g.id,g.ids,g.loop);
-  return plan.geo?{...plan.geo,routes:plan.routes,line:g.id}:null;
 }
 function dragEnd(event){
   touches.delete(event.pointerId);
@@ -4347,8 +4396,8 @@ function dragEnd(event){
   }else if(g.kind==='coach'||g.kind==='train'){
     selectedTrain=g.train.id;selected=g.train.line;
   }else if(g.unhook){
-    const {plan,ids,loop}=g.unhook;
-    if(plan.error)reject(plan.error);else edit(g.id,ids,loop,true);
+    const {ids,loop}=g.unhook;
+    edit(g.id,ids,loop,true);
   }else if(g.invalid){
     reject(g.invalid);
   }else if(g.changed){
@@ -4382,14 +4431,13 @@ function mapOptions(){
   if(g&&(g.kind==='insert'||g.kind==='route')&&g.moved){
     preview=g.preview??null;hoverStation=preview?.removing??g.hover??keyboardStop;
     const target=g.hover!=null?game.s.stations[g.hover]:dragPoint&&{x:dragPoint.x,y:dragPoint.y-(g.touch?9/view.cam.z:0)};
-    if(g.unhook?.plan.geo){
-      const {id,plan}=g.unhook;
-      preview={...plan.geo,routes:plan.routes,line:g.id,invalid:!!plan.error,removing:id};
-      hoverStation=id;
-    }else if(target&&g.kind==='insert'&&(g.hover==null||g.invalid)){
+    if(g.unhook){
+      preview=g.unhook.preview;
+      hoverStation=g.unhook.id;
+    }else if(target&&g.kind==='insert'&&!preview&&(g.hover==null||g.invalid)){
       const a=g.at??game.s.stations[g.fromId],b=game.s.stations[g.toId];
       ghost=previewLink(a,target,b);
-    }else if(target&&g.at&&!g.loop&&(g.hover===null||g.invalid||!preview)){
+    }else if(target&&g.kind==='route'&&g.at&&!g.loop&&(g.hover==null||g.invalid||!preview)){
       ghost=previewLink(g.at,target);
     }
   }

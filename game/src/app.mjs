@@ -1,4 +1,4 @@
-import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, atDistance, clamp, colors, dist, wet} from './network.mjs';
+import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} from './network.mjs';
 import {MapView,previewLink,lineInk} from './map.mjs';
 import {cityHour,clockLabel,cityMinutes,serviceDay} from './daylight.mjs';
 import {SimulationClock,simRate} from './sim-clock.mjs';
@@ -6,6 +6,7 @@ import {journeyOutcomes} from './service.mjs';
 import {Sound} from './sound.mjs';
 import {snapTrack,snapCoach,inInventory} from './drop.mjs';
 import {EN,DE,icon,cityGerman} from './ui.mjs';
+import {departureDrag,routePress} from './route-drag.mjs';
 import {freshCitySeed} from './opening.mjs';
 
 const $=id=>document.getElementById(id);
@@ -424,6 +425,16 @@ function stationGesture(p,line=null){
     loop:false,original:route,side:route?.ids[0]===p.id?'start':'end',changed:false,preview:null,invalid:null,seen:p.id};
   return g;
 }
+// Only the changed route is drawn while dragging. Full-network routing and
+// permit validation run exactly once, when the player commits the edit.
+function draftPreview(g,ids,loop,removing=null){
+  const route={id:g.id,ids,loop},known=game.geo.lines.get(g.id),paths=new Map();
+  for(const [a,b] of edges(route)){
+    const key=edgeKey(a,b);
+    paths.set(key,known?.get(key)??previewLink(game.s.stations[a],game.s.stations[b]));
+  }
+  return {line:g.id,routes:[route],lines:new Map([[g.id,paths]]),removing};
+}
 function updateDraft(g,p){
   if(!p||g.seen===p.id||g.at?.id===p.id)return;
   g.seen=p.id;
@@ -465,12 +476,8 @@ function updateDraft(g,p){
       g.invalid='chooseStop';return;
     }
   }
-  const plan=game.validate(g.id,ids,loop);
-  g.invalid=plan.error??null;
-  g.remaining=plan.remaining;
-  if(plan.geo)g.preview={...plan.geo,routes:plan.routes,line:g.id,invalid:!!plan.error,
-    removing:g.original?.ids.find(id=>!ids.includes(id))};
-  if(plan.error)return;
+  g.invalid=null;
+  g.preview=draftPreview(g,ids,loop,g.original?.ids.find(id=>!ids.includes(id)));
   if(rewind>=0)prior.length=rewind;
   else prior.push({ids:g.ids,loop:g.loop,retract:g.retract,at:g.at});
   g.ids=ids;g.loop=loop;g.at=p;g.retract=retract;
@@ -490,19 +497,13 @@ function shortcutStop(g,destination){
 }
 function pullOffStop(g,p){
   if(g.kind!=='insert'||g.changed||g.hover!=null)return null;
-  const radius=g.touch?42:36;
   const options=[g.fromId,g.toId].filter(id=>outerNeighbor(g,id)!==null)
     .map(id=>({id,stop:game.s.stations[id]})).sort((a,b)=>dist(g.anchor,a.stop)-dist(g.anchor,b.stop));
   const nearest=g.detachGrip??options[0];
-  if(!nearest)return null;
-  const anchor=nearest.anchor??g.anchor;
-  if(dist(anchor,nearest.stop)*view.cam.z>radius)return null;
-  const dx=p.x-anchor.x,dy=p.y-anchor.y;
-  const lateral=Math.abs(dx*Math.sin(anchor.angle)-dy*Math.cos(anchor.angle))*view.cam.z;
-  if(lateral<(g.touch?30:24)||dist(p,nearest.stop)<dist(anchor,nearest.stop)+12/view.cam.z)return null;
-  const ids=g.original.ids.filter(id=>id!==nearest.id);
-  const loop=g.original.loop&&ids.length>=3;
-  return {id:nearest.id,ids,loop,plan:game.validate(g.id,ids,loop)};
+  if(!nearest||!departureDrag(nearest.anchor??g.anchor,nearest.stop,p,view.cam.z,g.touch))return null;
+  if(g.unhook?.id===nearest.id)return g.unhook;
+  const ids=g.original.ids.filter(id=>id!==nearest.id),loop=g.original.loop&&ids.length>=3;
+  return {id:nearest.id,ids,loop,preview:draftPreview(g,ids,loop,nearest.id)};
 }
 function attachGesture(event,g,capture){
   gesture={...g,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,capture,samples:[]};
@@ -510,7 +511,7 @@ function attachGesture(event,g,capture){
     const current=gesture;
     current.hold=setTimeout(()=>{
       if(gesture===current&&!current.changed&&!current.moved){
-        removeStop(current.from);gesture=null;dragPoint=null;
+        removeStop(current.from);cancelDrag(false);
       }
     },565);
   }
@@ -603,20 +604,21 @@ canvas.addEventListener('pointerdown',event=>{
   const arrow=view.directionHit(game,p,selectedTrain,touch?22:14);
   if(arrow&&game.reverseTrain(arrow)){uiSound('confirm');save();return;}
   const endpoint=view.endpointHit(game,p,touch?22:13);
-  const station=view.stationHit(game,p,touch?33:21);
+  const station=view.stationHit(game,p,touch?19:21);
   const hit=view.vehicleHit(game,p,touch?27:17);
-  const track=view.trackHit(game,p,touch?22:12);
+  const track=view.trackHit(game,p,touch?16:12);
+  const press=routePress(station?dist(p,station)*view.cam.z:Infinity,track?.gap??Infinity,endpoint?.gap??Infinity,hit?.gap??Infinity,touch);
   if(event.altKey&&station){removeStop(station);return;}
-  if(endpoint&&(!station||dist(p,station)*view.cam.z>12)&&!hit){
+  if(press==='end'){
     attachGesture(event,{...stationGesture(game.s.stations[endpoint.stop],endpoint.line),touch},canvas);
-  }else if(hit&&(!station||hit.gap<8||dist(station,p)*view.cam.z>11)){
+  }else if(press==='train'){
     const carriage=hit.coach&&(!hit.lead||event.altKey)&&game.s.mode!=='Extreme';
     attachGesture(event,{kind:carriage?'coach':'train',...hit,touch},canvas);
-  }else if(station){
+  }else if(press==='stop'){
     const g=stationGesture(station);
     if(g.id==null){reject('noSlots');return;}
     attachGesture(event,{...g,touch},canvas);
-  }else if(track){
+  }else if(press==='track'){
     const route=game.route(track.line);
     attachGesture(event,{kind:'insert',id:route.id,original:route,fromId:track.from,toId:track.to,
       at:null,anchor:track.point,ids:route.ids.slice(),loop:route.loop,touch},canvas);
@@ -690,14 +692,14 @@ function dragMove(event){
     }
     if(g.kind!=='route'&&g.kind!=='insert')continue;
     const held=game.s.stations[g.hover];
-    const radius=g.touch?28:20,near=view.stationHit(game,p,radius);
+    const radius=g.touch?18:16,near=view.stationHit(game,p,radius);
     // Keep a little hysteresis around the station but never let it hide a
     // closer stop on a busy map, especially when retracing the latest leg.
-    if(held&&dist(p,held)*view.cam.z<(g.touch?42:30)&&
+    if(held&&dist(p,held)*view.cam.z<(g.touch?22:21)&&
       (!near||near.id===held.id||(dist(p,near)+3/view.cam.z)>=dist(p,held))){g.unhook=null;continue;}
     g.hover=null;g.seen=null;
     for(const found of view.stationsAlong(game,previous,p,radius,g.at?.id)){
-      if(found.id===g.from?.id&&!g.changed)continue;
+      if(found.id===held?.id || found.id===g.from?.id&&!g.changed)continue;
       updateDraft(g,found);
     }
     if(near){
@@ -709,14 +711,10 @@ function dragMove(event){
       g.hover=near.id;updateDraft(g,near);
     }else if(g.invalid){
       g.invalid=null;g.remaining=null;
-      g.preview=g.changed?validPreview(g):null;
+      if(!g.changed)g.preview=null;
     }
     if(g.kind==='insert')g.unhook=pullOffStop(g,p);
   }
-}
-function validPreview(g){
-  const plan=game.validate(g.id,g.ids,g.loop);
-  return plan.geo?{...plan.geo,routes:plan.routes,line:g.id}:null;
 }
 function dragEnd(event){
   touches.delete(event.pointerId);
@@ -752,8 +750,8 @@ function dragEnd(event){
   }else if(g.kind==='coach'||g.kind==='train'){
     selectedTrain=g.train.id;selected=g.train.line;
   }else if(g.unhook){
-    const {plan,ids,loop}=g.unhook;
-    if(plan.error)reject(plan.error);else edit(g.id,ids,loop,true);
+    const {ids,loop}=g.unhook;
+    edit(g.id,ids,loop,true);
   }else if(g.invalid){
     reject(g.invalid);
   }else if(g.changed){
@@ -787,14 +785,13 @@ function mapOptions(){
   if(g&&(g.kind==='insert'||g.kind==='route')&&g.moved){
     preview=g.preview??null;hoverStation=preview?.removing??g.hover??keyboardStop;
     const target=g.hover!=null?game.s.stations[g.hover]:dragPoint&&{x:dragPoint.x,y:dragPoint.y-(g.touch?9/view.cam.z:0)};
-    if(g.unhook?.plan.geo){
-      const {id,plan}=g.unhook;
-      preview={...plan.geo,routes:plan.routes,line:g.id,invalid:!!plan.error,removing:id};
-      hoverStation=id;
-    }else if(target&&g.kind==='insert'&&(g.hover==null||g.invalid)){
+    if(g.unhook){
+      preview=g.unhook.preview;
+      hoverStation=g.unhook.id;
+    }else if(target&&g.kind==='insert'&&!preview&&(g.hover==null||g.invalid)){
       const a=g.at??game.s.stations[g.fromId],b=game.s.stations[g.toId];
       ghost=previewLink(a,target,b);
-    }else if(target&&g.at&&!g.loop&&(g.hover===null||g.invalid||!preview)){
+    }else if(target&&g.kind==='route'&&g.at&&!g.loop&&(g.hover==null||g.invalid||!preview)){
       ghost=previewLink(g.at,target);
     }
   }
