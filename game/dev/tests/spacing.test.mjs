@@ -60,8 +60,8 @@ assert.equal(pace([a,opposing]),cruise,'one active train in a direction has no h
 assert(pace([a,b])>=cruise*.85,'the advisory correction is gentle');
 const closer={...b,front:320,back:320};
 assert(pace([a,closer])<pace([a,b]),'speed eases off progressively at smaller gaps');
-const tolerated={...b,front:490,back:490};
-assert.equal(pace([a,tolerated]),cruise,'a gap within 20% of target needs no correction');
+const tolerated={...b,front:520,back:520};
+assert.equal(pace([a,tolerated]),cruise,'a gap within 12% of target needs no correction');
 const ring={length:900,loop:true};
 const ringFollower=unit(1,700,1,0,ring);
 const ringLeader=unit(2,100,1,30,ring), ringThird=unit(3,400,1,30,ring);
@@ -72,3 +72,27 @@ const tightFleet=[unit(1,0,1,0,tight),unit(2,30,1,0,tight),unit(3,60,1,0,tight)]
 assert(tightFleet.every(unit=>following(unit,tightFleet,cruise).speed>0),
   'a loop that is too short for the ordinary tail clearance does not deadlock at a standstill');
 console.log('PASS directional headway, mild speed correction, full consist clearance and loop seams.');
+
+// A busy leader loses a quarter of its time to station dwell. Compare the
+// spacing controller against Build 36 at the same initial gap and demand.
+function busyLeader(legacy){
+  const axis={length:1200,loop:true};
+  const follower=unit(1,0,1,cruise,axis),leader=unit(2,180,1,cruise,axis);
+  const dt=STEP;
+  let filtered=cruise,gap=0;
+  for(let i=0;i<32/dt;i++){
+    leader.velocity=(i*dt)%8<2?0:cruise;
+    const limit=following(follower,[follower,leader],cruise);
+    gap=(leader.front-follower.front+axis.length)%axis.length;
+    const t=Math.max(0,1-gap/(.8*600));
+    const chosen=legacy?cruise*(1-.15*t*t*(3-2*t)):limit.pace;
+    filtered+=(chosen-filtered)*(1-Math.exp(-dt/1.05));
+    follower.front=(follower.front+Math.min(filtered*dt,limit.space))%axis.length;
+    follower.back=follower.front;
+    leader.front=(leader.front+leader.velocity*dt)%axis.length;
+    leader.back=leader.front;
+  }
+  return gap;
+}
+assert(busyLeader(false)>busyLeader(true)+100,'stronger progressive braking rebuilds spacing through repeated busy stops');
+assert(busyLeader(false)>250,'busy-stop spacing improves from an initial 180-unit gap');

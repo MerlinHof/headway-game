@@ -299,9 +299,9 @@ function leaderAhead(current,others){
 }
 
 function following(current,others,cruise){
-  if(!current)return {space:Infinity,speed:cruise};
+  if(!current)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
-  if(!leader)return {space:Infinity,speed:cruise};
+  if(!leader)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const buffer=physicalBuffer(current,others);
   const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
   const aheadVelocity=Math.max(0,leader.velocity??0);
@@ -310,14 +310,15 @@ function following(current,others,cruise){
   if(current.active!==false&&leader.active!==false){
     const count=others.reduce((sum,t)=>sum+Number(t.dir===current.dir&&t.active!==false),0);
     if(count>1){
-      // Headway is advisory, with a 20% dead band. Ease in smoothly and
-      // cap the effect at 15% of cruise; only physical clearance can stop a train.
+      // A small margin avoids fighting an already healthy gap. A badly
+      // bunched follower must lose enough speed to make up for the leader
+      // spending more time serving busy platforms.
       const target=current.axis.length/count;
-      const t=clamp(1-frontGap/(.8*target),0,1);
-      speed*=1-.15*t*t*(3-2*t);
+      const t=clamp(1-frontGap/(.88*target),0,1);
+      speed*=1-.76*t*t*(3-2*t);
     }
   }
-  return {space,speed:Math.min(safe,speed)};
+  return {space,speed:Math.min(safe,speed),pace:speed,safe};
 }
 
 function intervalGap(a,b){
@@ -402,8 +403,8 @@ const {cityHour} = __headwayModules["daylight.mjs"];
 // A broad working-day baseline, two staggered travel peaks, and quieter
 // overnight travel. Endpoints match so midnight is not a demand boundary.
 const departures=[
-  [0,.54],[3,.43],[5,.64],[6.5,1.04],[8,1.77],[9.5,1.26],[11,1.04],
-  [14,1.07],[16,1.19],[17.5,1.83],[19.25,1.25],[20.75,.96],[22,.74],[24,.54]
+  [0,.49],[3,.39],[5,.57],[6.5,.90],[8,2.38],[9.5,1.21],[11,.95],
+  [14,.99],[16,1.11],[17.5,2.49],[19.25,1.18],[20.75,.86],[22,.65],[24,.49]
 ];
 const smooth=t=>t*t*(3-2*t);
 // Smoothstep integrates to 1/2, just like linear interpolation. Normalize
@@ -430,7 +431,7 @@ function ridershipAt(time,dayLength){
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
 // additional stop from adding a full new neighborhood of demand.
-const DEMAND_TUNING=1.29;
+const DEMAND_TUNING=1.44;
 function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   // A modest size-dependent lift, capped before it can outgrow the fleet.
@@ -793,13 +794,9 @@ function visualCouplerDistance(index,zoom,ghost=false,train=null){
   const scale=vehicleBodyScale(zoom);
   return (ghost?locomotiveBody.length:(vehicleBody(index-1).length+vehicleBody(index).length)/2)*scale+bodyGap(zoom,scale);
 }
-function projectedHalfBody(body,angle,axis,scale){
-  return (body.length*Math.abs(Math.cos(angle-axis))+body.height*Math.abs(Math.sin(angle-axis)))*scale/2;
-}
 function visualFormation(train,path,logicalDistance,terminalApproach=false,nextPath=null,zoom=1,ghost=false){
   const d=clamp(logicalDistance,0,path.length),cars=train.cars;
   if(!cars)return [paintPose(train,path,nextPath,d)];
-  const scale=vehicleBodyScale(zoom),gap=bodyGap(zoom,scale);
   const desired=Array.from({length:cars},(_,i)=>visualCouplerDistance(i+1,zoom,ghost,train));
   const span=desired.reduce((a,b)=>a+b,0), fit=Math.max(0,path.length-4);
   // Paint from the same terminal anchor at the reversal, but use the
@@ -808,38 +805,14 @@ function visualFormation(train,path,logicalDistance,terminalApproach=false,nextP
   const phase=terminalApproach?clamp(1-(path.length-d)/Math.max(span+15,30),0,1):0;
   const approach=phase*phase*(3-2*phase);
   const squeeze=Math.min(train.departedTerminal?lead/span:1,span>fit?mix(1,fit/span,approach):1);
-  const correction=clamp((squeeze-.82)/.18,0,1);
   const onward=terminalApproach?null:nextPath;
   const poses=[paintPose(train,path,onward,lead)];
-  for(let i=1;i<=cars;i++){
-    const ahead=poses[i-1],nominal=desired[i-1]*squeeze;
-    const before=vehicleBody(ghost?0:i-1);
-    const after=vehicleBody(ghost?0:i);
-    // Curves change the two facing silhouettes. Find a bounded correction
-    // along the actual track, not a cosmetic displacement off the rail.
-    const spacingError=pose=>{
-      const axis=heading(ahead,pose);
-      return dist(ahead,pose)-projectedHalfBody(before,ahead.angle,axis,scale)-
-        projectedHalfBody(after,pose.angle,axis,scale)-gap;
-    };
-    let minimum=nominal*.74,maximum=nominal*1.35;
-    if(train.departedTerminal)maximum=Math.min(maximum,Math.max(0,ahead.distance));
-    const atOffset=offset=>paintPose(train,path,onward,ahead.distance-offset);
-    let offset=Math.min(nominal,maximum),pose=atOffset(offset);
-    // Find a local offset near the nominal spacing. Use the best bracket
-    // around nominal, then blend continuously as a short leg compresses.
-    const error=spacingError(pose);
-    if(correction>0&&maximum>minimum&&Math.abs(error)>1e-6){
-      if(error>0)maximum=offset;else minimum=offset;
-      let low=spacingError(atOffset(minimum)),high=spacingError(atOffset(maximum));
-      for(let j=0;j<8;j++){
-        const mid=(minimum+maximum)/2,e=spacingError(atOffset(mid));
-        if(e>0){maximum=mid;high=e;}else{minimum=mid;low=e;}
-      }
-      const root=low>=0?minimum:high<=0?maximum:mix(minimum,maximum,-low/(high-low));
-      pose=atOffset(mix(offset,root,correction*correction*(3-2*correction)));
-    }
-    poses.push(pose);
+  let offset=0;
+  // Fixed distances along the rail act like coupled carriages. Inside
+  // corners can overlap visually rather than forcing each car back and forth.
+  for(const distance of desired){
+    offset+=distance*squeeze;
+    poses.push(paintPose(train,path,onward,lead-offset));
   }
   return poses;
 }
@@ -2534,7 +2507,15 @@ class Network {
         t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed,curveSpeedLimit(path,t.distance,this.city.speed));
       }
       const follow=separation.get(t.id);
-      if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.speed,t.velocity-155*dt));
+      // Smooth the service-speed correction separately; changes such as
+      // the leader reversing should not cause a sudden throttle jump.
+      const pace=this.headwayPace??=new WeakMap();
+      const lastPace=pace.get(t)??this.city.speed;
+      const speedTarget=follow?.pace??this.city.speed;
+      const nextPace=mix(lastPace,speedTarget,1-Math.exp(-dt/1.05));
+      pace.set(t,nextPace);
+      t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-100*dt));
+      if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
       const movement=Math.min(t.velocity*dt,follow?.space??Infinity);
       if(movement<t.velocity*dt)t.velocity=movement/dt;
       t.distance+=movement;

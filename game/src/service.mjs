@@ -60,9 +60,9 @@ function leaderAhead(current,others){
 }
 
 export function following(current,others,cruise){
-  if(!current)return {space:Infinity,speed:cruise};
+  if(!current)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
-  if(!leader)return {space:Infinity,speed:cruise};
+  if(!leader)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const buffer=physicalBuffer(current,others);
   const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
   const aheadVelocity=Math.max(0,leader.velocity??0);
@@ -71,14 +71,15 @@ export function following(current,others,cruise){
   if(current.active!==false&&leader.active!==false){
     const count=others.reduce((sum,t)=>sum+Number(t.dir===current.dir&&t.active!==false),0);
     if(count>1){
-      // Headway is advisory, with a 20% dead band. Ease in smoothly and
-      // cap the effect at 15% of cruise; only physical clearance can stop a train.
+      // A small margin avoids fighting an already healthy gap. A badly
+      // bunched follower must lose enough speed to make up for the leader
+      // spending more time serving busy platforms.
       const target=current.axis.length/count;
-      const t=clamp(1-frontGap/(.8*target),0,1);
-      speed*=1-.15*t*t*(3-2*t);
+      const t=clamp(1-frontGap/(.88*target),0,1);
+      speed*=1-.76*t*t*(3-2*t);
     }
   }
-  return {space,speed:Math.min(safe,speed)};
+  return {space,speed:Math.min(safe,speed),pace:speed,safe};
 }
 
 export function intervalGap(a,b){

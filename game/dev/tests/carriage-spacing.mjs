@@ -28,15 +28,24 @@ for(const zoom of [.26,.6,1,1.55,3.8]){
       }
     }
   }
+  let overlap=false;
   for(const path of [elbow,reverseElbow]){
-    for(let d=150;d<243;d+=3){
+    let prior;
+    for(let d=150;d<243;d+=.25){
       const poses=visualFormation(base,path,d,false,null,zoom);
       for(let i=1;i<poses.length;i++){
-        const actual=gap(poses[i-1],poses[i],i,zoom);
-        assert(actual>.15&&actual<4.2,`curve clearance ${actual} at zoom ${zoom} distance ${d}`);
+        overlap||=gap(poses[i-1],poses[i],i,zoom)<0;
+        assert(Math.abs(poses[i-1].distance-poses[i].distance-visualCouplerDistance(i,zoom))<1e-8,
+          'the curve does not stretch or compress the coupler');
       }
+      if(prior)for(const [i,pose] of poses.entries()){
+        assert(Math.hypot(pose.x-prior[i].x,pose.y-prior[i].y)<=.250001,
+          'each carriage advances smoothly even at the sharpest part of the bend');
+      }
+      prior=poses;
     }
   }
+  assert(overlap,'inside corners can overlap without pushing the carriages apart');
   // At a normal terminus a reversed train uses nearly the same painted
   // footprint. The two vehicle lengths only differ by 1.5 units.
   const inbound=visualFormation(base,straight,straight.length,true,reverse,zoom);
