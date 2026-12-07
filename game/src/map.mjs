@@ -448,7 +448,7 @@ export class MapView {
       ctx.fillStyle='rgba(15,24,27,'+alpha+')';
       ctx.beginPath();
       for(const [i,p] of poses.entries()){
-        const physical=physicalVehicleIndex(t,i),{length,height}=vehicleBody(physical);
+        const {length,height}=vehicleBody(i);
         ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(physicalVehicleAngle(t,p.angle));ctx.scale(size,size);
         ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,vehicleCorners(t,i));
         ctx.restore();
@@ -478,7 +478,7 @@ export class MapView {
     const stroke=palette[t.line],foreground=lineInk(stroke);
     for(let i=t.cars;i>=0;i--){
       const p=poses[i];
-      const physical=physicalVehicleIndex(t,i),{length,height}=vehicleBody(physical);
+      const physical=physicalVehicleIndex(t,i),{length,height}=vehicleBody(i);
       const coach=n.coachAt(t,i),angle=physicalVehicleAngle(t,p.angle);
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);

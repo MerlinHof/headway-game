@@ -112,12 +112,31 @@ for(const cars of [0,1,2,3]){
   assert(after.bodies.slice(0,-1).every(p=>p.radii===2));
   for(const [i,p] of before.bodies.entries()){
     const q=after.bodies.at(-1-i);
-    assert(Math.hypot(p.x-q.x,p.y-q.y)<1e-8,'same physical body center');
+    assert(Math.hypot(p.x-q.x,p.y-q.y)<1.6,'physical bodies stay in place as their silhouettes switch');
     assert(Math.cos(p.angle-q.angle)>.999999);
-    assert.deepEqual([p.w,p.h],[q.w,q.h]);
+    assert.equal(p.w,i===cars?32.5:31);
+    assert.equal(q.w,i===0?32.5:31);
   }
   for(const [i,p] of before.riders.entries()){
     const q=after.riders[i];assert.equal(p.id,q.id);
-    assert(Math.hypot(p.x-q.x,p.y-q.y)<1e-8,'same passenger on the same seat');
+    assert(Math.hypot(p.x-q.x,p.y-q.y)<1.6,'same passenger on the same seat');
   }
+}
+
+// A reversed lead selects the entire train. The old locomotive is
+// detachable as a carriage without changing the train ID or losing riders.
+for(const city of [0,6,7]){
+  const n=new Network(city,'Creative',233);
+  const t={id:1,cars:2,coaches:[20,21],reversed:true,line:0,people:[]};
+  assert.deepEqual([0,1,2].map(i=>n.coachAt(t,i)),[null,20,21]);
+  assert.equal(n.coachBody(t,21),0);
+  n.attachCoach(t,22);
+  assert.deepEqual([0,1,2,3].map(i=>n.coachAt(t,i)),[null,20,21,22]);
+  t.people=Array.from({length:n.capacity(t)},(_,seat)=>({seat})).filter(p=>!n.coachReleaseSeat(t,p.seat,22));
+  t.carMove={coach:22,target:null};
+  n.finishCoach(t);
+  assert.equal(t.id,1);
+  assert.deepEqual(t.people.map(p=>p.seat),Array.from({length:n.capacity(t)},(_,i)=>i));
+  t.reversed=false;
+  assert.equal(n.coachAt(t,0),null);
 }

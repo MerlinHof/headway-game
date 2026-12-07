@@ -296,8 +296,7 @@ export const physicalVehicleAngle=(train,angle)=>angle+(train.reversed?Math.PI:0
 const bodyGap=(zoom,scale)=>Math.min(3.2/zoom,4.0*scale);
 export function visualCouplerDistance(index,zoom,ghost=false,train=null){
   const scale=vehicleBodyScale(zoom);
-  const physical=i=>train?physicalVehicleIndex(train,i):i;
-  return (ghost?locomotiveBody.length:(vehicleBody(physical(index-1)).length+vehicleBody(physical(index)).length)/2)*scale+bodyGap(zoom,scale);
+  return (ghost?locomotiveBody.length:(vehicleBody(index-1).length+vehicleBody(index).length)/2)*scale+bodyGap(zoom,scale);
 }
 function projectedHalfBody(body,angle,axis,scale){
   return (body.length*Math.abs(Math.cos(angle-axis))+body.height*Math.abs(Math.sin(angle-axis)))*scale/2;
@@ -319,8 +318,8 @@ export function visualFormation(train,path,logicalDistance,terminalApproach=fals
   const poses=[paintPose(train,path,onward,lead)];
   for(let i=1;i<=cars;i++){
     const ahead=poses[i-1],nominal=desired[i-1]*squeeze;
-    const before=vehicleBody(ghost?0:physicalVehicleIndex(train,i-1));
-    const after=vehicleBody(ghost?0:physicalVehicleIndex(train,i));
+    const before=vehicleBody(ghost?0:i-1);
+    const after=vehicleBody(ghost?0:i);
     // Curves change the two facing silhouettes. Find a bounded correction
     // along the actual track, not a cosmetic displacement off the rail.
     const spacingError=pose=>{
@@ -1309,7 +1308,7 @@ export class Network {
     if(kind==='hub'){if(!target||target.hub)return false;target.hub=true;}
     if(kind==='car'){
       if(!this.canAttach(target))return false;
-      target.coaches.push(++this.s.serial);target.cars=target.coaches.length;
+      this.attachCoach(target,++this.s.serial);
     }
     this.s.stock[kind]--;this.dirty=true;
     this.events.push({type:'placement',line:target.line});
@@ -1343,8 +1342,8 @@ export class Network {
     const result=formationInterval(axis,train,headDistance,tailDistance);
     if(!result)return null;
     const footprint=includeBodies?{
-      nose:result.front+result.dir*bodyReach(physicalVehicleIndex(train,0)),
-      rear:result.back-result.dir*bodyReach(physicalVehicleIndex(train,train.cars))
+      nose:result.front+result.dir*bodyReach(0),
+      rear:result.back-result.dir*bodyReach(train.cars)
     }:{};
     const stationary=train.exchange||train.parked||train.dwell>0;
     return {...result,...footprint,id:train.id,line:train.line,velocity:stationary?0:train.velocity??0};
@@ -1406,8 +1405,39 @@ export class Network {
     return train.cars+pending<3&&length>=(train.cars+pending+2)*24;
   }
   coachAt(train,index){
+    if(index===0)return null;
     const physical=physicalVehicleIndex(train,index);
-    return physical===0?null:train.coaches[physical-1];
+    // When the far end leads, its coach token now identifies the former
+    // locomotive at the tail. The train ID still identifies the whole consist.
+    return train.coaches[physical===0?train.cars-1:physical-1];
+  }
+  coachBody(train,coach){
+    const index=train.coaches.indexOf(coach);
+    return index<0?-1:train.reversed&&index===train.cars-1?0:index+1;
+  }
+  coachReleaseSeat(train,seat,coach){
+    const physical=this.coachBody(train,coach);
+    if(physical<0)return false;
+    const {seats,carSeats}=this.city;
+    if(physical===0)return seat<seats||seat>=seats*2&&seat<seats+carSeats;
+    return Math.floor((seat-seats)/carSeats)===physical-1;
+  }
+  attachCoach(train,coach){
+    if(train.reversed){
+      const {seats,carSeats}=this.city;
+      // Preserve the old physical first vehicle and its seats as the new
+      // second body; existing passengers retain their physical positions.
+      if(seats<=carSeats){
+        for(const rider of train.people)rider.seat+=rider.seat<seats?seats:carSeats;
+        if(train.cars)train.coaches.unshift(train.coaches.pop());
+        train.coaches.push(coach);
+      }else{
+        // Modified balance can make the original block larger than a coach.
+        // Keep its seat layout and retain the established attach behavior.
+        train.coaches.push(coach);
+      }
+    }else train.coaches.push(coach);
+    train.cars=train.coaches.length;
   }
   capacity(train){return this.city.seats+train.cars*this.city.carSeats;}
   moveCoach(train,coach,target){
@@ -1421,13 +1451,21 @@ export class Network {
     const {coach,target}=train.carMove;
     train.carMove=null;
     const index=train.coaches.indexOf(coach);
+    const physical=this.coachBody(train,coach);
     train.coaches.splice(index,1);
     train.cars=train.coaches.length;
-    const from=this.city.seats+index*this.city.carSeats;
-    for(const rider of train.people)if(rider.seat>=from+this.city.carSeats)rider.seat-=this.city.carSeats;
+    const {seats,carSeats}=this.city;
+    if(physical===0){
+      // The next physical car takes over seat block zero. Keep riders in
+      // their own vehicle; any seats that won't fit were emptied first.
+      for(const rider of train.people)rider.seat-=rider.seat<seats+carSeats?seats:carSeats;
+    }else{
+      const from=seats+(physical-1)*carSeats;
+      for(const rider of train.people)if(rider.seat>=from+carSeats)rider.seat-=carSeats;
+    }
     const recipient=this.s.trains.find(t=>t.id===target);
     if(this.canAttach(recipient)){
-      recipient.coaches.push(coach);recipient.cars=recipient.coaches.length;
+      this.attachCoach(recipient,coach);
     }else this.s.stock.car++;
     this.events.push({type:'placement',line:recipient?.line??train.line});
   }
@@ -1673,8 +1711,7 @@ export class Network {
   }
   wantsOff(train,p,station,future){
     if(p.shape===station.shape||train.pending&&!train.pending.sameLine||!future)return true;
-    const index=train.coaches.indexOf(train.carMove?.coach);
-    if(index>=0&&Math.floor((p.seat-this.city.seats)/this.city.carSeats)===index)return true;
+    if(train.carMove&&this.coachReleaseSeat(train,p.seat,train.carMove.coach))return true;
     const continuing={...train,to:future[0],dir:future[1]};
     const direct=this.ride(continuing,p,station);
     const choice=this.cost[p.shape].get(station.id)??Infinity;
