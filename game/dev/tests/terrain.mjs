@@ -3,7 +3,7 @@ import {Network,CITIES,shoreClear,wet} from '../../src/network.mjs';
 import {reliefContours,sunlight} from '../../src/terrain.mjs';
 import {MapView,roundedOutline} from '../../src/map.mjs';
 for(const c of CITIES){
-  const n=new Network(c.id,'Standard',642);
+  const n=new Network(c.id,'Standard',642,null,{},true);
   assert.equal(n.city.water,c.water);
   assert(c.water.length>=4,c.name+' has at least four distinct waterways');
   for(const raw of c.rawWater.filter(r=>r.every(([x,y])=>Math.abs(x)<2120&&Math.abs(y)<1510))){

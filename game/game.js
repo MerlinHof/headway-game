@@ -46,7 +46,63 @@ function curveSpeedLimit(path,distance,cruise){
   }
   return cruise;
 }
-return {curveSpeedLimit, isQuarterTurn, stationCornerLimit};
+
+// Express units use line speed on straight track and a separate braking
+// envelope before significant curves. Service stops impose their own envelope.
+const EXPRESS_SPEED=3.6;
+const EXPRESS_ACCEL=170;
+const EXPRESS_BRAKE=235;
+const EXPRESS_UNLOCKS=Object.freeze([{day:4,stops:18},{day:7,stops:30}].map(Object.freeze));
+function expressCurveLimit(path,distance,base){
+  const max=base*EXPRESS_SPEED;
+  let cap=max;
+  for(const [start,end] of expressBends(path)){
+    if(end<distance)continue;
+    const reduced=base*.93;
+    cap=Math.min(cap,Math.sqrt(reduced*reduced+2*EXPRESS_BRAKE*Math.max(0,start-distance)));
+    if(cap===max)break;
+  }
+  return cap;
+}
+const fastBendCache=new WeakMap();
+function expressBends(path){
+  if(fastBendCache.has(path))return fastBendCache.get(path);
+  const corners=[],{points,lengths}=path;
+  let run=null;
+  const flush=()=>{
+    if(run&&Math.abs(run.angle)>=Math.PI/7){
+      corners.push([Math.max(0,run.start-8),Math.min(path.length,run.end+8)]);
+    }
+    run=null;
+  };
+  for(let i=1;i<points.length-1;i++){
+    const a=points[i-1],p=points[i],b=points[i+1];
+    if(Math.hypot(p.x-a.x,p.y-a.y)<1e-5||Math.hypot(b.x-p.x,b.y-p.y)<1e-5)continue;
+    const delta=Math.atan2(b.y-p.y,b.x-p.x)-Math.atan2(p.y-a.y,p.x-a.x);
+    const angle=Math.atan2(Math.sin(delta),Math.cos(delta)),at=lengths[i];
+    if(Math.abs(angle)<.005)continue;
+    if(run&&(at-run.end>19||Math.sign(angle)!==Math.sign(run.angle)))flush();
+    if(run){run.angle+=angle;run.end=at;}else run={angle,start:at,end:at};
+  }
+  flush();fastBendCache.set(path,corners);return corners;
+}
+const fastTripCache=new WeakMap();
+// Timetable approximation: run between stops, not length divided by top speed.
+function expressTripTime(path,base){
+  let speeds=fastTripCache.get(path);
+  if(!speeds){speeds=new Map();fastTripCache.set(path,speeds);}
+  if(speeds.has(base))return speeds.get(base);
+  const samples=Math.max(1,Math.ceil(path.length/16)),step=path.length/samples;
+  let speed=0,time=0;
+  for(let i=1;i<=samples;i++){
+    const d=i*step;
+    const next=Math.min(Math.sqrt(speed*speed+2*EXPRESS_ACCEL*step),
+      Math.sqrt(2*EXPRESS_BRAKE*Math.max(0,path.length-d)),expressCurveLimit(path,d,base));
+    time+=step*2/Math.max(14,speed+next);speed=next;
+  }
+  speeds.set(base,time);return time;
+}
+return {EXPRESS_UNLOCKS, curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime};
 })();
 
 // priority-queue.mjs
@@ -121,7 +177,26 @@ function connectedRoutes(routes){
   }
   return membership;
 }
-return {routeTopology, nextStop, direction, connectedRoutes};
+
+// Penalize short hooks that overshoot the rectangle between adjacent stops.
+// With octolinear rails the necessary one-elbow route always stays inside
+// it. Big deviations still remain available for shoreline/station bypasses.
+function localHookCost(points){
+  if(points.length<4)return 0;
+  const start=points[0],end=points.at(-1);
+  const x0=Math.min(start.x,end.x),x1=Math.max(start.x,end.x);
+  const y0=Math.min(start.y,end.y),y1=Math.max(start.y,end.y);
+  let excess=0;
+  for(let i=1;i<points.length-1;i++){
+    const {x,y}=points[i];
+    excess=Math.max(excess,x0-x,x-x1,y0-y,y-y1);
+  }
+  // Strongest on noticeable but short jogs. Do not penalize broad, clean
+  // detours (e.g. intentionally using the next dry strip along a river).
+  if(excess<2||excess>30)return 0;
+  return Math.min(7,(excess-2)*.75)*(1-Math.max(0,excess-20)*.1);
+}
+return {routeTopology, nextStop, direction, connectedRoutes, localHookCost};
 })();
 
 // geography.mjs
@@ -220,7 +295,99 @@ function tributary(poly,i,depth,flow){
 }
 const inletSites=[[0,1,410,.13],[0,1,350,-.08],[1,1,345,.10],[0,1,358,-.10],
   [1,1,300,.08],[0,1,260,-.06],[0,1,360,.12],[0,1,406,-.10],[0,1,385,.08],[1,1,330,-.07]];
-function cityGeography(id){
+const islandSites=[
+  [[1600,345,64,43,.4],[2470,390,97,47,.3]],
+  [[-1120,-248,68,31,.14],[2320,39,86,33,.43],[-670,462,64,43,.2]],
+  [[1570,343,104,57,-.3],[-1670,-475,101,46,.2],[2670,499,122,55,.38]],
+  [[-1140,126,69,34,.5],[1980,345,88,42,.35],[-667,449,70,43,.45]],
+  [[-1280,501,104,52,.28],[1480,-419,85,41,-.5],[2510,565,133,61,.38]],
+  [[730,565,164,92,-.27],[1160,491,118,66,-.3],[2110,316,113,70,.41],[2650,462,160,79,.6]],
+  [[-1570,-414,78,34,-.3],[2120,92,80,40,.11],[-588,404,76,45,-.38]],
+  [[1590,480,91,40,.5],[-2100,497,91,41,-.11]],
+  [[-217,-1060,36,95,-.14],[-145,922,55,119,-.2],[-247,1700,52,98,.32]],
+  [[920,623,138,84,-.3],[1760,649,158,78,.4],[2280,539,126,59,-.3],[1010,-378,79,33,-.4]]
+];
+const smooth=t=>t*t*(3-2*t);
+const bounded=(x,min,max)=>Math.max(min,Math.min(x,max));
+const inside=(poly,x,y)=>{
+  let state=false;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+    const [a,b]=poly[i],[c,d]=poly[j];
+    if((b>y)!==(d>y)&&x<(c-a)*(y-b)/(d-b)+a)state=!state;
+  }
+  return state;
+};
+function series(seed,id){
+  let x=(seed^Math.imul(id+17,0x9e3779b9))>>>0||1;
+  return ()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return (x>>>0)/4294967296;};
+}
+function seededWater(primary,lakes,id,seed){
+  const rand=series(seed,id),phase=rand()*Math.PI*2,phase2=rand()*Math.PI*2;
+  const transform=([x,y])=>{
+    // Keep established opening station positions and the central basin.
+    // Fade down to zero at chart seams before attaching far water.
+    const normalized=Math.max(Math.abs(x)/3150,Math.abs(y)/2250);
+    const weight=smooth(bounded((normalized-.24)/.28,0,1))*smooth(bounded((1-normalized)/.24,0,1));
+    return [x+weight*(83*Math.sin(y/390+phase)+37*Math.sin(x/260+phase2)),
+      y+weight*(91*Math.sin(x/470+phase2)+41*Math.sin(y/230+phase))];
+  };
+  const major=primary.map((poly,index)=>{
+    const channel=poly.some(([x,y])=>Math.abs(x)>3450||Math.abs(y)>2450);
+    if(!channel)return poly.map(transform);
+    const width=1.14+(id%4)*.034, horizontal=id!==8;
+    const seam=horizontal?0:1, span=horizontal?1:0;
+    const river=index<2&&!(index===0&&(id===5||id===9));
+    const getMiddle=coordinate=>{
+      const cuts=[];
+      for(let i=0;i<poly.length;i++){
+        const a=poly[i],b=poly[(i+1)%poly.length];
+        if((a[seam]>coordinate)===(b[seam]>coordinate))continue;
+        cuts.push(a[span]+(b[span]-a[span])*(coordinate-a[seam])/(b[seam]-a[seam]));
+      }
+      return cuts.length?(Math.min(...cuts)+Math.max(...cuts))/2:null;
+    };
+    return poly.flatMap((p,i)=>{
+      const q=poly[(i+1)%poly.length];
+      const length=Math.hypot(p[0]-q[0],p[1]-q[1]);
+      const steps=Math.max(1,Math.ceil(length/155));
+      return Array.from({length:steps},(_,j)=>{
+          const a=j/steps,at=p.map((v,k)=>v+(q[k]-v)*a),coordinate=at[seam];
+          const near= smooth(bounded((Math.abs(coordinate)-610)/620,0,1));
+          const rim= smooth(bounded((Math.abs(coordinate)-(horizontal?3050:2170))/440,0,1));
+          if(river&&near>0&&rim<1){
+            const middle=getMiddle(coordinate);
+            if(middle!=null)at[span]+=(at[span]-middle)*(width-1)*near*(1-rim);
+          }
+          return transform(at);
+        });
+    });
+  });
+  const shifted=lakes.map(poly=>poly.map(transform));
+  const islands=[],waters=[...major,...shifted];
+  for(const [x,y,w,h,angle] of islandSites[id]){
+    const target=[x+(rand()-.5)*95,y+(rand()-.5)*84];
+    const bearing=angle+(rand()-.5)*.49;
+    const phase=rand()*12;
+    outer: for(const size of [1,.84,.68]){
+      for(let j=0;j<26;j++){
+        const d=j===0?0:37+Math.sqrt(j-1)*25,t=j*2.399963;
+        const cx=target[0]+Math.cos(t)*d,cy=target[1]+Math.sin(t)*d;
+        if(Math.abs(cx)>2920||Math.abs(cy)>1980||Math.hypot(cx,cy)<580||
+           islands.some(other=>other.some(([a,b])=>Math.hypot(a-cx,b-cy)<w+37)))continue;
+        const rim=lake(cx,cy,w*size+23,h*size+23,bearing,phase);
+        // Require margin everywhere so corner smoothing and shoreline
+        // details can't accidentally join the island to the real coast.
+        const limit=rim.flatMap((p,k)=>{const q=rim[(k+1)%rim.length];return [p,[(p[0]+q[0])/2,(p[1]+q[1])/2]];});
+        if(waters.some((poly,index)=>inside(poly,cx,cy)&&limit.every(([a,b])=>
+          inside(poly,a,b)&&waters.every((other,j)=>j===index||!inside(other,a,b))))){
+          islands.push(lake(cx,cy,w*size,h*size,bearing,phase));break outer;
+        }
+      }
+    }
+  }
+  return {water:[...major,...shifted],islands};
+}
+function cityGeography(id,seed=null){
   const [description,water,waterSeams]=maps[id];
   const [channel,bank,depth,flow]=inletSites[id];
   const primary=water.map((p,j)=>{
@@ -230,7 +397,8 @@ function cityGeography(id){
     return j===channel?tributary(widened,bank,id===8?-depth:depth,flow):widened;
   });
   const lakes=hinterlandLakes[id].map(([x,y,w,h,angle],i)=>lake(x,y,w,h,angle,id*1.7+i*.51));
-  return {description,water:[...primary,...lakes],waterSeams:waterSeams.map(rim),chart:LAND_LIMITS};
+  const geography=seed==null?{water:[...primary,...lakes],islands:[]}:seededWater(primary,lakes,id,seed);
+  return {description,...geography,waterSeams:waterSeams.map(rim),chart:LAND_LIMITS};
 }
 return {cityGeography, LAND_LIMITS, MAP_REVISION};
 })();
@@ -748,9 +916,9 @@ return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestinatio
 
 // network.mjs
 __headwayModules["network.mjs"] = (() => {
-const {curveSpeedLimit, isQuarterTurn, stationCornerLimit} = __headwayModules["track-speed.mjs"];
+const {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, EXPRESS_UNLOCKS, expressCurveLimit, expressTripTime} = __headwayModules["track-speed.mjs"];
 const {Heap} = __headwayModules["priority-queue.mjs"];
-const {routeTopology, nextStop, direction, connectedRoutes} = __headwayModules["route-topology.mjs"];
+const {routeTopology, nextStop, direction, connectedRoutes, localHookCost} = __headwayModules["route-topology.mjs"];
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
 const {displayWater} = __headwayModules["camera.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
@@ -858,17 +1026,21 @@ function insideBanks(index,x,y){
     return inside;
   });
 }
-function wet(city,x,y){return insideBanks(banks(city.water),x,y);}
+const emptyIslands=[];
+function wet(city,x,y){
+  return insideBanks(banks(city.water),x,y)&&!insideBanks(banks(city.islands??emptyIslands),x,y);
+}
 const waterCache=new WeakMap();
 function waterSpans(city,path){
   const cached=waterCache.get(path);
   if(cached)return cached;
   const pts=path.points,spans=[],index=banks(city.water);
+  const islands=banks(city.islands??emptyIslands),edges=islands.length?[...index,...islands]:index;
   let open=null;
   for(let n=1;n<pts.length;n++){
     const a=pts[n-1],b=pts[n],dx=b.x-a.x,dy=b.y-a.y, intervals=[0,1];
     const l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);
-    for(const bank of index){
+    for(const bank of edges){
       if(r<bank.l||l>bank.r||bottom<bank.t||t>bank.b)continue;
       for(const edge of bank.segments){
         if(r<edge.l||l>edge.r||bottom<edge.t||t>edge.b)continue;
@@ -882,7 +1054,7 @@ function waterSpans(city,path){
     for(let i=1;i<intervals.length;i++){
       if(intervals[i]-intervals[i-1]<1e-8)continue;
       const [from,to]=[intervals[i-1],intervals[i]], t=(from+to)/2;
-      if(insideBanks(index,a.x+dx*t,a.y+dy*t)){
+      if(insideBanks(index,a.x+dx*t,a.y+dy*t)&&!insideBanks(islands,a.x+dx*t,a.y+dy*t)){
         if(!open){
           open=[mix(path.lengths[n-1],path.lengths[n],from),0];
           spans.push(open);
@@ -910,7 +1082,7 @@ function sameCrossing([a,b],[c,d],maxDistance=crossingMatchDistance){
 }
 function shoreClear(city,p,margin=17){
   if(wet(city,p.x,p.y))return false;
-  return city.water.every(poly=>poly.every(([x,y],i)=>{
+  return [...city.water,...(city.islands??emptyIslands)].every(poly=>poly.every(([x,y],i)=>{
     const [ex,ey]=poly[(i+1)%poly.length];
     return project(p,{x,y},{x:ex,y:ey}).gap>=margin;
   }));
@@ -1648,7 +1820,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
           const excess=Math.max(0,polylineLength-shortest);
           const deviation=Math.max(...pts.map(p=>project(p,start,end).gap));
           const cost=used*420+collision*75+submersion*.022+excess*.29+
-            trackShapeCost(pts)+Math.min(excess,deviation)*.14-
+            trackShapeCost(pts)+(!classic&&!used&&!collision?localHookCost(pts):0)+Math.min(excess,deviation)*.14-
             demandCredit(pts,catchments,direct);
           return [{pts,cost,index,used}];
         }));
@@ -1736,11 +1908,13 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
   return {lines,total,crossings,choices,conflicts,memberships};
 }
 
-const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
+const onLine=(line,stop,dir,kind='loco')=>line+'/'+stop+'/'+dir+(kind==='express'?'/express':'');
+const serviceKind=train=>train.kind==='express'?'express':'loco';
+const trainNode=(train,stop,dir)=>onLine(train.line,stop,dir,serviceKind(train));
 
 const trackStyles=['smooth','angular','classic'];
 class Network {
-  constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
+  constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false,seededPreview=false){
     this.s=snapshot??{city,mode,seed,mapRevision:MAP_REVISION,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
       stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:BALANCE.firstSpawn,week:0,reward:null,failed:null,
@@ -1754,6 +1928,12 @@ class Network {
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
+    if(!snapshot&&mode!=='Daily'&&(!fixedOpening||seededPreview))this.s.terrainSeed=seed>>>0;
+    if(this.s.terrainSeed!=null){
+      const {water,islands}=cityGeography(this.s.city,this.s.terrainSeed);
+      this.city={...this.city,terrainSeed:this.s.terrainSeed,rawWater:water,
+        water:naturalWater(water,shoreRadius),islands:naturalWater(islands,shoreRadius)};
+    }
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
     this.city.limit*=this.rules.grace;
@@ -1770,14 +1950,18 @@ class Network {
     if(snapshot){
       // Don't delete a running train or its riders from an older city. Convert
       // excess undeployed stock, and prevent any further over-cap placements.
-      const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.s.trains.length));
+      const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.standardFleet()));
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
+    const expressActive=this.s.trains.filter(t=>t.kind==='express').length;
+    this.s.stock.express=clamp(this.s.stock.express??0,0,Math.max(0,EXPRESS_UNLOCKS.length-expressActive));
+    this.s.expressGranted=clamp(Math.max(this.s.expressGranted??0,expressActive+this.s.stock.express),0,EXPRESS_UNLOCKS.length);
     if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
        p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
     for(const train of this.s.trains)this.repairTrainMotion(train);
+    this.unlockExpress();
     this.dirty=true;
   }
   repairTrainMotion(train){
@@ -2226,16 +2410,29 @@ class Network {
     if(except?.line===line)return true;
     return this.s.trains.reduce((count,t)=>count+Number(t!==except&&(t.line===line||t.pending?.line===line)),0)<LOCOS_PER_LINE;
   }
-  addTrain(line,from,to,fraction=0,avoidOverlap=false){
+  standardFleet(){return this.s.trains.reduce((sum,t)=>sum+Number(t.kind!=='express'),0);}
+  unlockExpress(){
+    const s=this.s,step=EXPRESS_UNLOCKS[s.expressGranted];
+    if(!step||serviceDay(s.time,this.dayLength)+1<step.day||this.geo.memberships.size<step.stops)return false;
+    s.stock.express++;s.expressGranted++;
+    this.events.push({type:'expressUnlock'});
+    return true;
+  }
+  trainCruise(train){return this.city.speed*(train.kind==='express'?EXPRESS_SPEED:1);}
+  legTravelTime(path,train,remaining=path.length){
+    return train?.kind==='express'?expressTripTime(path,this.city.speed)*(remaining/path.length||0):remaining/(this.city.speed*.82);
+  }
+  addTrain(line,from,to,fraction=0,avoidOverlap=false,kind='loco'){
     const route=this.route(line),path=this.geo.lines.get(line)?.get(edgeKey(from,to));
-    if(!route||!path||this.s.stock.loco<1||this.s.trains.length>=this.fleetLimit()||!this.lineHasRoom(line))return false;
+    if((kind!=='loco'&&kind!=='express')||!route||!path||this.s.stock[kind]<1||
+       this.s.trains.length>=this.fleetLimit()||!this.lineHasRoom(line))return false;
     if(avoidOverlap){
       const adjusted=this.placement(line,from,to,fraction);
       if(adjusted===null)return false;
       fraction=adjusted;
     }
-    this.s.stock.loco--;
-    const train={id:++this.s.serial,line,from,to,dir:direction(route,from,to),distance:path.length*fraction,
+    this.s.stock[kind]--;
+    const train={kind,id:++this.s.serial,line,from,to,dir:direction(route,from,to),distance:path.length*fraction,
       prev:path.length*fraction,velocity:0,dwell:0,cars:0,people:[],retiring:null,pending:null,history:[],
       departedTerminal:false,coaches:[]};
     this.primeTrail(train);
@@ -2305,7 +2502,7 @@ class Network {
       rear:result.back-result.dir*bodyReach(train.cars)
     }:{};
     const stationary=train.exchange||train.parked||train.dwell>0;
-    return {...result,...footprint,id:train.id,line:train.line,active:!train.parked&&!train.retiring,velocity:stationary?0:train.velocity??0};
+    return {...result,...footprint,id:train.id,line:train.line,cruise:this.trainCruise(train),active:!train.parked&&!train.retiring,velocity:stationary?0:train.velocity??0};
   }
   placement(line,from,to,fraction,except=null){
     const path=this.geo.lines.get(line)?.get(edgeKey(from,to)),route=this.route(line);
@@ -2517,7 +2714,7 @@ class Network {
   storeTrain(train){
     if(!this.s.trains.includes(train))return;
     this.s.trains=this.s.trains.filter(other=>other!==train);
-    const kind=this.s.trains.length+this.s.stock.loco<this.fleetLimit()?'loco':'car';
+    const kind=train.kind==='express'?'express':this.standardFleet()+this.s.stock.loco<this.fleetLimit()?'loco':'car';
     this.s.stock[kind]++;this.s.stock.car+=train.cars;
     this.dirty=true;
   }
@@ -2559,28 +2756,46 @@ class Network {
     return {entry,trains:trains.length,capacity,stops:route.ids.length,occupancy:sample?.occupancy??0,
       cycle:sample?.runs?sample.duration/sample.runs:null};
   }
-  departures(route,trains,paths){
+  departures(route,trains,paths,byKind=false){
     const schedule=new Map();
     const add=(key,arrival)=>schedule.set(key,Math.min(schedule.get(key)??Infinity,arrival));
     for(const train of trains){
       const onTrack=paths.get(edgeKey(train.from,train.to));
       if(!onTrack)continue;
       let at=train.to,dir=train.dir;
+      const node=(stop,direction)=>onLine(route.id,stop,direction,byKind?serviceKind(train):'loco');
       const fullness=train.people.length/Math.max(1,this.capacity(train));
       const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time)+.32:train.dwell;
-      if(stopDelay>0)add(onLine(route.id,train.from,dir),stopDelay+Math.max(0,fullness-.6)*6);
-      let eta=stopDelay+Math.max(0,onTrack.length-train.distance)/(this.city.speed*.9);
+      if(stopDelay>0)add(node(train.from,dir),stopDelay+Math.max(0,fullness-.6)*6);
+      const remaining=Math.max(0,onTrack.length-train.distance);
+      let eta=stopDelay+(train.kind==='express'?this.legTravelTime(onTrack,train,remaining):remaining/(this.city.speed*.9));
+      if(train.kind==='express'){
+        for(const leader of trains){
+          if(leader===train||leader.kind==='express'||leader.from!==train.from||leader.to!==train.to||
+             leader.distance<=train.distance)continue;
+          // They share the same rail; a high-speed unit cannot pass a
+          // slower train ahead of it on this approach.
+          const ahead=Math.max(0,onTrack.length-leader.distance)/(this.city.speed*.9);
+          eta=Math.max(eta,ahead+(leader.dwell??0)+.7);
+        }
+      }
       for(let leg=0;leg<route.ids.length*2&&eta<90;leg++){
         const [to,nextDir]=nextStop(route,at,dir);
-        const key=onLine(route.id,at,nextDir);
+        const key=node(at,nextDir);
         const bendDelay=this.stationBendDelay(route,paths,at,dir);
         eta+=bendDelay;
         add(key,eta+Math.max(0,fullness-.55-leg*.1)*7);
-        eta+=paths.get(edgeKey(at,to)).length/(this.city.speed*.90)+this.city.dwell*.75;
+        const path=paths.get(edgeKey(at,to));
+        eta+=(train.kind==='express'?this.legTravelTime(path,train):path.length/(this.city.speed*.90))+this.city.dwell*.75;
         at=to;dir=nextDir;
       }
     }
     return schedule;
+  }
+  serviceTravelTime(route,paths,from,to,dir,train){
+    const path=paths.get(edgeKey(from,to));
+    const dwell=this.city.dwell,bend=this.stationBendDelay(route,paths,from,dir);
+    return this.legTravelTime(path,train)+dwell+bend;
   }
   graph(){
     if(!this.dirty)return;
@@ -2596,19 +2811,29 @@ class Network {
         (!t.retiring||this.geo.lines.get(r.id)?.has(edgeKey(t.from,t.to))));
       if(!trains.length)continue;
       const paths=this.geo.lines.get(r.id);
-      const size=edges(r).reduce((sum,[a,b])=>sum+paths.get(edgeKey(a,b)).length,0)+
-        r.ids.reduce((sum,id)=>sum+this.city.speed*this.stationBendDelay(r,paths,id,1),0);
-      const wait=clamp(size/(this.city.speed*trains.length)*(r.loop?.55:.85),1.4,16);
-      const schedule=this.departures(r,trains,paths);
-      for(const id of r.ids)for(const dir of [-1,1]){
-        const [to,nextDir]=nextStop(r,id,dir),node=onLine(r.id,id,dir);
-        const crowded=this.s.stations[id].queue.length>=this.crowdLimit(this.s.stations[id])?.7:0;
-        const estimated=schedule.get(onLine(r.id,id,nextDir));
-        const directionWait=estimated===undefined?wait*1.35:mix(wait,Math.min(estimated,wait*2.15),.62);
-        edge(id,node,directionWait+crowded);
-        edge(node,id,this.s.stations[id].hub?.85:1.55);
-        edge(node,onLine(r.id,to,nextDir),paths.get(edgeKey(id,to)).length/(this.city.speed*.82)+this.city.dwell+
-          this.stationBendDelay(r,paths,id,dir));
+      const standard=trains.filter(t=>serviceKind(t)==='loco').length;
+      const mixed=standard>0&&standard<trains.length;
+      const schedule=this.departures(r,trains,paths,true);
+      for(const [kind,count] of [['loco',standard],['express',trains.length-standard]]){
+        if(!count)continue;
+        const train={kind};
+        const loopTime=edges(r).reduce((sum,[a,b])=>sum+this.legTravelTime(paths.get(edgeKey(a,b)),train),0)+
+          r.ids.reduce((sum,id)=>sum+this.stationBendDelay(r,paths,id,1),0);
+        const interval=loopTime/count*(r.loop?.55:.85);
+        const wait=clamp(interval,1.4,16);
+        for(const id of r.ids)for(const dir of [-1,1]){
+          const [to,nextDir]=nextStop(r,id,dir),node=onLine(r.id,id,dir,kind);
+          const crowded=this.s.stations[id].queue.length>=this.crowdLimit(this.s.stations[id])?.7:0;
+          const estimated=schedule.get(onLine(r.id,id,nextDir,kind));
+          // Never substitute 'the next train' for 'the next express'.
+          // In mixed service trust the actual predicted arrival for each kind.
+          // An unobserved (far away) departure must not win on an average.
+          const directionWait=mixed?(estimated??Math.max(90,interval)):
+            estimated===undefined?wait*1.35:mix(wait,Math.min(estimated,wait*2.15),.62);
+          edge(id,node,directionWait+crowded);
+          edge(node,id,this.s.stations[id].hub?.85:1.55);
+          edge(node,onLine(r.id,to,nextDir,kind),this.serviceTravelTime(r,paths,id,to,dir,train));
+        }
       }
     }
     this.cost=SHAPES.map((_,shape)=>{
@@ -2632,9 +2857,8 @@ class Network {
     const best=this.cost[p.shape];
     const next=this.s.stations[t.to];
     const transfer=next.shape===p.shape?0:next.hub?.85:1.55;
-    const tail=Math.min((best.get(t.to)??Infinity)+transfer,best.get(onLine(t.line,t.to,t.dir))??Infinity);
-    return path.length/(this.city.speed*.82)+this.city.dwell+tail+
-      this.stationBendDelay(this.route(t.line),paths,station.id,t.dir);
+    const tail=Math.min((best.get(t.to)??Infinity)+transfer,best.get(trainNode(t,t.to,t.dir))??Infinity);
+    return this.serviceTravelTime(this.route(t.line),paths,station.id,t.to,t.dir,t)+tail;
   }
   stationTurn(incoming,outgoing){
     if(!incoming||!outgoing||(incoming.from!=null&&incoming.from===outgoing.to))return 0;
@@ -2657,7 +2881,7 @@ class Network {
   bendHold(){return .4;}
   returnsToStation(train,rider,station){
     const next=this.nextByShape[rider.shape];
-    let node=onLine(train.line,train.to,train.dir);
+    let node=trainNode(train,train.to,train.dir);
     while(next?.has(node)){
       if(node===station.id||typeof node==='string'&&node.split('/')[1]===String(station.id))return true;
       node=next.get(node);
@@ -2678,7 +2902,7 @@ class Network {
     const direct=this.ride(continuing,p,station);
     const choice=this.cost[p.shape].get(station.id)??Infinity;
     const choiceNode=this.nextByShape[p.shape]?.get(station.id);
-    const newService=choiceNode!==onLine(train.line,station.id,future[1]);
+    const newService=choiceNode!==trainNode(train,station.id,future[1]);
     return !Number.isFinite(direct)||Number.isFinite(choice)&&newService&&
       (this.returnsToStation(continuing,p,station)||choice+Math.max(3.4,direct*.15)<direct);
   }
@@ -2927,6 +3151,7 @@ class Network {
       if(crowded!==wasCrowded)this.dirty=true;
     }
     this.graph();
+    if(s.expressGranted<EXPRESS_UNLOCKS.length)this.unlockExpress();
     const lineTrains=new Map();
     for(const t of s.trains){
       if(!Number.isFinite(t.distance)||!Number.isFinite(t.velocity))this.repairTrainMotion(t);
@@ -2937,7 +3162,7 @@ class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,dt));
+      for(const item of fleet)separation.set(item.id,following(item,fleet,item.cruise,dt));
     }
     const pace=this.headwayPace??=new WeakMap();
     const paceEase=1-Math.exp(-dt/1.05);
@@ -2950,35 +3175,44 @@ class Network {
       if(t.dwell>0){t.dwell=Math.max(0,t.dwell-dt);continue;}
       if(!path)continue;
       const remaining=path.length-t.distance;
+      const express=t.kind==='express',cruise=this.trainCruise(t);
+      const accel=express?EXPRESS_ACCEL:100,brake=express?EXPRESS_BRAKE:130;
       if(t.reverseRequest){
-        t.velocity=Math.max(0,t.velocity-155*dt);
+        t.velocity=Math.max(0,t.velocity-(express?EXPRESS_BRAKE:155)*dt);
         if(t.velocity===0){
           if(this.turnTrain(t))continue;
           t.reverseRequest=false;
         }
       }else{
-        const brakingDistance=t.velocity*t.velocity/260+2;
+        const brakingDistance=t.velocity*t.velocity/(2*brake)+(express?Math.max(12,t.velocity*dt*2):2);
         if(t.stopPlan==null&&remaining<=brakingDistance){
           t.stopPlan=this.needsStop(t)||(this.sharpStationBend(path,this.pathAfter(t))?'bend':false);
         }
-        let speed=t.stopPlan?Math.max(6,Math.sqrt(Math.max(0,remaining)*260)):this.city.speed;
+        let speed=t.stopPlan?Math.max(6,Math.sqrt(Math.max(0,remaining)*2*brake)):cruise;
+        if(express&&!t.stopPlan){
+          const bend=this.stationTurn(path,this.pathAfter(t));
+          if(bend>=Math.PI/7)speed=Math.min(speed,Math.sqrt((this.city.speed*.93)**2+2*brake*Math.max(0,remaining-12)));
+          if(t.distance<14&&this.stationTurn(t.history[0],path)>=Math.PI/7)
+            speed=Math.min(speed,this.city.speed*.93);
+        }
         if(!t.stopPlan&&remaining<90&&isQuarterTurn(this.stationTurn(path,this.pathAfter(t)))){
           speed=Math.min(speed,stationCornerLimit(this.city.speed,remaining));
         }
         if(!t.stopPlan&&t.distance<18&&isQuarterTurn(this.stationTurn(t.history[0],path))){
           speed=Math.min(speed,stationCornerLimit(this.city.speed,0));
         }
-        t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed,curveSpeedLimit(path,t.distance,this.city.speed));
+        t.velocity=Math.min(cruise,t.velocity+accel*dt,speed,
+          express?expressCurveLimit(path,t.distance,this.city.speed):curveSpeedLimit(path,t.distance,cruise));
       }
       const follow=separation.get(t.id);
       // Smooth the service-speed correction separately; changes such as
       // the leader reversing should not cause a sudden throttle jump.
-      const lastPace=pace.get(t)??this.city.speed;
-      const speedTarget=Number.isFinite(follow?.pace)?follow.pace:this.city.speed;
+      const lastPace=pace.get(t)??cruise;
+      const speedTarget=Number.isFinite(follow?.pace)?follow.pace:cruise;
       const nextPace=mix(lastPace,speedTarget,paceEase);
       pace.set(t,nextPace);
-      t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-100*dt));
-      if(Number.isFinite(follow?.safe))t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
+      t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-accel*dt));
+      if(Number.isFinite(follow?.safe))t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-(express?EXPRESS_BRAKE:155)*dt));
       if(!Number.isFinite(t.velocity))t.velocity=0;
       const movement=Math.min(t.velocity*dt,Number.isFinite(follow?.space)?follow.space:Infinity);
       if(movement<t.velocity*dt)t.velocity=movement/dt;
@@ -3306,20 +3540,22 @@ function regionalField(city,x,y,scale,salt){
   const n=(dx,dy)=>unit(i+dx,j+dy,salt+city*997);
   return (1-b)*((1-a)*n(0,0)+a*n(1,0))+b*((1-a)*n(0,1)+a*n(1,1));
 }
-function regionTileBounds(left,top,right,bottom){
-  const guard=460;
-  return [left-guard,top-guard,right+guard,bottom+guard].map(n=>Math.floor(n/REGION_TILE));
+function regionTileBounds(left,top,right,bottom,stride=1){
+  const guard=460*stride;
+  return [left-guard,top-guard,right+guard,bottom+guard].map(n=>Math.floor(n/(REGION_TILE*stride)));
 }
-function regionalTerrain(city,tx,ty){
-  const rnd=n=>unit(tx,ty,city*431+n),out=[];
+function regionalTerrain(city,tx,ty,seed=null,stride=1,withDetail=true){
+  const salt=seed==null?0:Math.imul(seed,0x3564f8ad);
+  const rnd=n=>unit(tx,ty,city*431+n+salt),out=[];
+  const size=REGION_TILE*stride;
   // Hierarchical parcels allocate disjoint land before choosing the shapes.
   // Reserve some entire parcels for a large woodland/field; other parcels
   // are divided unevenly into separate small or medium plots.
-  const density=regionalField(city,(tx+.5)*REGION_TILE,(ty+.5)*REGION_TILE,1350,149);
+  const density=regionalField(city,(tx+.5)*size,(ty+.5)*size,1350*stride,149+salt);
   // Broad quiet areas between developed basins are intentional.
   if(density<.26||(density<.40&&rnd(196)<.58))return out;
   const large=rnd(192)<.15+density*.22;
-  const tileX=tx*REGION_TILE,tileY=ty*REGION_TILE;
+  const tileX=tx*size,tileY=ty*size;
   const splitX=.42+rnd(193)*.16,splitY=.42+rnd(194)*.16;
   const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
     [0,splitY,splitX,1],[splitX,splitY,1,1]];
@@ -3327,17 +3563,18 @@ function regionalTerrain(city,tx,ty){
   const downtown=districtBounds.get(city),largeRegions=cityLandscape(city);
   const fieldBearing=atlasBelts[city].find(([, , , , ,type])=>type==='fields')[4];
   for(const [j,[l,t,r,b]] of slots.entries()){
-    const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
+    const i=j*21, parcelW=(r-l)*size,parcelH=(b-t)*size;
     if(!large&&j!==0&&rnd(i+4)<.44)continue;
-    const x=tileX+(l+r)*REGION_TILE/2+(rnd(i+1)-.5)*parcelW*.14;
-    const y=tileY+(t+b)*REGION_TILE/2+(rnd(i+2)-.5)*parcelH*.14;
+    const x=tileX+(l+r)*size/2+(rnd(i+1)-.5)*parcelW*.14;
+    const y=tileY+(t+b)*size/2+(rnd(i+2)-.5)*parcelH*.14;
     const radius=Math.hypot(x,y), town=!large&&radius<2100&&rnd(i+3)<Math.max(.16,.88-radius/2550);
     if(radius<250)continue;
-    const cover=regionalField(city,x,y,1000,212)*.72+rnd(i+5)*.28;
+    const cover=regionalField(city,x,y,1000*stride,212+salt)*.72+rnd(i+5)*.28;
     const type=town?'settlement':cover<.47?'farmland':'woodland';
     // The usual small patch has ~78 world-unit half-width. Large parcels
     // use 180–218 units (roughly 5–8x the land area at equal aspect ratio).
-    const w=large?180+rnd(i+6)*38:Math.min(78+rnd(i+6)*25,Math.min(parcelW,parcelH)*.42);
+    const w=large?(180+rnd(i+6)*38)*stride:
+      Math.min((78+rnd(i+6)*25)*stride,Math.min(parcelW,parcelH)*.42);
     const h=(.40+rnd(i+7)*.53)*w;
     const angle=type==='farmland'?fieldBearing+(rnd(i+8)-.5)*.83:rnd(i+8)*Math.PI*2;
     const c=Math.cos(angle),s=Math.sin(angle);
@@ -3352,19 +3589,19 @@ function regionalTerrain(city,tx,ty){
         return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
       });
     const bounds=boundsOf(ring);
-    const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
+    const parcel=[tileX+l*size,tileY+t*size,tileX+r*size,tileY+b*size];
     if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||
        downtown.some(box=>overlap(box,bounds,16))||
        largeRegions.some(region=>overlap(region.bounds,bounds,14)))continue;
     const detail=[];
-    if(town){
+    if(withDetail&&town){
       for(let row=-1;row<=1;row++)for(let col=-2;col<=2;col++){
         const a=col*w*.33,b=row*h*.45, bw=w*(.07+rnd(i+10+col*3+row)*.045),bh=h*.13;
         detail.push([[a-bw,b-bh],[a+bw,b-bh],[a+bw,b+bh],[a-bw,b+bh]].map(([u,v])=>at(u,v)));
       }
-    }else if(type==='farmland'){
+    }else if(withDetail&&type==='farmland'){
       for(let k=-2;k<=2;k++)detail.push([at(-.68*w,k*.22*h),at(.68*w,k*.22*h)]);
-    }else{
+    }else if(withDetail){
       for(let k=0;k<11;k++){
         const p=k*2.399963, f=.82*Math.sqrt((k+.5)/11);
         const [u,v]=at(Math.cos(p)*w*f,Math.sin(p)*h*f);
@@ -3383,7 +3620,6 @@ __headwayModules["map.mjs"] = (() => {
 const {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance, maxRailWidth} = __headwayModules["network.mjs"];
 const {chartBounds, cameraZoomMin, cityCameraFit, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
-const {connectedRoutes} = __headwayModules["route-topology.mjs"];
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
 const polygon=(sides,rotation=-Math.PI/2)=>Array.from({length:sides},(_,i)=>{
@@ -3407,57 +3643,6 @@ const outline=[
   [[-.31,-.92],[.31,-.92],[.31,-.31],[.92,-.31],[.92,.31],[.31,.31],[.31,.92],[-.31,.92],[-.31,.31],[-.92,.31],[-.92,-.31],[-.31,-.31]],
   polygon(5),[[-.79,-.67],[-.43,-.76],[0,-.88],[.43,-.76],[.79,-.67],[.72,.16],[.49,.56],[0,1.03],[-.49,.56],[-.72,.16]],crescent,heart
 ];
-function inkCenter(vertices){
-  let area=0,x=0,y=0;
-  for(let i=0;i<vertices.length;i++){
-    const [ax,ay]=vertices[i],[bx,by]=vertices[(i+1)%vertices.length],cross=ax*by-bx*ay;
-    area+=cross;x+=(ax+bx)*cross;y+=(ay+by)*cross;
-  }
-  return area?[x/(3*area),y/(3*area)]:[0,0];
-}
-const centers=outline.map(inkCenter);
-const markerRow=Array.from({length:5},(_,count)=>
-  Array.from({length:count},(_,i)=>[4*(i-(count-1)/2),0]));
-const markerSquare=[[-1.95,-1.95],[1.95,-1.95],[-1.95,1.95],[1.95,1.95]];
-function dotFits(vertices,x,y,margin){
-  // The actual signed shape interior plus clearance from the drawn outline.
-  let inside=false;
-  for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
-    const [ax,ay]=vertices[j],[bx,by]=vertices[i],dx=bx-ax,dy=by-ay;
-    if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)inside=!inside;
-    const t=clamp(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1),0,1);
-    if((x-ax-dx*t)**2+(y-ay-dy*t)**2<margin**2)return false;
-  }
-  return inside;
-}
-const markerFitCache=new Map();
-function stationMarkers(p,shape,radius,scale,count){
-  count=Math.min(4,count);
-  if(!count)return [];
-  const vertices=outline[shape],[cx,cy]=centers[shape];
-  const layout=count===4?markerSquare:markerRow[count];
-  // Fully grown stations reuse the same normalized marker geometry at
-  // every zoom; don't rerun polygon containment on each frame.
-  const key=shape+'/'+count+'/'+(radius/scale).toFixed(12);
-  let factor=markerFitCache.get(key);
-  if(factor===undefined){
-    const fit=f=>layout.every(([x,y])=>
-      dotFits(vertices,cx+x*scale/radius*f,cy+y*scale/radius*f,(1.38+1.18*f)*scale/radius));
-    factor=1;
-    if(!fit(factor)){
-      let hi=1;
-      factor=0;
-      for(let i=0;i<6;i++){
-        const candidate=(factor+hi)/2;
-        if(fit(candidate))factor=candidate;else hi=candidate;
-      }
-    }
-    if(markerFitCache.size>=512)markerFitCache.delete(markerFitCache.keys().next().value);
-    markerFitCache.set(key,factor);
-  }
-  return layout.map(([x,y])=>({x:p.x+cx*radius+x*scale*factor,
-    y:p.y+cy*radius+y*scale*factor,radius:1.18*scale*factor}));
-}
 function glyph(ctx,shape,x,y,r,fill,stroke,width=1){
   ctx.beginPath();
   const vertices=outline[shape];
@@ -3542,9 +3727,9 @@ const regionalPaint={
   light:['#AD927B','#9B9B62','#68864F'],
   dark:['#BDA993','#B1AD79','#89A66D']
 };
-function regionalPaths(city,x,y){
+function regionalPaths(city,x,y,seed,stride,hasDetail){
   const layers=regionalTypes.map(()=>({area:new Path2D(),details:new Path2D()}));
-  for(const {type,ring,detail} of regionalTerrain(city,x,y)){
+  for(const {type,ring,detail} of regionalTerrain(city,x,y,seed,stride,hasDetail)){
     const {area,details}=layers[regionalTypes.indexOf(type)];
     roundedOutline(area,ring,12);
     for(const shape of detail){
@@ -3567,7 +3752,24 @@ function vehiclePresentation(train,index,previous=Boolean(train.reversed),fracti
   const left=(oldIndex===0&&previous?1-ease:0)+(index===0&&reversed?ease:0);
   const right=(oldIndex===0&&!previous?1-ease:0)+(index===0&&!reversed?ease:0);
   return {length:mix(old.length,next.length,ease),height:mix(old.height,next.height,ease),
-    corners:left||right?[2+2*left,2+2*right,2+2*right,2+2*left]:2,left,right};
+    corners:left||right?[2+2*left,2+2*right,2+2*right,2+2*left]:2,left,right,
+    taperLeft:train.kind==='express'?left:0,taperRight:train.kind==='express'?right:0};
+}
+function vehicleOutline(ctx,body,padding=0){
+  const {length,height,corners,taperLeft=0,taperRight=0}=body;
+  const x=length/2+padding,y=height/2+padding;
+  if(!taperLeft&&!taperRight){
+    ctx.roundRect(-x,-y,x*2,y*2,corners);
+    return;
+  }
+  const left=2+9*taperLeft,right=2+9*taperRight;
+  const noseL=y*(1-.65*taperLeft),noseR=y*(1-.65*taperRight);
+  ctx.moveTo(-x+left,-y);ctx.lineTo(x-right,-y);
+  ctx.bezierCurveTo(x-right*.45,-y,x,-noseR-.8,x,-noseR);
+  ctx.lineTo(x,noseR);ctx.bezierCurveTo(x,noseR+.8,x-right*.45,y,x-right,y);
+  ctx.lineTo(-x+left,y);ctx.bezierCurveTo(-x+left*.45,y,-x,noseL+.8,-x,noseL);
+  ctx.lineTo(-x,-noseL);ctx.bezierCurveTo(-x,-noseL-.8,-x+left*.45,-y,-x+left,-y);
+  ctx.closePath();
 }
 const paintedTracks=new WeakMap();
 function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
@@ -3575,7 +3777,7 @@ function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
 }
 // Equal width made the square's long perimeter and corners dominate.
 // Treat the circle as the reference and tune the silhouettes, not their
-// passenger glyphs. The same scale applies to outlines, hubs and route dots.
+// passenger glyphs. The same scale applies to outlines and hubs.
 const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08,1.12,1.10];
 const trackStrokeWidth=(scale,focus=false)=>(focus?6.6:5.7)*scale;
 // Separate tracks in map units, not screen units. A tiny gap shrinks as
@@ -3842,15 +4044,15 @@ class MapView {
     if(!shape){shape=new Path2D();polyline(shape,path.points);paintedTracks.set(path,shape);}
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke(shape);
   }
-  ghostVehicle(p,color,size,opacity){
-    const ctx=this.ctx,{length,height}=vehicleBody(0);
+  ghostVehicle(p,color,size,opacity,expressLead=false){
+    const ctx=this.ctx;
     ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.angle);ctx.scale(size,size);
     ctx.globalAlpha=opacity;ctx.fillStyle=color;
-    ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,[2,4,4,2]);ctx.fill();ctx.restore();
+    ctx.beginPath();vehicleOutline(ctx,{...vehicleBody(0),corners:[2,4,4,2],taperRight:Number(expressLead===true)});ctx.fill();ctx.restore();
   }
-  ghostFormation(n,hit,cars,color,size,opacity){
+  ghostFormation(n,hit,cars,color,size,opacity,express=false){
     const poses=n.previewTrain(hit,cars,this.cam.z);
-    for(const p of poses)this.ghostVehicle(p,color,size,opacity);
+    for(let i=0;i<poses.length;i++)this.ghostVehicle(poses[i],color,size,opacity,express&&i===0);
     return poses[0];
   }
   direction(p,color,land,size){
@@ -3883,9 +4085,9 @@ class MapView {
       ctx.fillStyle='rgba(15,24,27,'+alpha+')';
       ctx.beginPath();
       for(const [i,p] of poses.entries()){
-        const {length,height,corners}=presentation?.[i]??vehiclePresentation(t,i);
+        const body=presentation?.[i]??vehiclePresentation(t,i);
         ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(physicalVehicleAngle(t,p.angle));ctx.scale(size,size);
-        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,corners);
+        vehicleOutline(ctx,body,padding);
         ctx.restore();
       }
       ctx.fill();
@@ -3913,7 +4115,8 @@ class MapView {
     const stroke=palette[t.line],foreground=lineInk(stroke);
     for(let i=t.cars;i>=0;i--){
       const p=poses[i];
-      const physical=physicalVehicleIndex(t,i),{length,height,corners,left,right}=presentation?.[i]??vehiclePresentation(t,i);
+      const physical=physicalVehicleIndex(t,i),body=presentation?.[i]??vehiclePresentation(t,i);
+      const {length,left,right,taperLeft,taperRight}=body;
       const coach=n.coachAt(t,i),angle=physicalVehicleAngle(t,p.angle);
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);
@@ -3924,11 +4127,12 @@ class MapView {
       shading.addColorStop(.47,stroke);
       shading.addColorStop(1,blend(stroke,'#172227',.18));
       ctx.fillStyle=this.settings.access?stroke:shading;ctx.strokeStyle=land;ctx.lineWidth=1.25;
-      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,corners);ctx.fill();ctx.stroke();
+      ctx.beginPath();vehicleOutline(ctx,body);ctx.fill();ctx.stroke();
       const opacity=ctx.globalAlpha;
       ctx.fillStyle=foreground;
       for(const [side,strength] of [[-1,left],[1,right]])if(strength>0){
-        const mark=length/2-3.575;
+        const taper=side<0?taperLeft:taperRight;
+        const mark=length/2-3.575-2*taper;
         ctx.globalAlpha=opacity*strength;
         ctx.fillRect(side*mark-.725,-3.8*strength,1.45,7.6*strength);
       }
@@ -4012,14 +4216,27 @@ class MapView {
       this.waterPath=new Path2D();
       this.landPath=new Path2D();
       this.landPath.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
-      for(const poly of displayWater(n.city)){
-        this.waterPath.moveTo(...poly[0]);
-        for(const p of poly.slice(1))this.waterPath.lineTo(...p);
-        this.waterPath.closePath();
+      const islands=n.city.islands??[];
+      const winding=(poly,dry)=>{ // positive banks, negative dry islands
+        const signed=poly.reduce((sum,[x,y],i)=>{
+          const [a,b]=poly[(i+1)%poly.length];return sum+x*b-y*a;
+        },0);
+        return (signed>0)!==dry?poly:poly.slice().reverse();
+      };
+      for(const [polys,dry] of [[displayWater(n.city),false],[islands,true]]){
+        for(const poly of polys){
+          const ring=winding(poly,dry);
+          this.waterPath.moveTo(...ring[0]);
+          for(const p of ring.slice(1))this.waterPath.lineTo(...p);
+          this.waterPath.closePath();
+        }
       }
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
-      for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,poly,46);
+      // Seeded water already has rounded, detailed banks. Reuse exactly
+      // the same shape for artwork and rail masks; legacy art is unchanged.
+      if(n.city.terrainSeed!=null)this.waterArtwork.addPath(this.waterPath);
+      else for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,winding(poly,false),46);
       this.reliefPaths=reliefLandforms(n.city.id).map(({center,reach,rings})=>({center,reach,
         paths:rings.map(poly=>{const path=new Path2D();roundedOutline(path,poly);return path;})
       }));
@@ -4059,18 +4276,23 @@ class MapView {
       }
       ctx.restore();
       const left=this.cam.x-w*this.anchor[0]/z,top=this.cam.y-h*this.anchor[1]/z;
-      const bounds=regionTileBounds(left,top,left+w/z,top+h/z);
-      const hasDetail=z>.25;
-      const regionKey=bounds.join(':')+'/'+hasDetail;
-      const tileCount=(bounds[2]-bounds[0]+1)*(bounds[3]-bounds[1]+1);
+      const right=left+w/z,bottom=top+h/z;
+      let stride=1,bounds=regionTileBounds(left,top,right,bottom);
+      // Far enough out to show an entire region, switch to larger parcels
+      // instead of dropping the landscape or allocating thousands of tiles.
+      while((bounds[2]-bounds[0]+1)*(bounds[3]-bounds[1]+1)>1100){
+        stride*=2;bounds=regionTileBounds(left,top,right,bottom,stride);
+      }
+      const hasDetail=z>.25&&stride===1;
+      const regionKey=bounds.join(':')+'/'+hasDetail+'/'+stride;
       if(this.regionKey!==regionKey||!this.regionFrame){
         const region=regionalTypes.map(()=>new Path2D());
         const texture=hasDetail?regionalTypes.map(()=>new Path2D()):null;
-        if(tileCount<=2500)for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
-          const key=x+':'+y;
+        for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
+          const key=stride+':'+x+':'+y+(hasDetail?':detail':'');
           let tile=this.regionCache.get(key);
           if(!tile){
-            tile=regionalPaths(n.city.id,x,y);
+            tile=regionalPaths(n.city.id,x,y,n.city.terrainSeed,stride,hasDetail);
             this.regionCache.set(key,tile);
           }
           for(let i=0;i<region.length;i++){
@@ -4078,7 +4300,7 @@ class MapView {
           }
         }
         // Recreate evicted tiles deterministically if the player pans back.
-        while(this.regionCache.size>2500)this.regionCache.delete(this.regionCache.keys().next().value);
+        while(this.regionCache.size>1600)this.regionCache.delete(this.regionCache.keys().next().value);
         this.regionFrame={region,texture};this.regionKey=regionKey;
       }
       const regionColors=regionalPaint[light?'light':'dark'];
@@ -4178,10 +4400,6 @@ class MapView {
     }
     ctx.globalAlpha=1;
     const preview=options.preview,lines=preview?.lines??n.geo.lines,routes=preview?.routes??n.s.routes;
-    if(this.membershipInput!==routes){
-      this.membershipInput=routes;
-      this.membership=preview?connectedRoutes(routes):n.geo.memberships??connectedRoutes(routes);
-    }
     const viewLeft=this.cam.x-w*this.anchor[0]/z,viewTop=this.cam.y-h*this.anchor[1]/z;
     const viewRight=viewLeft+w/z,viewBottom=viewTop+h/z,railWidth=paintedRailWidth(z);
     const trackVisible=p=>!p.bounds||(p.bounds[1]+12>=viewLeft&&p.bounds[0]-12<=viewRight&&
@@ -4252,11 +4470,6 @@ class MapView {
       const shapeRadius=r*growth*adjust;
       if(p.hub)glyph(ctx,p.shape,p.x,p.y,(r+4*size)*growth*adjust,land,ink,1.15*size);
       glyph(ctx,p.shape,p.x,p.y,shapeRadius,land,ink,2.75*size);
-      const connected=this.membership.get(p.id)??[];
-      for(const [i,dot] of stationMarkers(p,p.shape,shapeRadius,size,connected.length).entries()){
-        ctx.fillStyle=palette[connected[i].id];ctx.beginPath();
-        ctx.arc(dot.x,dot.y,dot.radius,0,TAU);ctx.fill();
-      }
     }
     const flows=n.s.visualFlow.filter(f=>f.start<=n.s.time&&f.end>n.s.time);
     const moving=new Set(flows.map(f=>f.passenger));
@@ -4297,7 +4510,7 @@ class MapView {
     if(!this.settings.access&&z>.23)for(const {t,poses,presentation} of liveTrains)this.trainShadows(t,poses,stockSize,presentation);
     for(const {t,poses,presentation} of liveTrains){
       this.formation(n,t,poses,palette,land,z,renderDt,onboard,presentation);
-      if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32);
+      if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32,t.kind==='express');
     }
     this.seatPositions=new Map(onboard.map(p=>[p.id,p]));
     for(const seat of onboard)if(!moving.has(seat.id))glyph(ctx,seat.shape,seat.x,seat.y,seat.radius,seat.color);
@@ -4335,19 +4548,19 @@ class MapView {
         const attached={...target,cars:target.cars+1};
         const path=n.trainPath(target);
         for(const [i,pose] of visualFormation(attached,path,target.distance,n.reversesNext(target),n.pathAfter(target),z,true).entries())
-          this.ghostVehicle(pose,tint,stockSize,i===attached.cars?.58:.19);
+          this.ghostVehicle(pose,tint,stockSize,i===attached.cars?.58:.19,attached.kind==='express'&&i===0);
       }else if(options.track){
         const hit=options.track,carriages=options.trainGhost?.cars??0;
         const fraction=n.placement(hit.line,hit.from,hit.to,hit.fraction,options.trainGhost);
         const pose=this.ghostFormation(n,{...hit,fraction:fraction??hit.fraction},carriages,
-          fraction===null?warn:tint,stockSize,fraction===null?.38:.59);
+          fraction===null?warn:tint,stockSize,fraction===null?.38:.59,options.resource==='express');
         if(pose)this.direction({...pose,y:pose.y-27*size},tint,land,size);
       }else{
         const cursor={...p,angle:options.dragAngle??0},count=options.trainGhost?.cars??0;
         let span=0;
         for(let i=0;i<=count;i++){
           this.ghostVehicle({x:cursor.x-Math.cos(cursor.angle)*span,y:cursor.y-Math.sin(cursor.angle)*span,
-            angle:cursor.angle},tint,stockSize,.39);
+            angle:cursor.angle},tint,stockSize,.39,options.resource==='express'&&i===0);
           span+=visualCouplerDistance(i+1,z,true);
         }
       }
@@ -4739,6 +4952,7 @@ const icons={
   fit:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   menu:'<path d="M4 7h16M4 12h16M4 17h10"/>',pause:'<path d="M9 5v14m6-14v14"/>',
   play:'<path d="m8 5 11 7-11 7z" fill="currentColor" stroke="none"/>',back:'<path d="m10 5-7 7 7 7m-6-7h17"/>',
+  express:'<path d="M2.5 8h10c4.2 0 7.1 3.1 9 6.3v2.2h-19zM6 17v2m11-2v2M15 10l3 3.3h-4.5"/>',
   loco:'<path d="M3 7h15l3 3v7H3zM6 17v2m11-2v2"/><path d="M13 10h4"/>',
   car:'<rect x="4" y="7" width="16" height="10" rx="1"/><path d="M1 12h3m16 0h3m-16 5v2m10-2v2"/>',
   cross:'<path d="M2 17h20M4 16v-3a8 8 0 0 1 16 0v3M8 16v-3a4 4 0 0 1 8 0v3"/>',
@@ -4762,7 +4976,7 @@ const EN={
   motion:'Reduce motion',language:'Language',resolution:'Render resolution',native:'Native',display:'Display mode',fullscreen:'Toggle fullscreen',tutorial:'Tutorial',reset:'Reset',
   removeRoute:'Remove selected route',placeStation:'Place a station',continue:'Continue',home:'Main menu',back:'Back',upgrade:'Expand service',grant:'Choose another upgrade.',
   ended:'Service ended',retry:'Run again',freeplay:'Continue in Endless',export:'Export network map',journeys:'Journeys completed',routes:'Routes',stock:'Infrastructure',
-  Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
+  Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',express:'High-speed train',expressUnlocked:'High-speed train unlocked. Drag it from Infrastructure onto a line.',expressDeployed:'Both high-speed trains are in service.',expressGate:'High-speed train: day {day} and {stops} connected stations.',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
   abandoned:'Left the queue',best:'Best',day:'Day',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
   confirmReplace:'Replace your saved service?',replaceDescription:'Starting a new service replaces your current city. Your records and unlocks stay.',replaceCancel:'Keep current service',replaceStart:'Start new service',noCross:'No crossing permits available',noSlots:'No route slots available',
   selfCross:'This line would cross itself. Try a different stop order.',
@@ -4779,7 +4993,7 @@ const EN={
   deliveredToday:'Delivered this service day',boardedToday:'Boarded this service day',transfersToday:'Transferred this service day',
   occupancy:'Average occupancy',activeTrains:'Trains in service',capacity:'Passenger capacity',stops:'Stations served',
   cycle:'Average round trip',cancelMove:'Cancel train move',lineName:'Route',
-  stockTips:{loco:'Drop a locomotive on a route to increase service.',car:'Drop a carriage on a train to add seats.',cross:'Each stretch of track through water uses a permit.',hub:'Drop an interchange on a station to increase capacity.'},
+  stockTips:{express:'Drag onto a line. Up to 3.6× speed on long straights.',loco:'Drop a locomotive on a route to increase service.',car:'Drop a carriage on a train to add seats.',cross:'Each stretch of track through water uses a permit.',hub:'Drop an interchange on a station to increase capacity.'},
   tips:['Drag from one station to another to open your first route.',
     'Extend the route to a third station. Each rider is looking for a station with a matching shape.',
     'Create a second route through a shared station to let riders transfer.',
@@ -4800,7 +5014,7 @@ const DE={
   motion:'Bewegung reduzieren',language:'Sprache',resolution:'Renderauflösung',native:'Nativ',display:'Fenstermodus',fullscreen:'Vollbild umschalten',tutorial:'Einführung',reset:'Zurücksetzen',
   removeRoute:'Ausgewählte Linie entfernen',placeStation:'Station platzieren',continue:'Fortsetzen',home:'Hauptmenü',back:'Zurück',upgrade:'Netz ausbauen',grant:'Wähle eine weitere Erweiterung.',
   ended:'Betrieb beendet',retry:'Erneut spielen',freeplay:'Endlos weiterspielen',export:'Netzplan exportieren',journeys:'Abgeschlossene Fahrten',routes:'Linien',stock:'Infrastruktur',
-  Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
+  Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',express:'Hochgeschwindigkeitszug',expressUnlocked:'Hochgeschwindigkeitszug freigeschaltet. Ziehe ihn aus der Infrastruktur auf eine Linie.',expressDeployed:'Beide Hochgeschwindigkeitszüge sind im Einsatz.',expressGate:'Hochgeschwindigkeitszug: Tag {day} und {stops} angeschlossene Stationen.',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
   abandoned:'Warteschlange verlassen',best:'Rekord',day:'Tag',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
   confirmReplace:'Aktuellen Spielstand ersetzen?',replaceDescription:'Ein neuer Betrieb ersetzt deine aktuelle Stadt. Deine Rekorde und Freischaltungen bleiben erhalten.',replaceCancel:'Spielstand behalten',replaceStart:'Neuen Betrieb starten',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
   selfCross:'Diese Linie würde sich selbst kreuzen. Versuche eine andere Reihenfolge der Haltestellen.',
@@ -4817,7 +5031,7 @@ const DE={
   deliveredToday:'Ankünfte am Betriebstag',boardedToday:'Einstiege am Betriebstag',transfersToday:'Umstiege am Betriebstag',
   occupancy:'Ø Auslastung',activeTrains:'Züge im Einsatz',capacity:'Sitzplatzkapazität',stops:'Bediente Stationen',
   cycle:'Ø Umlaufzeit',cancelMove:'Zugverschiebung abbrechen',lineName:'Linie',
-  stockTips:{loco:'Setze eine Lok auf eine Linie, um den Takt zu erhöhen.',car:'Setze einen Wagen auf einen Zug, um Sitzplätze hinzuzufügen.',cross:'Jedes Gleisstück im Wasser kostet eine Genehmigung.',hub:'Baue eine Station zum Umsteigebahnhof aus.'},
+  stockTips:{express:'Ziehe ihn auf eine Linie. Bis zu 3,6-faches Tempo auf langen Geraden.',loco:'Setze eine Lok auf eine Linie, um den Takt zu erhöhen.',car:'Setze einen Wagen auf einen Zug, um Sitzplätze hinzuzufügen.',cross:'Jedes Gleisstück im Wasser kostet eine Genehmigung.',hub:'Baue eine Station zum Umsteigebahnhof aus.'},
   tips:['Ziehe von einer Station zur anderen, um deine erste Linie zu bauen.',
     'Verlängere die Linie zur dritten Station. Die Symbole der Fahrgäste zeigen ihre Zielstation an.',
     'Baue eine zweite Linie über eine gemeinsame Station, damit Fahrgäste umsteigen können.',
@@ -4900,6 +5114,7 @@ return {SAVE_KEY, SAVE_FORMAT, readSave};
 })();
 
 // app.mjs
+const {EXPRESS_UNLOCKS} = __headwayModules["track-speed.mjs"];
 const {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} = __headwayModules["network.mjs"];
 const {MapView, previewLink, lineInk} = __headwayModules["map.mjs"];
 const {cityHour, clockLabel, cityMinutes, serviceDay} = __headwayModules["daylight.mjs"];
@@ -4989,8 +5204,8 @@ function translate(){
   $('station-tool').title=strings.placeStation;
   hudKey='';rewardsKey='';
 }
-function exhibit(city,large){
-  const n=new Network(city,'Creative',432+city,null,{},true);
+function exhibit(city,large,seeded=!large){
+  const n=new Network(city,'Creative',432+city,null,{},true,seeded);
   n.s.stations.forEach(p=>{p.queue=[];if(!large)p.demand=1e9;});
   const sites=large?[[-290,-12],[-185,-147],[-24,-161],[130,-108],[265,-136],[-228,95],[-89,188],[69,222],[210,140],[276,50],[100,91],[-14,-36]]:
     [[-253,-3],[-97,-129],[110,-128],[228,12],[-173,126],[-5,155],[133,133]];
@@ -5091,7 +5306,7 @@ function renderAtlas(){
   $('mode-desc').textContent=strings.modes[MODES.indexOf(modePick)];
   $('start').disabled=!available;
   $('start').textContent=available?strings.start:strings.locked+' '+city.unlock;
-  atlasPreview=exhibit(city.id,false);
+  atlasPreview=exhibit(city.id,false,modePick!=='Daily');
   previewView.frame(atlasPreview,0,false,'preview',true);
   previewView.draw(atlasPreview,1,{noQueues:true});
 }
@@ -5311,9 +5526,9 @@ function hud(){
   }else if(screen==='game'&&armed==='station'){
     $('hint').textContent=settings.language==='de'?'Form '+(shapePick+1)+' · Pfeiltasten ändern die Form':'Shape '+(shapePick+1)+' · Arrow keys change shape';
   }else $('hint').textContent='';
-  const qty={loco:s.stock.loco,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
+  const qty={loco:s.stock.loco,express:s.stock.express,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
   const palette=colors(city,document.documentElement.dataset.theme==='light',settings.access);
-  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
+  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,s.expressGranted,qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
   if(key===hudKey)return;
   hudKey=key;
   const routeBar=$('lines');
@@ -5352,7 +5567,7 @@ function hud(){
     b.dataset.invalid=String(kind==='cross'&&gesture?.remaining<0);
     b.dataset.tip=stockTip(kind);
     b.disabled=count<1||kind==='cross';
-    b.title=strings[kind]+' · '+count;
+    b.title=kind==='express'&&count===0?stockTip(kind):strings[kind]+' · '+count;
     b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(armed===kind));
   }
 }
@@ -5499,7 +5714,7 @@ function resourceDown(event,kind,button){
   attachGesture(event,{kind:'stock',resource:kind,touch:event.pointerType==='touch'},button);
 }
 function resourceKind(g){
-  return g.kind==='stock'?g.resource:g.kind==='coach'?'car':'loco';
+  return g.kind==='stock'?g.resource:g.kind==='coach'?'car':g.train?.kind??'loco';
 }
 function validSource(g){
   if(g?.kind!=='train'&&g?.kind!=='coach')return true;
@@ -5511,7 +5726,7 @@ function targetFor(kind,p,g=null,track=null){
   if(kind==='hub')return view.stationHit(game,p,26);
   const hit=track??snapTrack(view,game,p,{touch:g?.touch,line:g?.snapLine??selected,coach:kind==='car'});
   if(kind==='car')return snapCoach(view,game,p,hit,g?.train,g?.touch);
-  if(kind!=='loco'||!hit)return null;
+  if(!isEngineStock(kind)||!hit)return null;
   const reverse=g?.direction?.line===hit.line&&g.direction.reverse;
   const from=reverse?hit.to:hit.from,to=reverse?hit.from:hit.to;
   const train=g?.kind==='train'?g.train:null;
@@ -5533,7 +5748,7 @@ function resourceDrop(g,p){
   return targetFor(resourceKind(g),p,g);
 }
 function applyStock(kind,p,g=null,hit=targetFor(kind,p,g)){
-  const success=hit&&(kind==='loco'?game.addTrain(hit.line,hit.from,hit.to,hit.fraction,true):game.upgrade(kind,hit));
+  const success=hit&&(isEngineStock(kind)?game.addTrain(hit.line,hit.from,hit.to,hit.fraction,true,kind):game.upgrade(kind,hit));
   if(!success){reject(g?.dropError??'tryDrop');return;}
   if(kind==='car')uiSound('car');
   if(kind==='loco'&&game.s.tutorial===3){game.s.tutorial=4;tutorial(4);}
@@ -5656,12 +5871,12 @@ function dragMove(event){
     g.samples=g.samples.filter(s=>time-s.time<160);
     g.samples.push({...p,time});
     dragPoint=p;
-    if(g.kind==='train'||g.kind==='coach'||g.kind==='stock'&&['loco','car'].includes(g.resource)){
+    if(g.kind==='train'||g.kind==='coach'||g.kind==='stock'&&['loco','express','car'].includes(g.resource)){
       const kind=resourceKind(g);
       const hit=snapTrack(view,game,p,{touch:g.touch,line:g.snapLine,coach:kind==='car'});
       if(hit)g.snapLine=hit.line;
       else g.snapLine=null;
-      if(hit&&kind==='loco'){
+      if(hit&&isEngineStock(kind)){
         const origin=g.samples[0],dx=p.x-origin.x,dy=p.y-origin.y;
         const projection=dx*Math.cos(hit.point.angle)+dy*Math.sin(hit.point.angle);
         const moved=dist(p,previous)*view.cam.z>.55;
@@ -5762,7 +5977,13 @@ function cancelDrag(resetPointers=true){
   if(resetPointers)touches.clear();
   if(previous?.capture?.hasPointerCapture?.(previous.pointer))previous.capture.releasePointerCapture(previous.pointer);
 }
+const isEngineStock=kind=>kind==='loco'||kind==='express';
 function stockTip(kind){
+  if(kind==='express'&&!game?.s.stock.express){
+    const step=EXPRESS_UNLOCKS[game?.s.expressGranted??0];
+    if(step)return strings.expressGate.replace('{day}',count(step.day)).replace('{stops}',count(step.stops));
+    return strings.expressDeployed;
+  }
   return strings.stockTips?.[kind]??strings[kind];
 }
 function mapOptions(){
@@ -5791,14 +6012,14 @@ function mapOptions(){
     $('stock-dock').classList.toggle('inventory-drop',!!drop?.storage);
     if(drop?.storage)return {focus:hoverLine??selected,selectedTrain};
     resourceTarget=drop;
-    if(kind==='loco')track=resourceTarget;
+    if(isEngineStock(kind))track=resourceTarget;
     if(kind==='hub')hoverStation=resourceTarget?.id;
     return {focus:hoverLine??selected,hoverStation,track,resource:kind,resourceTarget,dragPoint,
       selectedTrain,trainGhost:g.kind==='train'?g.train:null,
       dragAngle:g.samples.length>1?Math.atan2(g.samples.at(-1).y-g.samples[0].y,g.samples.at(-1).x-g.samples[0].x):0};
   }
   return {focus:hoverLine??selected,hoverStation,track,ghost,ghostLine:g?.id,preview,invalid,selectedTrain,
-    suggested:armed==='loco'&&selected!==null?game.serviceGap(selected):null};
+    suggested:isEngineStock(armed)&&selected!==null?game.serviceGap(selected):null};
 }
 function mainMenu(){
   if(!game||screen!=='game')return;
@@ -5988,6 +6209,7 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
+      if(action.type==='expressUnlock'){say(strings.expressUnlocked);uiSound();save();}
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

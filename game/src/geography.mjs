@@ -92,7 +92,99 @@ function tributary(poly,i,depth,flow){
 }
 const inletSites=[[0,1,410,.13],[0,1,350,-.08],[1,1,345,.10],[0,1,358,-.10],
   [1,1,300,.08],[0,1,260,-.06],[0,1,360,.12],[0,1,406,-.10],[0,1,385,.08],[1,1,330,-.07]];
-export function cityGeography(id){
+const islandSites=[
+  [[1600,345,64,43,.4],[2470,390,97,47,.3]],
+  [[-1120,-248,68,31,.14],[2320,39,86,33,.43],[-670,462,64,43,.2]],
+  [[1570,343,104,57,-.3],[-1670,-475,101,46,.2],[2670,499,122,55,.38]],
+  [[-1140,126,69,34,.5],[1980,345,88,42,.35],[-667,449,70,43,.45]],
+  [[-1280,501,104,52,.28],[1480,-419,85,41,-.5],[2510,565,133,61,.38]],
+  [[730,565,164,92,-.27],[1160,491,118,66,-.3],[2110,316,113,70,.41],[2650,462,160,79,.6]],
+  [[-1570,-414,78,34,-.3],[2120,92,80,40,.11],[-588,404,76,45,-.38]],
+  [[1590,480,91,40,.5],[-2100,497,91,41,-.11]],
+  [[-217,-1060,36,95,-.14],[-145,922,55,119,-.2],[-247,1700,52,98,.32]],
+  [[920,623,138,84,-.3],[1760,649,158,78,.4],[2280,539,126,59,-.3],[1010,-378,79,33,-.4]]
+];
+const smooth=t=>t*t*(3-2*t);
+const bounded=(x,min,max)=>Math.max(min,Math.min(x,max));
+const inside=(poly,x,y)=>{
+  let state=false;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+    const [a,b]=poly[i],[c,d]=poly[j];
+    if((b>y)!==(d>y)&&x<(c-a)*(y-b)/(d-b)+a)state=!state;
+  }
+  return state;
+};
+function series(seed,id){
+  let x=(seed^Math.imul(id+17,0x9e3779b9))>>>0||1;
+  return ()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return (x>>>0)/4294967296;};
+}
+function seededWater(primary,lakes,id,seed){
+  const rand=series(seed,id),phase=rand()*Math.PI*2,phase2=rand()*Math.PI*2;
+  const transform=([x,y])=>{
+    // Keep established opening station positions and the central basin.
+    // Fade down to zero at chart seams before attaching far water.
+    const normalized=Math.max(Math.abs(x)/3150,Math.abs(y)/2250);
+    const weight=smooth(bounded((normalized-.24)/.28,0,1))*smooth(bounded((1-normalized)/.24,0,1));
+    return [x+weight*(83*Math.sin(y/390+phase)+37*Math.sin(x/260+phase2)),
+      y+weight*(91*Math.sin(x/470+phase2)+41*Math.sin(y/230+phase))];
+  };
+  const major=primary.map((poly,index)=>{
+    const channel=poly.some(([x,y])=>Math.abs(x)>3450||Math.abs(y)>2450);
+    if(!channel)return poly.map(transform);
+    const width=1.14+(id%4)*.034, horizontal=id!==8;
+    const seam=horizontal?0:1, span=horizontal?1:0;
+    const river=index<2&&!(index===0&&(id===5||id===9));
+    const getMiddle=coordinate=>{
+      const cuts=[];
+      for(let i=0;i<poly.length;i++){
+        const a=poly[i],b=poly[(i+1)%poly.length];
+        if((a[seam]>coordinate)===(b[seam]>coordinate))continue;
+        cuts.push(a[span]+(b[span]-a[span])*(coordinate-a[seam])/(b[seam]-a[seam]));
+      }
+      return cuts.length?(Math.min(...cuts)+Math.max(...cuts))/2:null;
+    };
+    return poly.flatMap((p,i)=>{
+      const q=poly[(i+1)%poly.length];
+      const length=Math.hypot(p[0]-q[0],p[1]-q[1]);
+      const steps=Math.max(1,Math.ceil(length/155));
+      return Array.from({length:steps},(_,j)=>{
+          const a=j/steps,at=p.map((v,k)=>v+(q[k]-v)*a),coordinate=at[seam];
+          const near= smooth(bounded((Math.abs(coordinate)-610)/620,0,1));
+          const rim= smooth(bounded((Math.abs(coordinate)-(horizontal?3050:2170))/440,0,1));
+          if(river&&near>0&&rim<1){
+            const middle=getMiddle(coordinate);
+            if(middle!=null)at[span]+=(at[span]-middle)*(width-1)*near*(1-rim);
+          }
+          return transform(at);
+        });
+    });
+  });
+  const shifted=lakes.map(poly=>poly.map(transform));
+  const islands=[],waters=[...major,...shifted];
+  for(const [x,y,w,h,angle] of islandSites[id]){
+    const target=[x+(rand()-.5)*95,y+(rand()-.5)*84];
+    const bearing=angle+(rand()-.5)*.49;
+    const phase=rand()*12;
+    outer: for(const size of [1,.84,.68]){
+      for(let j=0;j<26;j++){
+        const d=j===0?0:37+Math.sqrt(j-1)*25,t=j*2.399963;
+        const cx=target[0]+Math.cos(t)*d,cy=target[1]+Math.sin(t)*d;
+        if(Math.abs(cx)>2920||Math.abs(cy)>1980||Math.hypot(cx,cy)<580||
+           islands.some(other=>other.some(([a,b])=>Math.hypot(a-cx,b-cy)<w+37)))continue;
+        const rim=lake(cx,cy,w*size+23,h*size+23,bearing,phase);
+        // Require margin everywhere so corner smoothing and shoreline
+        // details can't accidentally join the island to the real coast.
+        const limit=rim.flatMap((p,k)=>{const q=rim[(k+1)%rim.length];return [p,[(p[0]+q[0])/2,(p[1]+q[1])/2]];});
+        if(waters.some((poly,index)=>inside(poly,cx,cy)&&limit.every(([a,b])=>
+          inside(poly,a,b)&&waters.every((other,j)=>j===index||!inside(other,a,b))))){
+          islands.push(lake(cx,cy,w*size,h*size,bearing,phase));break outer;
+        }
+      }
+    }
+  }
+  return {water:[...major,...shifted],islands};
+}
+export function cityGeography(id,seed=null){
   const [description,water,waterSeams]=maps[id];
   const [channel,bank,depth,flow]=inletSites[id];
   const primary=water.map((p,j)=>{
@@ -102,5 +194,6 @@ export function cityGeography(id){
     return j===channel?tributary(widened,bank,id===8?-depth:depth,flow):widened;
   });
   const lakes=hinterlandLakes[id].map(([x,y,w,h,angle],i)=>lake(x,y,w,h,angle,id*1.7+i*.51));
-  return {description,water:[...primary,...lakes],waterSeams:waterSeams.map(rim),chart:LAND_LIMITS};
+  const geography=seed==null?{water:[...primary,...lakes],islands:[]}:seededWater(primary,lakes,id,seed);
+  return {description,...geography,waterSeams:waterSeams.map(rim),chart:LAND_LIMITS};
 }

@@ -1,3 +1,4 @@
+import {EXPRESS_UNLOCKS} from './track-speed.mjs';
 import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} from './network.mjs';
 import {MapView,previewLink,lineInk} from './map.mjs';
 import {cityHour,clockLabel,cityMinutes,serviceDay} from './daylight.mjs';
@@ -88,8 +89,8 @@ function translate(){
   $('station-tool').title=strings.placeStation;
   hudKey='';rewardsKey='';
 }
-function exhibit(city,large){
-  const n=new Network(city,'Creative',432+city,null,{},true);
+function exhibit(city,large,seeded=!large){
+  const n=new Network(city,'Creative',432+city,null,{},true,seeded);
   n.s.stations.forEach(p=>{p.queue=[];if(!large)p.demand=1e9;});
   const sites=large?[[-290,-12],[-185,-147],[-24,-161],[130,-108],[265,-136],[-228,95],[-89,188],[69,222],[210,140],[276,50],[100,91],[-14,-36]]:
     [[-253,-3],[-97,-129],[110,-128],[228,12],[-173,126],[-5,155],[133,133]];
@@ -190,7 +191,7 @@ function renderAtlas(){
   $('mode-desc').textContent=strings.modes[MODES.indexOf(modePick)];
   $('start').disabled=!available;
   $('start').textContent=available?strings.start:strings.locked+' '+city.unlock;
-  atlasPreview=exhibit(city.id,false);
+  atlasPreview=exhibit(city.id,false,modePick!=='Daily');
   previewView.frame(atlasPreview,0,false,'preview',true);
   previewView.draw(atlasPreview,1,{noQueues:true});
 }
@@ -410,9 +411,9 @@ function hud(){
   }else if(screen==='game'&&armed==='station'){
     $('hint').textContent=settings.language==='de'?'Form '+(shapePick+1)+' · Pfeiltasten ändern die Form':'Shape '+(shapePick+1)+' · Arrow keys change shape';
   }else $('hint').textContent='';
-  const qty={loco:s.stock.loco,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
+  const qty={loco:s.stock.loco,express:s.stock.express,car:s.stock.car,cross:Math.max(0,gesture?.remaining??game.availableCross()),hub:s.stock.hub};
   const palette=colors(city,document.documentElement.dataset.theme==='light',settings.access);
-  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
+  const key=JSON.stringify([s.city,s.routes.map(r=>r.id),s.trains.filter(t=>t.retiring).map(t=>t.line),s.stock.lines,s.expressGranted,qty,gesture?.invalid,selected,armed,settings.language,palette,settings.access]);
   if(key===hudKey)return;
   hudKey=key;
   const routeBar=$('lines');
@@ -451,7 +452,7 @@ function hud(){
     b.dataset.invalid=String(kind==='cross'&&gesture?.remaining<0);
     b.dataset.tip=stockTip(kind);
     b.disabled=count<1||kind==='cross';
-    b.title=strings[kind]+' · '+count;
+    b.title=kind==='express'&&count===0?stockTip(kind):strings[kind]+' · '+count;
     b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(armed===kind));
   }
 }
@@ -598,7 +599,7 @@ function resourceDown(event,kind,button){
   attachGesture(event,{kind:'stock',resource:kind,touch:event.pointerType==='touch'},button);
 }
 function resourceKind(g){
-  return g.kind==='stock'?g.resource:g.kind==='coach'?'car':'loco';
+  return g.kind==='stock'?g.resource:g.kind==='coach'?'car':g.train?.kind??'loco';
 }
 function validSource(g){
   if(g?.kind!=='train'&&g?.kind!=='coach')return true;
@@ -610,7 +611,7 @@ function targetFor(kind,p,g=null,track=null){
   if(kind==='hub')return view.stationHit(game,p,26);
   const hit=track??snapTrack(view,game,p,{touch:g?.touch,line:g?.snapLine??selected,coach:kind==='car'});
   if(kind==='car')return snapCoach(view,game,p,hit,g?.train,g?.touch);
-  if(kind!=='loco'||!hit)return null;
+  if(!isEngineStock(kind)||!hit)return null;
   const reverse=g?.direction?.line===hit.line&&g.direction.reverse;
   const from=reverse?hit.to:hit.from,to=reverse?hit.from:hit.to;
   const train=g?.kind==='train'?g.train:null;
@@ -632,7 +633,7 @@ function resourceDrop(g,p){
   return targetFor(resourceKind(g),p,g);
 }
 function applyStock(kind,p,g=null,hit=targetFor(kind,p,g)){
-  const success=hit&&(kind==='loco'?game.addTrain(hit.line,hit.from,hit.to,hit.fraction,true):game.upgrade(kind,hit));
+  const success=hit&&(isEngineStock(kind)?game.addTrain(hit.line,hit.from,hit.to,hit.fraction,true,kind):game.upgrade(kind,hit));
   if(!success){reject(g?.dropError??'tryDrop');return;}
   if(kind==='car')uiSound('car');
   if(kind==='loco'&&game.s.tutorial===3){game.s.tutorial=4;tutorial(4);}
@@ -755,12 +756,12 @@ function dragMove(event){
     g.samples=g.samples.filter(s=>time-s.time<160);
     g.samples.push({...p,time});
     dragPoint=p;
-    if(g.kind==='train'||g.kind==='coach'||g.kind==='stock'&&['loco','car'].includes(g.resource)){
+    if(g.kind==='train'||g.kind==='coach'||g.kind==='stock'&&['loco','express','car'].includes(g.resource)){
       const kind=resourceKind(g);
       const hit=snapTrack(view,game,p,{touch:g.touch,line:g.snapLine,coach:kind==='car'});
       if(hit)g.snapLine=hit.line;
       else g.snapLine=null;
-      if(hit&&kind==='loco'){
+      if(hit&&isEngineStock(kind)){
         const origin=g.samples[0],dx=p.x-origin.x,dy=p.y-origin.y;
         const projection=dx*Math.cos(hit.point.angle)+dy*Math.sin(hit.point.angle);
         const moved=dist(p,previous)*view.cam.z>.55;
@@ -861,7 +862,13 @@ function cancelDrag(resetPointers=true){
   if(resetPointers)touches.clear();
   if(previous?.capture?.hasPointerCapture?.(previous.pointer))previous.capture.releasePointerCapture(previous.pointer);
 }
+const isEngineStock=kind=>kind==='loco'||kind==='express';
 function stockTip(kind){
+  if(kind==='express'&&!game?.s.stock.express){
+    const step=EXPRESS_UNLOCKS[game?.s.expressGranted??0];
+    if(step)return strings.expressGate.replace('{day}',count(step.day)).replace('{stops}',count(step.stops));
+    return strings.expressDeployed;
+  }
   return strings.stockTips?.[kind]??strings[kind];
 }
 function mapOptions(){
@@ -890,14 +897,14 @@ function mapOptions(){
     $('stock-dock').classList.toggle('inventory-drop',!!drop?.storage);
     if(drop?.storage)return {focus:hoverLine??selected,selectedTrain};
     resourceTarget=drop;
-    if(kind==='loco')track=resourceTarget;
+    if(isEngineStock(kind))track=resourceTarget;
     if(kind==='hub')hoverStation=resourceTarget?.id;
     return {focus:hoverLine??selected,hoverStation,track,resource:kind,resourceTarget,dragPoint,
       selectedTrain,trainGhost:g.kind==='train'?g.train:null,
       dragAngle:g.samples.length>1?Math.atan2(g.samples.at(-1).y-g.samples[0].y,g.samples.at(-1).x-g.samples[0].x):0};
   }
   return {focus:hoverLine??selected,hoverStation,track,ghost,ghostLine:g?.id,preview,invalid,selectedTrain,
-    suggested:armed==='loco'&&selected!==null?game.serviceGap(selected):null};
+    suggested:isEngineStock(armed)&&selected!==null?game.serviceGap(selected):null};
 }
 function mainMenu(){
   if(!game||screen!=='game')return;
@@ -1087,6 +1094,7 @@ function loop(now){
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
+      if(action.type==='expressUnlock'){say(strings.expressUnlocked);uiSound();save();}
       if(action.type==='week'){show('reward');save();}
       if(action.type==='failure'){
         progress();show('failure');save();

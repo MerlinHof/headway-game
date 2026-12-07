@@ -1,6 +1,6 @@
-import {curveSpeedLimit,isQuarterTurn,stationCornerLimit} from './track-speed.mjs';
+import {curveSpeedLimit,isQuarterTurn,stationCornerLimit,EXPRESS_SPEED,EXPRESS_ACCEL,EXPRESS_BRAKE,EXPRESS_UNLOCKS,expressCurveLimit,expressTripTime} from './track-speed.mjs';
 import {Heap} from './priority-queue.mjs';
-import {routeTopology,nextStop,direction,connectedRoutes} from './route-topology.mjs';
+import {routeTopology,nextStop,direction,connectedRoutes,localHookCost} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
 import {displayWater} from './camera.mjs';
 import {openingLayout} from './opening.mjs';
@@ -105,17 +105,21 @@ function insideBanks(index,x,y){
     return inside;
   });
 }
-export function wet(city,x,y){return insideBanks(banks(city.water),x,y);}
+const emptyIslands=[];
+export function wet(city,x,y){
+  return insideBanks(banks(city.water),x,y)&&!insideBanks(banks(city.islands??emptyIslands),x,y);
+}
 const waterCache=new WeakMap();
-function waterSpans(city,path){
+export function waterSpans(city,path){
   const cached=waterCache.get(path);
   if(cached)return cached;
   const pts=path.points,spans=[],index=banks(city.water);
+  const islands=banks(city.islands??emptyIslands),edges=islands.length?[...index,...islands]:index;
   let open=null;
   for(let n=1;n<pts.length;n++){
     const a=pts[n-1],b=pts[n],dx=b.x-a.x,dy=b.y-a.y, intervals=[0,1];
     const l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);
-    for(const bank of index){
+    for(const bank of edges){
       if(r<bank.l||l>bank.r||bottom<bank.t||t>bank.b)continue;
       for(const edge of bank.segments){
         if(r<edge.l||l>edge.r||bottom<edge.t||t>edge.b)continue;
@@ -129,7 +133,7 @@ function waterSpans(city,path){
     for(let i=1;i<intervals.length;i++){
       if(intervals[i]-intervals[i-1]<1e-8)continue;
       const [from,to]=[intervals[i-1],intervals[i]], t=(from+to)/2;
-      if(insideBanks(index,a.x+dx*t,a.y+dy*t)){
+      if(insideBanks(index,a.x+dx*t,a.y+dy*t)&&!insideBanks(islands,a.x+dx*t,a.y+dy*t)){
         if(!open){
           open=[mix(path.lengths[n-1],path.lengths[n],from),0];
           spans.push(open);
@@ -157,7 +161,7 @@ function sameCrossing([a,b],[c,d],maxDistance=crossingMatchDistance){
 }
 export function shoreClear(city,p,margin=17){
   if(wet(city,p.x,p.y))return false;
-  return city.water.every(poly=>poly.every(([x,y],i)=>{
+  return [...city.water,...(city.islands??emptyIslands)].every(poly=>poly.every(([x,y],i)=>{
     const [ex,ey]=poly[(i+1)%poly.length];
     return project(p,{x,y},{x:ex,y:ey}).gap>=margin;
   }));
@@ -895,7 +899,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
           const excess=Math.max(0,polylineLength-shortest);
           const deviation=Math.max(...pts.map(p=>project(p,start,end).gap));
           const cost=used*420+collision*75+submersion*.022+excess*.29+
-            trackShapeCost(pts)+Math.min(excess,deviation)*.14-
+            trackShapeCost(pts)+(!classic&&!used&&!collision?localHookCost(pts):0)+Math.min(excess,deviation)*.14-
             demandCredit(pts,catchments,direct);
           return [{pts,cost,index,used}];
         }));
@@ -983,11 +987,13 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
   return {lines,total,crossings,choices,conflicts,memberships};
 }
 
-const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
+const onLine=(line,stop,dir,kind='loco')=>line+'/'+stop+'/'+dir+(kind==='express'?'/express':'');
+const serviceKind=train=>train.kind==='express'?'express':'loco';
+const trainNode=(train,stop,dir)=>onLine(train.line,stop,dir,serviceKind(train));
 
 const trackStyles=['smooth','angular','classic'];
 export class Network {
-  constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
+  constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false,seededPreview=false){
     this.s=snapshot??{city,mode,seed,mapRevision:MAP_REVISION,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
       stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:BALANCE.firstSpawn,week:0,reward:null,failed:null,
@@ -1001,6 +1007,12 @@ export class Network {
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
+    if(!snapshot&&mode!=='Daily'&&(!fixedOpening||seededPreview))this.s.terrainSeed=seed>>>0;
+    if(this.s.terrainSeed!=null){
+      const {water,islands}=cityGeography(this.s.city,this.s.terrainSeed);
+      this.city={...this.city,terrainSeed:this.s.terrainSeed,rawWater:water,
+        water:naturalWater(water,shoreRadius),islands:naturalWater(islands,shoreRadius)};
+    }
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
     this.city.limit*=this.rules.grace;
@@ -1017,14 +1029,18 @@ export class Network {
     if(snapshot){
       // Don't delete a running train or its riders from an older city. Convert
       // excess undeployed stock, and prevent any further over-cap placements.
-      const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.s.trains.length));
+      const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.standardFleet()));
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
+    const expressActive=this.s.trains.filter(t=>t.kind==='express').length;
+    this.s.stock.express=clamp(this.s.stock.express??0,0,Math.max(0,EXPRESS_UNLOCKS.length-expressActive));
+    this.s.expressGranted=clamp(Math.max(this.s.expressGranted??0,expressActive+this.s.stock.express),0,EXPRESS_UNLOCKS.length);
     if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
        p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
     for(const train of this.s.trains)this.repairTrainMotion(train);
+    this.unlockExpress();
     this.dirty=true;
   }
   repairTrainMotion(train){
@@ -1473,16 +1489,29 @@ export class Network {
     if(except?.line===line)return true;
     return this.s.trains.reduce((count,t)=>count+Number(t!==except&&(t.line===line||t.pending?.line===line)),0)<LOCOS_PER_LINE;
   }
-  addTrain(line,from,to,fraction=0,avoidOverlap=false){
+  standardFleet(){return this.s.trains.reduce((sum,t)=>sum+Number(t.kind!=='express'),0);}
+  unlockExpress(){
+    const s=this.s,step=EXPRESS_UNLOCKS[s.expressGranted];
+    if(!step||serviceDay(s.time,this.dayLength)+1<step.day||this.geo.memberships.size<step.stops)return false;
+    s.stock.express++;s.expressGranted++;
+    this.events.push({type:'expressUnlock'});
+    return true;
+  }
+  trainCruise(train){return this.city.speed*(train.kind==='express'?EXPRESS_SPEED:1);}
+  legTravelTime(path,train,remaining=path.length){
+    return train?.kind==='express'?expressTripTime(path,this.city.speed)*(remaining/path.length||0):remaining/(this.city.speed*.82);
+  }
+  addTrain(line,from,to,fraction=0,avoidOverlap=false,kind='loco'){
     const route=this.route(line),path=this.geo.lines.get(line)?.get(edgeKey(from,to));
-    if(!route||!path||this.s.stock.loco<1||this.s.trains.length>=this.fleetLimit()||!this.lineHasRoom(line))return false;
+    if((kind!=='loco'&&kind!=='express')||!route||!path||this.s.stock[kind]<1||
+       this.s.trains.length>=this.fleetLimit()||!this.lineHasRoom(line))return false;
     if(avoidOverlap){
       const adjusted=this.placement(line,from,to,fraction);
       if(adjusted===null)return false;
       fraction=adjusted;
     }
-    this.s.stock.loco--;
-    const train={id:++this.s.serial,line,from,to,dir:direction(route,from,to),distance:path.length*fraction,
+    this.s.stock[kind]--;
+    const train={kind,id:++this.s.serial,line,from,to,dir:direction(route,from,to),distance:path.length*fraction,
       prev:path.length*fraction,velocity:0,dwell:0,cars:0,people:[],retiring:null,pending:null,history:[],
       departedTerminal:false,coaches:[]};
     this.primeTrail(train);
@@ -1552,7 +1581,7 @@ export class Network {
       rear:result.back-result.dir*bodyReach(train.cars)
     }:{};
     const stationary=train.exchange||train.parked||train.dwell>0;
-    return {...result,...footprint,id:train.id,line:train.line,active:!train.parked&&!train.retiring,velocity:stationary?0:train.velocity??0};
+    return {...result,...footprint,id:train.id,line:train.line,cruise:this.trainCruise(train),active:!train.parked&&!train.retiring,velocity:stationary?0:train.velocity??0};
   }
   placement(line,from,to,fraction,except=null){
     const path=this.geo.lines.get(line)?.get(edgeKey(from,to)),route=this.route(line);
@@ -1764,7 +1793,7 @@ export class Network {
   storeTrain(train){
     if(!this.s.trains.includes(train))return;
     this.s.trains=this.s.trains.filter(other=>other!==train);
-    const kind=this.s.trains.length+this.s.stock.loco<this.fleetLimit()?'loco':'car';
+    const kind=train.kind==='express'?'express':this.standardFleet()+this.s.stock.loco<this.fleetLimit()?'loco':'car';
     this.s.stock[kind]++;this.s.stock.car+=train.cars;
     this.dirty=true;
   }
@@ -1806,28 +1835,46 @@ export class Network {
     return {entry,trains:trains.length,capacity,stops:route.ids.length,occupancy:sample?.occupancy??0,
       cycle:sample?.runs?sample.duration/sample.runs:null};
   }
-  departures(route,trains,paths){
+  departures(route,trains,paths,byKind=false){
     const schedule=new Map();
     const add=(key,arrival)=>schedule.set(key,Math.min(schedule.get(key)??Infinity,arrival));
     for(const train of trains){
       const onTrack=paths.get(edgeKey(train.from,train.to));
       if(!onTrack)continue;
       let at=train.to,dir=train.dir;
+      const node=(stop,direction)=>onLine(route.id,stop,direction,byKind?serviceKind(train):'loco');
       const fullness=train.people.length/Math.max(1,this.capacity(train));
       const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time)+.32:train.dwell;
-      if(stopDelay>0)add(onLine(route.id,train.from,dir),stopDelay+Math.max(0,fullness-.6)*6);
-      let eta=stopDelay+Math.max(0,onTrack.length-train.distance)/(this.city.speed*.9);
+      if(stopDelay>0)add(node(train.from,dir),stopDelay+Math.max(0,fullness-.6)*6);
+      const remaining=Math.max(0,onTrack.length-train.distance);
+      let eta=stopDelay+(train.kind==='express'?this.legTravelTime(onTrack,train,remaining):remaining/(this.city.speed*.9));
+      if(train.kind==='express'){
+        for(const leader of trains){
+          if(leader===train||leader.kind==='express'||leader.from!==train.from||leader.to!==train.to||
+             leader.distance<=train.distance)continue;
+          // They share the same rail; a high-speed unit cannot pass a
+          // slower train ahead of it on this approach.
+          const ahead=Math.max(0,onTrack.length-leader.distance)/(this.city.speed*.9);
+          eta=Math.max(eta,ahead+(leader.dwell??0)+.7);
+        }
+      }
       for(let leg=0;leg<route.ids.length*2&&eta<90;leg++){
         const [to,nextDir]=nextStop(route,at,dir);
-        const key=onLine(route.id,at,nextDir);
+        const key=node(at,nextDir);
         const bendDelay=this.stationBendDelay(route,paths,at,dir);
         eta+=bendDelay;
         add(key,eta+Math.max(0,fullness-.55-leg*.1)*7);
-        eta+=paths.get(edgeKey(at,to)).length/(this.city.speed*.90)+this.city.dwell*.75;
+        const path=paths.get(edgeKey(at,to));
+        eta+=(train.kind==='express'?this.legTravelTime(path,train):path.length/(this.city.speed*.90))+this.city.dwell*.75;
         at=to;dir=nextDir;
       }
     }
     return schedule;
+  }
+  serviceTravelTime(route,paths,from,to,dir,train){
+    const path=paths.get(edgeKey(from,to));
+    const dwell=this.city.dwell,bend=this.stationBendDelay(route,paths,from,dir);
+    return this.legTravelTime(path,train)+dwell+bend;
   }
   graph(){
     if(!this.dirty)return;
@@ -1843,19 +1890,29 @@ export class Network {
         (!t.retiring||this.geo.lines.get(r.id)?.has(edgeKey(t.from,t.to))));
       if(!trains.length)continue;
       const paths=this.geo.lines.get(r.id);
-      const size=edges(r).reduce((sum,[a,b])=>sum+paths.get(edgeKey(a,b)).length,0)+
-        r.ids.reduce((sum,id)=>sum+this.city.speed*this.stationBendDelay(r,paths,id,1),0);
-      const wait=clamp(size/(this.city.speed*trains.length)*(r.loop?.55:.85),1.4,16);
-      const schedule=this.departures(r,trains,paths);
-      for(const id of r.ids)for(const dir of [-1,1]){
-        const [to,nextDir]=nextStop(r,id,dir),node=onLine(r.id,id,dir);
-        const crowded=this.s.stations[id].queue.length>=this.crowdLimit(this.s.stations[id])?.7:0;
-        const estimated=schedule.get(onLine(r.id,id,nextDir));
-        const directionWait=estimated===undefined?wait*1.35:mix(wait,Math.min(estimated,wait*2.15),.62);
-        edge(id,node,directionWait+crowded);
-        edge(node,id,this.s.stations[id].hub?.85:1.55);
-        edge(node,onLine(r.id,to,nextDir),paths.get(edgeKey(id,to)).length/(this.city.speed*.82)+this.city.dwell+
-          this.stationBendDelay(r,paths,id,dir));
+      const standard=trains.filter(t=>serviceKind(t)==='loco').length;
+      const mixed=standard>0&&standard<trains.length;
+      const schedule=this.departures(r,trains,paths,true);
+      for(const [kind,count] of [['loco',standard],['express',trains.length-standard]]){
+        if(!count)continue;
+        const train={kind};
+        const loopTime=edges(r).reduce((sum,[a,b])=>sum+this.legTravelTime(paths.get(edgeKey(a,b)),train),0)+
+          r.ids.reduce((sum,id)=>sum+this.stationBendDelay(r,paths,id,1),0);
+        const interval=loopTime/count*(r.loop?.55:.85);
+        const wait=clamp(interval,1.4,16);
+        for(const id of r.ids)for(const dir of [-1,1]){
+          const [to,nextDir]=nextStop(r,id,dir),node=onLine(r.id,id,dir,kind);
+          const crowded=this.s.stations[id].queue.length>=this.crowdLimit(this.s.stations[id])?.7:0;
+          const estimated=schedule.get(onLine(r.id,id,nextDir,kind));
+          // Never substitute 'the next train' for 'the next express'.
+          // In mixed service trust the actual predicted arrival for each kind.
+          // An unobserved (far away) departure must not win on an average.
+          const directionWait=mixed?(estimated??Math.max(90,interval)):
+            estimated===undefined?wait*1.35:mix(wait,Math.min(estimated,wait*2.15),.62);
+          edge(id,node,directionWait+crowded);
+          edge(node,id,this.s.stations[id].hub?.85:1.55);
+          edge(node,onLine(r.id,to,nextDir,kind),this.serviceTravelTime(r,paths,id,to,dir,train));
+        }
       }
     }
     this.cost=SHAPES.map((_,shape)=>{
@@ -1879,9 +1936,8 @@ export class Network {
     const best=this.cost[p.shape];
     const next=this.s.stations[t.to];
     const transfer=next.shape===p.shape?0:next.hub?.85:1.55;
-    const tail=Math.min((best.get(t.to)??Infinity)+transfer,best.get(onLine(t.line,t.to,t.dir))??Infinity);
-    return path.length/(this.city.speed*.82)+this.city.dwell+tail+
-      this.stationBendDelay(this.route(t.line),paths,station.id,t.dir);
+    const tail=Math.min((best.get(t.to)??Infinity)+transfer,best.get(trainNode(t,t.to,t.dir))??Infinity);
+    return this.serviceTravelTime(this.route(t.line),paths,station.id,t.to,t.dir,t)+tail;
   }
   stationTurn(incoming,outgoing){
     if(!incoming||!outgoing||(incoming.from!=null&&incoming.from===outgoing.to))return 0;
@@ -1904,7 +1960,7 @@ export class Network {
   bendHold(){return .4;}
   returnsToStation(train,rider,station){
     const next=this.nextByShape[rider.shape];
-    let node=onLine(train.line,train.to,train.dir);
+    let node=trainNode(train,train.to,train.dir);
     while(next?.has(node)){
       if(node===station.id||typeof node==='string'&&node.split('/')[1]===String(station.id))return true;
       node=next.get(node);
@@ -1925,7 +1981,7 @@ export class Network {
     const direct=this.ride(continuing,p,station);
     const choice=this.cost[p.shape].get(station.id)??Infinity;
     const choiceNode=this.nextByShape[p.shape]?.get(station.id);
-    const newService=choiceNode!==onLine(train.line,station.id,future[1]);
+    const newService=choiceNode!==trainNode(train,station.id,future[1]);
     return !Number.isFinite(direct)||Number.isFinite(choice)&&newService&&
       (this.returnsToStation(continuing,p,station)||choice+Math.max(3.4,direct*.15)<direct);
   }
@@ -2174,6 +2230,7 @@ export class Network {
       if(crowded!==wasCrowded)this.dirty=true;
     }
     this.graph();
+    if(s.expressGranted<EXPRESS_UNLOCKS.length)this.unlockExpress();
     const lineTrains=new Map();
     for(const t of s.trains){
       if(!Number.isFinite(t.distance)||!Number.isFinite(t.velocity))this.repairTrainMotion(t);
@@ -2184,7 +2241,7 @@ export class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,dt));
+      for(const item of fleet)separation.set(item.id,following(item,fleet,item.cruise,dt));
     }
     const pace=this.headwayPace??=new WeakMap();
     const paceEase=1-Math.exp(-dt/1.05);
@@ -2197,35 +2254,44 @@ export class Network {
       if(t.dwell>0){t.dwell=Math.max(0,t.dwell-dt);continue;}
       if(!path)continue;
       const remaining=path.length-t.distance;
+      const express=t.kind==='express',cruise=this.trainCruise(t);
+      const accel=express?EXPRESS_ACCEL:100,brake=express?EXPRESS_BRAKE:130;
       if(t.reverseRequest){
-        t.velocity=Math.max(0,t.velocity-155*dt);
+        t.velocity=Math.max(0,t.velocity-(express?EXPRESS_BRAKE:155)*dt);
         if(t.velocity===0){
           if(this.turnTrain(t))continue;
           t.reverseRequest=false;
         }
       }else{
-        const brakingDistance=t.velocity*t.velocity/260+2;
+        const brakingDistance=t.velocity*t.velocity/(2*brake)+(express?Math.max(12,t.velocity*dt*2):2);
         if(t.stopPlan==null&&remaining<=brakingDistance){
           t.stopPlan=this.needsStop(t)||(this.sharpStationBend(path,this.pathAfter(t))?'bend':false);
         }
-        let speed=t.stopPlan?Math.max(6,Math.sqrt(Math.max(0,remaining)*260)):this.city.speed;
+        let speed=t.stopPlan?Math.max(6,Math.sqrt(Math.max(0,remaining)*2*brake)):cruise;
+        if(express&&!t.stopPlan){
+          const bend=this.stationTurn(path,this.pathAfter(t));
+          if(bend>=Math.PI/7)speed=Math.min(speed,Math.sqrt((this.city.speed*.93)**2+2*brake*Math.max(0,remaining-12)));
+          if(t.distance<14&&this.stationTurn(t.history[0],path)>=Math.PI/7)
+            speed=Math.min(speed,this.city.speed*.93);
+        }
         if(!t.stopPlan&&remaining<90&&isQuarterTurn(this.stationTurn(path,this.pathAfter(t)))){
           speed=Math.min(speed,stationCornerLimit(this.city.speed,remaining));
         }
         if(!t.stopPlan&&t.distance<18&&isQuarterTurn(this.stationTurn(t.history[0],path))){
           speed=Math.min(speed,stationCornerLimit(this.city.speed,0));
         }
-        t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed,curveSpeedLimit(path,t.distance,this.city.speed));
+        t.velocity=Math.min(cruise,t.velocity+accel*dt,speed,
+          express?expressCurveLimit(path,t.distance,this.city.speed):curveSpeedLimit(path,t.distance,cruise));
       }
       const follow=separation.get(t.id);
       // Smooth the service-speed correction separately; changes such as
       // the leader reversing should not cause a sudden throttle jump.
-      const lastPace=pace.get(t)??this.city.speed;
-      const speedTarget=Number.isFinite(follow?.pace)?follow.pace:this.city.speed;
+      const lastPace=pace.get(t)??cruise;
+      const speedTarget=Number.isFinite(follow?.pace)?follow.pace:cruise;
       const nextPace=mix(lastPace,speedTarget,paceEase);
       pace.set(t,nextPace);
-      t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-100*dt));
-      if(Number.isFinite(follow?.safe))t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
+      t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-accel*dt));
+      if(Number.isFinite(follow?.safe))t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-(express?EXPRESS_BRAKE:155)*dt));
       if(!Number.isFinite(t.velocity))t.velocity=0;
       const movement=Math.min(t.velocity*dt,Number.isFinite(follow?.space)?follow.space:Infinity);
       if(movement<t.velocity*dt)t.velocity=movement/dt;

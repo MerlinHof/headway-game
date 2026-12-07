@@ -30,7 +30,7 @@ Your city saves in the browser when local storage is available. Reopen it in the
 | **City atlas** | **Network performance** |
 | :---: | :---: |
 | <a href="game/docs/images/headway-v45-atlas.webp"><img src="game/docs/images/headway-v45-atlas.webp" width="480" alt="The city atlas with ten cities and a preview of Rainport."></a> | <a href="game/docs/images/headway-v45-statistics.webp"><img src="game/docs/images/headway-v45-statistics.webp" width="480" alt="The statistics panel showing deliveries, waiting times, and service performance."></a> |
-| Ten fictional cities, from tidal estuaries to harbor canals. | Tap the journey counter to see how your network is doing. |
+| Ten fictional cities, with seeded variations in river bends, islands, lakes, and shoreline. | Tap the journey counter to see how your network is doing. |
 
 <p align="center">
   <img src="game/docs/images/headway-v47-ridership.webp" width="520" alt="Seven in-game days of color-coded passenger boardings by line and passenger-kilometres for the whole network.">
@@ -48,9 +48,13 @@ Your city saves in the browser when local storage is available. Reopen it in the
 ## What makes a line work?
 
 - **Direct routes beat clever-looking ones.** Pick the stops; the planner draws horizontal, vertical, and 45° track. The snapped preview shows what will be built. A workable dry route goes around water before the planner spends a crossing permit.
-- **Passengers care about time.** Riders weigh distance, expected waits, transfers, and crowding. Trains can skip a stop nobody needs, and busy platforms take longer to board. A trailing train eases off when it gets too close, including on routes that reverse at the terminals.
+- **Passengers care about time.** Riders weigh expected journey time, waits, transfers, and crowding. They can board a regular train now or wait for an approaching high-speed train on the same line if it gets them there sooner. Trains can skip a stop nobody needs, and busy platforms take longer to board. A trailing train eases off when it gets too close, including on routes that reverse at the terminals.
 - **Growth isn’t a countdown.** Early stations arrive faster; new stations become less frequent as the network grows, without a fixed cap. Growth pauses while two or more stations are unconnected. Close pairs can happen, but three stations of the same shape in one small area are deliberately uncommon.
 - **The commute has a rhythm.** Morning and evening bring the strongest waves; nights are quieter. Those waves follow the city clock, not the Day or Night theme. The 1×, 2×, and 4× controls scale the whole simulation together.
+
+**High-speed trains** appear greyed out in Infrastructure. The first unlocks on or after day 4 with 18 connected stations; the second on or after day 7 with 30. Drag them onto lines like regular locomotives. They reach up to **3.6×** normal speed on long straights, but still brake for tight turns and stops and respect other trains on the line. They count toward the same five-train line limit.
+
+New cities generate a fresh variation of the selected map, with wider channels, dry islands you can build on, and terrain that continues beyond the early network. Daily Challenge still has a shared layout.
 
 At the end of each service day, you get a locomotive while there’s room in your fleet, then carriages instead. A line holds up to **five trains**; seven unlocked lines make **35** the fleet ceiling. Tap the journey counter to see completed and failed trips, success rate, average waiting time, time spent at intermediate stops, color-coded daily boardings and totals by line, and passenger-kilometres traveled across the network. A transfer counts as a boarding on the next line, but not as a second completed journey.
 

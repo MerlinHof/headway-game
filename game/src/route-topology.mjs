@@ -37,3 +37,22 @@ export function connectedRoutes(routes){
   }
   return membership;
 }
+
+// Penalize short hooks that overshoot the rectangle between adjacent stops.
+// With octolinear rails the necessary one-elbow route always stays inside
+// it. Big deviations still remain available for shoreline/station bypasses.
+export function localHookCost(points){
+  if(points.length<4)return 0;
+  const start=points[0],end=points.at(-1);
+  const x0=Math.min(start.x,end.x),x1=Math.max(start.x,end.x);
+  const y0=Math.min(start.y,end.y),y1=Math.max(start.y,end.y);
+  let excess=0;
+  for(let i=1;i<points.length-1;i++){
+    const {x,y}=points[i];
+    excess=Math.max(excess,x0-x,x-x1,y0-y,y-y1);
+  }
+  // Strongest on noticeable but short jogs. Do not penalize broad, clean
+  // detours (e.g. intentionally using the next dry strip along a river).
+  if(excess<2||excess>30)return 0;
+  return Math.min(7,(excess-2)*.75)*(1-Math.max(0,excess-20)*.1);
+}

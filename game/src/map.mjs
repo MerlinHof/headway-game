@@ -1,7 +1,6 @@
 import {atlasBackdrop,cityLandscape,cityDistricts,regionalTerrain,regionTileBounds,reliefLandforms,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance,maxRailWidth} from './network.mjs';
 import {chartBounds,cameraZoomMin,cityCameraFit,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
-import {connectedRoutes} from './route-topology.mjs';
 
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
@@ -26,57 +25,6 @@ const outline=[
   [[-.31,-.92],[.31,-.92],[.31,-.31],[.92,-.31],[.92,.31],[.31,.31],[.31,.92],[-.31,.92],[-.31,.31],[-.92,.31],[-.92,-.31],[-.31,-.31]],
   polygon(5),[[-.79,-.67],[-.43,-.76],[0,-.88],[.43,-.76],[.79,-.67],[.72,.16],[.49,.56],[0,1.03],[-.49,.56],[-.72,.16]],crescent,heart
 ];
-function inkCenter(vertices){
-  let area=0,x=0,y=0;
-  for(let i=0;i<vertices.length;i++){
-    const [ax,ay]=vertices[i],[bx,by]=vertices[(i+1)%vertices.length],cross=ax*by-bx*ay;
-    area+=cross;x+=(ax+bx)*cross;y+=(ay+by)*cross;
-  }
-  return area?[x/(3*area),y/(3*area)]:[0,0];
-}
-const centers=outline.map(inkCenter);
-const markerRow=Array.from({length:5},(_,count)=>
-  Array.from({length:count},(_,i)=>[4*(i-(count-1)/2),0]));
-const markerSquare=[[-1.95,-1.95],[1.95,-1.95],[-1.95,1.95],[1.95,1.95]];
-function dotFits(vertices,x,y,margin){
-  // The actual signed shape interior plus clearance from the drawn outline.
-  let inside=false;
-  for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
-    const [ax,ay]=vertices[j],[bx,by]=vertices[i],dx=bx-ax,dy=by-ay;
-    if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)inside=!inside;
-    const t=clamp(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1),0,1);
-    if((x-ax-dx*t)**2+(y-ay-dy*t)**2<margin**2)return false;
-  }
-  return inside;
-}
-const markerFitCache=new Map();
-export function stationMarkers(p,shape,radius,scale,count){
-  count=Math.min(4,count);
-  if(!count)return [];
-  const vertices=outline[shape],[cx,cy]=centers[shape];
-  const layout=count===4?markerSquare:markerRow[count];
-  // Fully grown stations reuse the same normalized marker geometry at
-  // every zoom; don't rerun polygon containment on each frame.
-  const key=shape+'/'+count+'/'+(radius/scale).toFixed(12);
-  let factor=markerFitCache.get(key);
-  if(factor===undefined){
-    const fit=f=>layout.every(([x,y])=>
-      dotFits(vertices,cx+x*scale/radius*f,cy+y*scale/radius*f,(1.38+1.18*f)*scale/radius));
-    factor=1;
-    if(!fit(factor)){
-      let hi=1;
-      factor=0;
-      for(let i=0;i<6;i++){
-        const candidate=(factor+hi)/2;
-        if(fit(candidate))factor=candidate;else hi=candidate;
-      }
-    }
-    if(markerFitCache.size>=512)markerFitCache.delete(markerFitCache.keys().next().value);
-    markerFitCache.set(key,factor);
-  }
-  return layout.map(([x,y])=>({x:p.x+cx*radius+x*scale*factor,
-    y:p.y+cy*radius+y*scale*factor,radius:1.18*scale*factor}));
-}
 function glyph(ctx,shape,x,y,r,fill,stroke,width=1){
   ctx.beginPath();
   const vertices=outline[shape];
@@ -161,9 +109,9 @@ const regionalPaint={
   light:['#AD927B','#9B9B62','#68864F'],
   dark:['#BDA993','#B1AD79','#89A66D']
 };
-function regionalPaths(city,x,y){
+function regionalPaths(city,x,y,seed,stride,hasDetail){
   const layers=regionalTypes.map(()=>({area:new Path2D(),details:new Path2D()}));
-  for(const {type,ring,detail} of regionalTerrain(city,x,y)){
+  for(const {type,ring,detail} of regionalTerrain(city,x,y,seed,stride,hasDetail)){
     const {area,details}=layers[regionalTypes.indexOf(type)];
     roundedOutline(area,ring,12);
     for(const shape of detail){
@@ -186,7 +134,24 @@ export function vehiclePresentation(train,index,previous=Boolean(train.reversed)
   const left=(oldIndex===0&&previous?1-ease:0)+(index===0&&reversed?ease:0);
   const right=(oldIndex===0&&!previous?1-ease:0)+(index===0&&!reversed?ease:0);
   return {length:mix(old.length,next.length,ease),height:mix(old.height,next.height,ease),
-    corners:left||right?[2+2*left,2+2*right,2+2*right,2+2*left]:2,left,right};
+    corners:left||right?[2+2*left,2+2*right,2+2*right,2+2*left]:2,left,right,
+    taperLeft:train.kind==='express'?left:0,taperRight:train.kind==='express'?right:0};
+}
+function vehicleOutline(ctx,body,padding=0){
+  const {length,height,corners,taperLeft=0,taperRight=0}=body;
+  const x=length/2+padding,y=height/2+padding;
+  if(!taperLeft&&!taperRight){
+    ctx.roundRect(-x,-y,x*2,y*2,corners);
+    return;
+  }
+  const left=2+9*taperLeft,right=2+9*taperRight;
+  const noseL=y*(1-.65*taperLeft),noseR=y*(1-.65*taperRight);
+  ctx.moveTo(-x+left,-y);ctx.lineTo(x-right,-y);
+  ctx.bezierCurveTo(x-right*.45,-y,x,-noseR-.8,x,-noseR);
+  ctx.lineTo(x,noseR);ctx.bezierCurveTo(x,noseR+.8,x-right*.45,y,x-right,y);
+  ctx.lineTo(-x+left,y);ctx.bezierCurveTo(-x+left*.45,y,-x,noseL+.8,-x,noseL);
+  ctx.lineTo(-x,-noseL);ctx.bezierCurveTo(-x,-noseL-.8,-x+left*.45,-y,-x+left,-y);
+  ctx.closePath();
 }
 const paintedTracks=new WeakMap();
 function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
@@ -194,7 +159,7 @@ function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
 }
 // Equal width made the square's long perimeter and corners dominate.
 // Treat the circle as the reference and tune the silhouettes, not their
-// passenger glyphs. The same scale applies to outlines, hubs and route dots.
+// passenger glyphs. The same scale applies to outlines and hubs.
 export const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08,1.12,1.10];
 export const trackStrokeWidth=(scale,focus=false)=>(focus?6.6:5.7)*scale;
 // Separate tracks in map units, not screen units. A tiny gap shrinks as
@@ -461,15 +426,15 @@ export class MapView {
     if(!shape){shape=new Path2D();polyline(shape,path.points);paintedTracks.set(path,shape);}
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke(shape);
   }
-  ghostVehicle(p,color,size,opacity){
-    const ctx=this.ctx,{length,height}=vehicleBody(0);
+  ghostVehicle(p,color,size,opacity,expressLead=false){
+    const ctx=this.ctx;
     ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.angle);ctx.scale(size,size);
     ctx.globalAlpha=opacity;ctx.fillStyle=color;
-    ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,[2,4,4,2]);ctx.fill();ctx.restore();
+    ctx.beginPath();vehicleOutline(ctx,{...vehicleBody(0),corners:[2,4,4,2],taperRight:Number(expressLead===true)});ctx.fill();ctx.restore();
   }
-  ghostFormation(n,hit,cars,color,size,opacity){
+  ghostFormation(n,hit,cars,color,size,opacity,express=false){
     const poses=n.previewTrain(hit,cars,this.cam.z);
-    for(const p of poses)this.ghostVehicle(p,color,size,opacity);
+    for(let i=0;i<poses.length;i++)this.ghostVehicle(poses[i],color,size,opacity,express&&i===0);
     return poses[0];
   }
   direction(p,color,land,size){
@@ -502,9 +467,9 @@ export class MapView {
       ctx.fillStyle='rgba(15,24,27,'+alpha+')';
       ctx.beginPath();
       for(const [i,p] of poses.entries()){
-        const {length,height,corners}=presentation?.[i]??vehiclePresentation(t,i);
+        const body=presentation?.[i]??vehiclePresentation(t,i);
         ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(physicalVehicleAngle(t,p.angle));ctx.scale(size,size);
-        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,corners);
+        vehicleOutline(ctx,body,padding);
         ctx.restore();
       }
       ctx.fill();
@@ -532,7 +497,8 @@ export class MapView {
     const stroke=palette[t.line],foreground=lineInk(stroke);
     for(let i=t.cars;i>=0;i--){
       const p=poses[i];
-      const physical=physicalVehicleIndex(t,i),{length,height,corners,left,right}=presentation?.[i]??vehiclePresentation(t,i);
+      const physical=physicalVehicleIndex(t,i),body=presentation?.[i]??vehiclePresentation(t,i);
+      const {length,left,right,taperLeft,taperRight}=body;
       const coach=n.coachAt(t,i),angle=physicalVehicleAngle(t,p.angle);
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);
@@ -543,11 +509,12 @@ export class MapView {
       shading.addColorStop(.47,stroke);
       shading.addColorStop(1,blend(stroke,'#172227',.18));
       ctx.fillStyle=this.settings.access?stroke:shading;ctx.strokeStyle=land;ctx.lineWidth=1.25;
-      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,corners);ctx.fill();ctx.stroke();
+      ctx.beginPath();vehicleOutline(ctx,body);ctx.fill();ctx.stroke();
       const opacity=ctx.globalAlpha;
       ctx.fillStyle=foreground;
       for(const [side,strength] of [[-1,left],[1,right]])if(strength>0){
-        const mark=length/2-3.575;
+        const taper=side<0?taperLeft:taperRight;
+        const mark=length/2-3.575-2*taper;
         ctx.globalAlpha=opacity*strength;
         ctx.fillRect(side*mark-.725,-3.8*strength,1.45,7.6*strength);
       }
@@ -631,14 +598,27 @@ export class MapView {
       this.waterPath=new Path2D();
       this.landPath=new Path2D();
       this.landPath.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
-      for(const poly of displayWater(n.city)){
-        this.waterPath.moveTo(...poly[0]);
-        for(const p of poly.slice(1))this.waterPath.lineTo(...p);
-        this.waterPath.closePath();
+      const islands=n.city.islands??[];
+      const winding=(poly,dry)=>{ // positive banks, negative dry islands
+        const signed=poly.reduce((sum,[x,y],i)=>{
+          const [a,b]=poly[(i+1)%poly.length];return sum+x*b-y*a;
+        },0);
+        return (signed>0)!==dry?poly:poly.slice().reverse();
+      };
+      for(const [polys,dry] of [[displayWater(n.city),false],[islands,true]]){
+        for(const poly of polys){
+          const ring=winding(poly,dry);
+          this.waterPath.moveTo(...ring[0]);
+          for(const p of ring.slice(1))this.waterPath.lineTo(...p);
+          this.waterPath.closePath();
+        }
       }
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
-      for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,poly,46);
+      // Seeded water already has rounded, detailed banks. Reuse exactly
+      // the same shape for artwork and rail masks; legacy art is unchanged.
+      if(n.city.terrainSeed!=null)this.waterArtwork.addPath(this.waterPath);
+      else for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,winding(poly,false),46);
       this.reliefPaths=reliefLandforms(n.city.id).map(({center,reach,rings})=>({center,reach,
         paths:rings.map(poly=>{const path=new Path2D();roundedOutline(path,poly);return path;})
       }));
@@ -678,18 +658,23 @@ export class MapView {
       }
       ctx.restore();
       const left=this.cam.x-w*this.anchor[0]/z,top=this.cam.y-h*this.anchor[1]/z;
-      const bounds=regionTileBounds(left,top,left+w/z,top+h/z);
-      const hasDetail=z>.25;
-      const regionKey=bounds.join(':')+'/'+hasDetail;
-      const tileCount=(bounds[2]-bounds[0]+1)*(bounds[3]-bounds[1]+1);
+      const right=left+w/z,bottom=top+h/z;
+      let stride=1,bounds=regionTileBounds(left,top,right,bottom);
+      // Far enough out to show an entire region, switch to larger parcels
+      // instead of dropping the landscape or allocating thousands of tiles.
+      while((bounds[2]-bounds[0]+1)*(bounds[3]-bounds[1]+1)>1100){
+        stride*=2;bounds=regionTileBounds(left,top,right,bottom,stride);
+      }
+      const hasDetail=z>.25&&stride===1;
+      const regionKey=bounds.join(':')+'/'+hasDetail+'/'+stride;
       if(this.regionKey!==regionKey||!this.regionFrame){
         const region=regionalTypes.map(()=>new Path2D());
         const texture=hasDetail?regionalTypes.map(()=>new Path2D()):null;
-        if(tileCount<=2500)for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
-          const key=x+':'+y;
+        for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
+          const key=stride+':'+x+':'+y+(hasDetail?':detail':'');
           let tile=this.regionCache.get(key);
           if(!tile){
-            tile=regionalPaths(n.city.id,x,y);
+            tile=regionalPaths(n.city.id,x,y,n.city.terrainSeed,stride,hasDetail);
             this.regionCache.set(key,tile);
           }
           for(let i=0;i<region.length;i++){
@@ -697,7 +682,7 @@ export class MapView {
           }
         }
         // Recreate evicted tiles deterministically if the player pans back.
-        while(this.regionCache.size>2500)this.regionCache.delete(this.regionCache.keys().next().value);
+        while(this.regionCache.size>1600)this.regionCache.delete(this.regionCache.keys().next().value);
         this.regionFrame={region,texture};this.regionKey=regionKey;
       }
       const regionColors=regionalPaint[light?'light':'dark'];
@@ -797,10 +782,6 @@ export class MapView {
     }
     ctx.globalAlpha=1;
     const preview=options.preview,lines=preview?.lines??n.geo.lines,routes=preview?.routes??n.s.routes;
-    if(this.membershipInput!==routes){
-      this.membershipInput=routes;
-      this.membership=preview?connectedRoutes(routes):n.geo.memberships??connectedRoutes(routes);
-    }
     const viewLeft=this.cam.x-w*this.anchor[0]/z,viewTop=this.cam.y-h*this.anchor[1]/z;
     const viewRight=viewLeft+w/z,viewBottom=viewTop+h/z,railWidth=paintedRailWidth(z);
     const trackVisible=p=>!p.bounds||(p.bounds[1]+12>=viewLeft&&p.bounds[0]-12<=viewRight&&
@@ -871,11 +852,6 @@ export class MapView {
       const shapeRadius=r*growth*adjust;
       if(p.hub)glyph(ctx,p.shape,p.x,p.y,(r+4*size)*growth*adjust,land,ink,1.15*size);
       glyph(ctx,p.shape,p.x,p.y,shapeRadius,land,ink,2.75*size);
-      const connected=this.membership.get(p.id)??[];
-      for(const [i,dot] of stationMarkers(p,p.shape,shapeRadius,size,connected.length).entries()){
-        ctx.fillStyle=palette[connected[i].id];ctx.beginPath();
-        ctx.arc(dot.x,dot.y,dot.radius,0,TAU);ctx.fill();
-      }
     }
     const flows=n.s.visualFlow.filter(f=>f.start<=n.s.time&&f.end>n.s.time);
     const moving=new Set(flows.map(f=>f.passenger));
@@ -916,7 +892,7 @@ export class MapView {
     if(!this.settings.access&&z>.23)for(const {t,poses,presentation} of liveTrains)this.trainShadows(t,poses,stockSize,presentation);
     for(const {t,poses,presentation} of liveTrains){
       this.formation(n,t,poses,palette,land,z,renderDt,onboard,presentation);
-      if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32);
+      if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32,t.kind==='express');
     }
     this.seatPositions=new Map(onboard.map(p=>[p.id,p]));
     for(const seat of onboard)if(!moving.has(seat.id))glyph(ctx,seat.shape,seat.x,seat.y,seat.radius,seat.color);
@@ -954,19 +930,19 @@ export class MapView {
         const attached={...target,cars:target.cars+1};
         const path=n.trainPath(target);
         for(const [i,pose] of visualFormation(attached,path,target.distance,n.reversesNext(target),n.pathAfter(target),z,true).entries())
-          this.ghostVehicle(pose,tint,stockSize,i===attached.cars?.58:.19);
+          this.ghostVehicle(pose,tint,stockSize,i===attached.cars?.58:.19,attached.kind==='express'&&i===0);
       }else if(options.track){
         const hit=options.track,carriages=options.trainGhost?.cars??0;
         const fraction=n.placement(hit.line,hit.from,hit.to,hit.fraction,options.trainGhost);
         const pose=this.ghostFormation(n,{...hit,fraction:fraction??hit.fraction},carriages,
-          fraction===null?warn:tint,stockSize,fraction===null?.38:.59);
+          fraction===null?warn:tint,stockSize,fraction===null?.38:.59,options.resource==='express');
         if(pose)this.direction({...pose,y:pose.y-27*size},tint,land,size);
       }else{
         const cursor={...p,angle:options.dragAngle??0},count=options.trainGhost?.cars??0;
         let span=0;
         for(let i=0;i<=count;i++){
           this.ghostVehicle({x:cursor.x-Math.cos(cursor.angle)*span,y:cursor.y-Math.sin(cursor.angle)*span,
-            angle:cursor.angle},tint,stockSize,.39);
+            angle:cursor.angle},tint,stockSize,.39,options.resource==='express'&&i===0);
           span+=visualCouplerDistance(i+1,z,true);
         }
       }

@@ -8,7 +8,7 @@ for(const c of CITIES){
     const run=new Network(c.id,'Standard',seed),points=layout(run);
     assert.deepEqual(points,layout(new Network(c.id,'Standard',seed)));
     assert.deepEqual(points,layout(new Network(0,'Standard',0,JSON.parse(JSON.stringify(run.s)))));
-    assert(points.every((p,i)=>p.shape===i&&shoreClear(c,p)&&points.slice(0,i).every(q=>dist(p,q)>=83)));
+    assert(points.every((p,i)=>p.shape===i&&shoreClear(run.city,p)&&points.slice(0,i).every(q=>dist(p,q)>=83)));
     layouts.add(JSON.stringify(points));
   }
   assert.equal(layouts.size,20);
