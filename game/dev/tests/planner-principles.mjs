@@ -35,3 +35,17 @@ const staged=game.planEdit(0,trunk.ids,false);
 assert.equal(game.commitEdit(staged),'');
 assert.equal(game.geo.lines.get(0).get(edgeKey(0,1)),staged.geo.lines.get(0).get('0:1'));
 console.log('PASS demand-aware, bounded corridors; clean interchange tangents; compact rails; identical preview and commit.');
+
+// A remembered mid-leg dogleg used to force a needless right angle
+// at the next station. Move the bend to the end of the leg instead.
+const staggered=fixture([[0,-120],[125,80],[260,0],[410,40]]);
+const zig={id:0,ids:[0,1,2,3],loop:false};
+const remembered=new Map([[0,new Map([['0:1',0],['1:2',0],['2:3',0]])]]);
+const revised=geometry({water,spread:1},staggered,[zig],'smooth',remembered);
+assert.equal(revised.choices.get(0).get('0:1'),2,'a single near-end turn replaces the midpoint dogleg');
+const paths=zig.ids.slice(1).map((id,i)=>revised.lines.get(0).get(edgeKey(zig.ids[i],id)));
+for(let i=1;i<paths.length;i++){
+  const delta=paths[i].departure-paths[i-1].approach;
+  assert(Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))<=Math.PI/4+.01);
+}
+assert.equal(revised.conflicts.size,0);

@@ -877,7 +877,10 @@ function turnCost(a,b){
   // extra rail just to straighten a station throat.
   const short=Number.isFinite(throat)?Math.max(0,18-throat):0;
   const collar=turn>.1?short*.12:0;
-  return turn*(1.1+stationWeight*.35)+turn*turn*.34+collar-compact;
+  // Charge once per distinct bend, whether it's in a leg or at the
+  // station. A 90° join costs more than two separated 45° bends.
+  const bend=turn>.1?.95:0;
+  return bend+turn*(.80+stationWeight*.30)+turn*turn*1.35+collar-compact;
 }
 function chooseRoute(candidates,loop){
   let winner;
@@ -1036,7 +1039,7 @@ function trackShapeCost(points){
     const delta=heading(b,c)-heading(a,b);
     const signed=Math.atan2(Math.sin(delta),Math.cos(delta))/(Math.PI/4);
     const turn=Math.abs(signed),stub=Math.min(dist(a,b),dist(b,c));
-    cost+=turn*turn*1.5+Math.max(0,32-stub)*turn*.34;
+    cost+=.95+turn*turn*1.5+Math.max(0,32-stub)*turn*.34;
     // A rapid reversal reads as a kink, even with fillets on both corners.
     if(lastTurn*signed<0){
       const run=dist(a,b);
@@ -1277,6 +1280,10 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
           const dx=Math.abs(end.x-start.x),dy=Math.abs(end.y-start.y);
           variants[112]=schematic(start,end,.26);
           variants[113]=schematic(start,end,.74);
+          // Retain original variant IDs in saves. Near-end bends may keep
+          // both station tangents while avoiding two broad mid-leg kinks.
+          variants[116]=schematic(start,end,.10);
+          variants[117]=schematic(start,end,.90);
           // A short diagonal fan-out can put two returning branches in
           // adjacent lanes before they split toward different stations.
           if(Math.min(dx,dy)>28&&Math.max(dx,dy)-Math.min(dx,dy)>48){
@@ -1324,7 +1331,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         const path={...pathOf(directed,style==='smooth'),from:a,to:b};
         path.bounds=pathBounds(path);
         const sharing=classic||group.ids.length>1?{crossings:0,corridor:0}:corridorCost(path,rendered,stations);
-        const stability=old!=null&&old!==option.index?3.5:0;
+        const stability=old!=null&&old!==option.index?1.4:0;
         const baseCost=option.cost+stability-sharing.corridor+(preferDry.has(key)?option.used*10000:0);
         return {...option,path,baseCost,cost:baseCost+sharing.crossings,pts:directed,
           entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1)),
