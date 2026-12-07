@@ -82,7 +82,7 @@ export function tripDestination(origin,stations,markets){
 
 export function naturalStationShape(roll,pick,stations){
   if(stations.length>=6&&(roll>.78||stations.length>=24)){
-    const count=Math.min(5,1+Math.floor((stations.length-6)/2));
+    const count=Math.min(6,1+Math.floor((stations.length-6)/2));
     const landmarks=Array.from({length:count},(_,i)=>i+3)
       .filter(shape=>!stations.some(p=>p.shape===shape));
     if(landmarks.length)return landmarks[Math.floor(pick()*landmarks.length)];

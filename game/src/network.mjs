@@ -3,15 +3,15 @@ import {Heap} from './priority-queue.mjs';
 import {routeTopology,nextStop,direction,connectedRoutes} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
 import {openingLayout} from './opening.mjs';
-import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
+import {routeAxis,formationInterval,following,departureHeadway,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination,neighborhoodDensity,naturalStationShape} from './commute.mjs';
 import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
-export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
+export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem','crescent'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=192;
-export const RULES_VERSION=22;
+export const RULES_VERSION=23;
 export const LOCOS_PER_LINE=5;
 export const MAX_LINES=7;
 export const BALANCE=Object.freeze({
@@ -1621,7 +1621,7 @@ export class Network {
       if(!onTrack)continue;
       let at=train.to,dir=train.dir;
       const fullness=train.people.length/Math.max(1,this.capacity(train));
-      const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time)+.32:train.dwell;
+      const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time,(train.exchange.holdCheck??0)-this.s.time)+.32:train.dwell;
       if(stopDelay>0)add(onLine(route.id,train.from,dir),stopDelay+Math.max(0,fullness-.6)*6);
       let eta=stopDelay+Math.max(0,onTrack.length-train.distance)/(this.city.speed*.9);
       for(let leg=0;leg<route.ids.length*2&&eta<90;leg++){
@@ -1873,7 +1873,29 @@ export class Network {
       const minimum=(exchange.started??now)+this.city.dwell+(exchange.handled??0)*.20;
       exchange.ready=Math.max(now+.13,exchange.landingUntil+.13,minimum);
     }
-    if(exchange.stage==='leave'&&exchange.ready<=now){this.finishExchange(train,exchange);train.dwell=0;}
+    if(exchange.stage==='leave'&&exchange.ready<=now&&!this.holdDeparture(train,exchange)){
+      this.finishExchange(train,exchange);train.dwell=0;
+    }
+  }
+  holdDeparture(train,exchange){
+    if(train.pending||train.carMove||train.retiring||train.parked||!exchange.future)return false;
+    const now=this.s.time;
+    // Keep the hold in the saved station exchange. Reevaluate after each
+    // short interval, but never start a fresh hold at the same stop.
+    if(now>=(exchange.holdUntil??Infinity))return false;
+    if(exchange.holdCheck>now)return true;
+    const current=this.interval(train,train.distance,true);
+    if(!current)return false;
+    const fleet=[current];
+    for(const other of this.s.trains){
+      if(other===train||other.line!==train.line||other.pending||other.retiring||other.parked)continue;
+      const footprint=this.interval(other,other.distance,true);
+      if(footprint)fleet.push(footprint);
+    }
+    if(!departureHeadway(current,fleet,this.city.speed))return false;
+    exchange.holdUntil??=now+2.6;
+    exchange.holdCheck=now+.10;
+    return true;
   }
   arrive(t,path){
     const station=this.s.stations[t.to],route=this.route(t.line),previous=t.from;

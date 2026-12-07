@@ -34,7 +34,7 @@ try{if(saved?.run&&CITIES[saved.run.city])game=new Network(0,'Standard',1,saved.
 const sound=new Sound(settings);
 const view=new MapView($('map'),settings);
 const previewView=new MapView($('preview'),settings);
-let strings=settings.language==='de'?DE:EN,screen='home',returnScreen='home';
+let strings=settings.language==='de'?DE:EN,screen='home';
 let cityPick=profile.cityPick??game?.s.city??0,modePick=profile.modePick??'Standard',selected=null,hoverLine=null,armed=null,gesture=null;
 let noticeTimer, transitionTimer, atlasPreview, lastFrame=performance.now(),saveClock=0;
 const simulationClock=new SimulationClock(STEP,lastFrame);
@@ -82,14 +82,10 @@ function translate(){
   document.documentElement.lang=settings.language;
   $('city-time').title=strings.cityTime;
   for(const node of all('[data-t]'))node.textContent=strings[node.dataset.t];
-  const list=$('help-list');list.replaceChildren();
-  for(const [term,description] of strings.help){
-    const dt=document.createElement('dt'),dd=document.createElement('dd');
-    dt.textContent=term;dd.textContent=description;list.append(dt,dd);
-  }
-  $('pause-menu').title=strings.paused+' (Esc)';
-  $('delete-line').title=strings.help[2][0]+' (Delete)';
-  $('station-tool').title=strings.help[5][0];
+  $('main-menu').title=strings.home+' (Esc)';
+  $('main-menu').setAttribute('aria-label',strings.home);
+  $('delete-line').title=strings.removeRoute+' (Delete)';
+  $('station-tool').title=strings.placeStation;
   hudKey='';rewardsKey='';
 }
 function exhibit(city,large){
@@ -124,14 +120,8 @@ function show(id){
   if(previous!==id)simulationClock.reset(performance.now());
   hideNotice();
   for(const el of all('.screen'))el.hidden=el.id!==screen;
-  const hasHud=['game','pause','reward','results','failure','statistics'].includes(screen)&&game;
+  const hasHud=['game','reward','results','failure','statistics'].includes(screen)&&game;
   $('hud').hidden=!hasHud;$('bottom').hidden=!hasHud;
-  const paused=screen==='pause';
-  $('hud').inert=paused;$('bottom').inert=paused;$('map').inert=paused;
-  if(paused){
-    $('pause-city').textContent=game.city.name+' · '+strings[game.s.mode];
-    $('continue').focus({preventScroll:true});
-  }
   if(screen==='game'&&previous==='home')view.frame(game,0,false,'game',true);
   if(screen==='home')$('resume').hidden=!game;
   if(screen==='atlas')renderAtlas();
@@ -329,7 +319,7 @@ function hud(){
   $('city-time').textContent=clockLabel(s.time,game.dayLength);
   $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
   $('clock').style.setProperty('--turn',(cityHour(s.time,game.dayLength)*30).toFixed(1)+'deg');
-  for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(screen==='pause'||s.paused?0:s.speed)));
+  for(const b of all('[data-speed]'))b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===(s.paused?0:s.speed)));
   const selectedLine=game.route(selected);
   $('cancel-train-move').hidden=screen!=='game'||!game.s.trains.some(t=>t.id===selectedTrain&&t.pending);
   $('delete-line').hidden=!selectedLine||s.mode==='Extreme';
@@ -833,22 +823,22 @@ function mapOptions(){
   return {focus:hoverLine??selected,hoverStation,track,ghost,ghostLine:g?.id,preview,invalid,selectedTrain,
     suggested:armed==='loco'&&selected!==null?game.serviceGap(selected):null};
 }
-function pauseMenu(){
+function mainMenu(){
   if(!game||screen!=='game')return;
-  show('pause');uiSound();
+  progress();save();show('home');uiSound();
 }
 function speed(value){
   if(!game||screen!=='game')return;
-  if(value===0){pauseMenu();return;}
   const now=performance.now();
   // Close the previous speed segment at the click, not at the next frame.
   if(!game.s.paused&&!document.hidden)simulationClock.account(now,simRate(game.s.speed));
   else simulationClock.reset(now);
-  game.s.paused=false;game.s.speed=simRate(value);
+  if(value===0)game.s.paused=!game.s.paused;
+  else{game.s.paused=false;game.s.speed=simRate(value);}
   uiSound();save();
 }
 for(const button of all('[data-speed]'))button.onclick=()=>speed(Number(button.dataset.speed));
-$('pause-menu').onclick=pauseMenu;
+$('main-menu').onclick=mainMenu;
 $('delete-line').onclick=removeRoute;
 $('camera-reset').onclick=()=>{view.manual=false;uiSound();};
 const scoreToggle=$('score-toggle');
@@ -878,7 +868,7 @@ $('cancel-train-move').onclick=()=>{
 };
 const picker=document.createElement('select');
 picker.id='shape-picker';picker.hidden=true;picker.setAttribute('aria-label','Station shape');
-for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⬡'].entries()){
+for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⬡','☾'].entries()){
   const option=document.createElement('option');option.value=i;option.textContent=mark;picker.append(option);
 }
 picker.onchange=()=>{shapePick=Number(picker.value);};
@@ -890,11 +880,7 @@ $('atlas-open').onclick=()=>{progress();modePick=profile.modePick??'Standard';sh
 $('daily').onclick=()=>{modePick='Daily';show('atlas');uiSound();};
 $('start').onclick=()=>begin(cityPick,modePick);
 $('resume').onclick=()=>{show(game.s.failed!==null?'results':game.s.reward?'reward':'game');uiSound();};
-$('continue').onclick=()=>{game.s.paused=false;show('game');uiSound();};
-$('pause-home').onclick=()=>{progress();save();show('home');uiSound();};
-$('settings-open').onclick=()=>{returnScreen='home';show('settings');uiSound();};
-$('pause-settings').onclick=()=>{returnScreen='pause';show('settings');uiSound();};
-$('help-open').onclick=()=>{show('help');uiSound();};
+$('settings-open').onclick=()=>{show('settings');uiSound();};
 $('retry').onclick=()=>{
   const s=game.s, sameDaily=s.mode==='Daily'&&s.challengeRules===RULES_VERSION;
   begin(s.city,s.mode,false,sameDaily?s.seed:null,sameDaily?s.challenge:null);
@@ -907,9 +893,7 @@ $('freeplay').onclick=()=>{
 $('results-home').onclick=()=>{show('home');uiSound();};
 $('export').onclick=exportMap;
 function back(){
-  if(screen==='pause'){$('continue').click();return;}
-  else if(screen==='settings')show(returnScreen);
-  else if(screen==='help')show('pause');
+  if(screen==='settings')show('home');
   else if(screen==='statistics')show('game');
   else if(screen==='atlas')show('home');
   else if(screen==='results')show('home');
@@ -965,7 +949,7 @@ document.addEventListener('keydown',event=>{
     if(screen==='game'){
       const train=game.s.trains.find(t=>t.id===selectedTrain);
       if(game.cancelTrainMove(train)){uiSound();save();}
-      else pauseMenu();
+      else mainMenu();
     }else back();
     return;
   }
@@ -1012,7 +996,7 @@ function loop(now){
       view.dprLimit=Math.max(1.45,view.dpr-.3);
     }
   }
-  const n=game&&['game','reward','pause','results','failure','statistics','help'].includes(screen)?game:demo;
+  const n=game&&['game','reward','results','failure','statistics'].includes(screen)?game:demo;
   let playing=Boolean(live&&!n.s.paused&&!document.hidden&&!n.s.reward&&n.s.failed===null);
   const attract=n===demo&&screen==='home'&&!settings.motion&&!document.hidden;
   const alpha=simulationClock.frame(now,attract?1:playing?simRate(n.s.speed):0,step=>{
@@ -1040,9 +1024,9 @@ function loop(now){
       saveClock+=dt;
       if(saveClock>3.5){saveClock=0;progress();saveInIdle();}
     }
-    if(screen!=='help'&&now-lastHud>=40){hud();lastHud=now;}
+    if(now-lastHud>=40){hud();lastHud=now;}
   }else if(demo.events.length)demo.events.length=0;
-  if(['home','game','pause','reward','results','failure','statistics','help'].includes(screen)){
+  if(['home','game','reward','results','failure','statistics'].includes(screen)){
     view.frame(n,dt,Boolean(gesture||cameraGesture),n===demo?'home':'game');
     if(screen==='failure'&&!settings.motion){
       const p=game.s.stations[game.s.failed];

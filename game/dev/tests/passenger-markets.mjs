@@ -29,7 +29,7 @@ for(const {id} of CITIES){
   while(n.s.stations.length<45&&attempts++<200){n.s.time+=29;n.spawn();}
   assert.equal(n.s.stations.length,45);
   const shapes=n.s.stations.map(p=>p.shape),unique=shapes.filter(s=>s>=3);
-  assert.deepEqual(unique.toSorted(),[3,4,5,6,7], 'all landmarks spawn once');
+  assert.deepEqual(unique.toSorted(),[3,4,5,6,7,8], 'all landmarks spawn once');
   const save=JSON.parse(JSON.stringify(n.s));
   const loaded=new Network(id,'Standard',17,save);
   assert.deepEqual(loaded.s.stations.map(p=>p.shape),shapes);

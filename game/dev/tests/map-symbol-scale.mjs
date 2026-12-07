@@ -12,7 +12,7 @@ for(const zoom of [.18,.27,.5,.75,1,1.55,2,4.2]){
   assert(Math.abs(trackStrokeWidth(scale)/(r*2)-5.7/29)<1e-8);
   assert(Math.abs(normal({hub:true},zoom)/r-18/14.5)<1e-8);
 }
-assert.equal(stationOpticalScale.length,8);
+assert.equal(stationOpticalScale.length,9);
 assert(stationOpticalScale.every(x=>x>=.95&&x<1.4));
 // A square's bounding-box width must not match the circle diameter:
 // its corners and unbroken outline give it more visual weight.

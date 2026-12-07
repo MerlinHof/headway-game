@@ -8,11 +8,17 @@ const vehicleScale=vehicleBodyScale;
 const polygon=(sides,rotation=-Math.PI/2)=>Array.from({length:sides},(_,i)=>{
   const a=rotation+i*TAU/sides;return [Math.cos(a),Math.sin(a)];
 });
+// The inner arc shares the two outer tips. A broad crescent remains
+// legible on a passenger glyph and leaves room for route dots.
+const crescent=[
+  ...Array.from({length:25},(_,i)=>{const a=-Math.PI*.31-i*Math.PI*1.38/24;return [Math.cos(a),Math.sin(a)];}),
+  ...Array.from({length:23},(_,i)=>{const t=(i+1)/24;return [.562-.64*Math.sin(Math.PI*t),.827*(1-2*t)];})
+];
 const outline=[
-  polygon(48),polygon(3),[[-.77,-.77],[.77,-.77],[.77,.77],[-.77,.77]],polygon(4),
+  polygon(48),polygon(3),[[-.77,-.77],[.77,-.77],[.77,.77],[-.77,.77]],[[0,-1.13],[.66,0],[0,1.13],[-.66,0]],
   polygon(10).map(([x,y],i)=>i%2?[x*.46,y*.46]:[x,y]),
   [[-.31,-.92],[.31,-.92],[.31,-.31],[.92,-.31],[.92,.31],[.31,.31],[.31,.92],[-.31,.92],[-.31,.31],[-.92,.31],[-.92,-.31],[-.31,-.31]],
-  polygon(5),[[0,-.96],[.82,-.48],[.72,.38],[.35,.85],[-.35,.85],[-.72,.38],[-.82,-.48]]
+  polygon(5),[[0,-.96],[.82,-.48],[.72,.38],[.35,.85],[-.35,.85],[-.72,.38],[-.82,-.48]],crescent
 ];
 function inkCenter(vertices){
   let area=0,x=0,y=0;
@@ -172,7 +178,7 @@ function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
 // Equal width made the square's long perimeter and corners dominate.
 // Treat the circle as the reference and tune the silhouettes, not their
 // passenger glyphs. The same scale applies to outlines, hubs and route dots.
-export const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08];
+export const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08,1.12];
 export const trackStrokeWidth=(scale,focus=false)=>(focus?6.6:5.7)*scale;
 const queueVisible=20;
 const queueColumns=5;

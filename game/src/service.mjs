@@ -56,6 +56,29 @@ export function following(current,others,cruise){
   return {space,speed:Math.min(cruise*(1-assist),reaction,safe,recovery)};
 }
 
+// A stopped train should give the unit ahead room to clear the platform.
+// Use the nearest same-direction train's tail; an opposing service is not
+// a leader, even if it is physically closer on a bidirectional route.
+export function departureHeadway(current,fleet,cruise){
+  const {axis,front,dir}=current;
+  let gap=Infinity, count=0;
+  for(const other of fleet){
+    if(other.dir!==dir)continue;
+    count++;
+    if(other.id===current.id)continue;
+    let ahead=(other.front-front)*dir;
+    if(axis.loop)ahead=mod(ahead,axis.length);
+    if(ahead<0||(ahead===0&&other.id>current.id))continue;
+    const tail=(other.front-(other.rear??other.back))*dir;
+    const nose=((current.nose??front)-front)*dir;
+    gap=Math.min(gap,ahead-tail-nose);
+  }
+  if(!Number.isFinite(gap))return false;
+  const ideal=axis.length*(axis.loop?1:2)/Math.max(1,axis.loop?count:fleet.length);
+  const target=clamp(ideal*.50,cruise*.85,cruise*3);
+  return gap<target;
+}
+
 export function intervalGap(a,b){
   const length=a.axis.length;
   const shifts=a.axis.loop?[0,-length,length]:[0];

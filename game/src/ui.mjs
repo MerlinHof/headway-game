@@ -27,7 +27,7 @@ export const EN={
   saveWarning:'Browser autosave is unavailable. Progress won’t be saved here.',
   failedShort:'failed',successShort:'success',journeysFailed:'Failed journeys',journeySuccess:'Journey success rate',
   motion:'Reduce motion',language:'Language',resolution:'Render resolution',native:'Native',display:'Display mode',fullscreen:'Toggle fullscreen',tutorial:'Tutorial',reset:'Reset',
-  paused:'Service paused',continue:'Continue',controls:'Controls',home:'Main menu',back:'Back',upgrade:'Expand service',grant:'Choose another upgrade.',
+  removeRoute:'Remove selected route',placeStation:'Place a station',continue:'Continue',home:'Main menu',back:'Back',upgrade:'Expand service',grant:'Choose another upgrade.',
   ended:'Service ended',retry:'Run again',freeplay:'Continue in Endless',export:'Export network map',journeys:'Journeys completed',routes:'Routes',stock:'Infrastructure',
   Standard:'Standard',Extreme:'Extreme',Endless:'Endless',Creative:'Creative',Daily:'Daily',loco:'Locomotive',car:'Carriage',cross:'Crossing permits',hub:'Interchange',lines:'Route slot',
   abandoned:'Left the queue',best:'Best',day:'Day',survived:'Days in service',locked:'Unlock at',days:['MON','TUE','WED','THU','FRI','SAT','SUN'],
@@ -54,12 +54,6 @@ export const EN={
     'A ring around a station means its queue needs attention.'],
   modes:['Keep a growing city moving. An overcrowded station can end the run.','Extensions are allowed. Existing track and train assignments are permanent.',
     'Continue expanding when queues exceed capacity.','Place your own stations and build with a generous inventory.','The same seeded city and demand patterns for everyone on this date. Scores stay on this Mac.'],
-  help:[['Draw or extend','Drag between stations. Starting at a route’s end extends it. Select a free route slot to start another route at a shared stop.'],
-    ['Insert or loop','Drag an existing track to a station to insert it. Drag one terminal to the other to close a loop.'],
-    ['Remove','Retract an endpoint onto its neighbor, or right-click or Option-click a stop on the selected route. Select a route to remove it with Delete.'],
-    ['Rolling stock','Drag a locomotive onto track, a carriage onto a train, or an interchange onto a station. Drag a running train to reassign it after its next stop.'],
-    ['Time','Space pauses service while you edit. Press 1, 2 or 4 for speed. Esc opens the pause menu or cancels an edit.'],
-    ['Creative','Select the station tool, choose a shape, then click a patch of land.']]
 };
 export const DE={
   subtitle:'Ein Spiel über Schienennetze',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',start:'Betrieb starten',
@@ -70,7 +64,7 @@ export const DE={
   saveWarning:'Der Browser kann hier nicht automatisch speichern. Der Spielfortschritt geht beim Schließen verloren.',
   failedShort:'gescheitert',successShort:'Erfolg',journeysFailed:'Gescheiterte Fahrten',journeySuccess:'Erfolgsquote',
   motion:'Bewegung reduzieren',language:'Sprache',resolution:'Renderauflösung',native:'Nativ',display:'Fenstermodus',fullscreen:'Vollbild umschalten',tutorial:'Einführung',reset:'Zurücksetzen',
-  paused:'Betrieb pausiert',continue:'Fortsetzen',controls:'Steuerung',home:'Hauptmenü',back:'Zurück',upgrade:'Netz ausbauen',grant:'Wähle eine weitere Erweiterung.',
+  removeRoute:'Ausgewählte Linie entfernen',placeStation:'Station platzieren',continue:'Fortsetzen',home:'Hauptmenü',back:'Zurück',upgrade:'Netz ausbauen',grant:'Wähle eine weitere Erweiterung.',
   ended:'Betrieb beendet',retry:'Erneut spielen',freeplay:'Endlos weiterspielen',export:'Netzplan exportieren',journeys:'Abgeschlossene Fahrten',routes:'Linien',stock:'Infrastruktur',
   Standard:'Standard',Extreme:'Extrem',Endless:'Endlos',Creative:'Kreativ',Daily:'Täglich',loco:'Lok',car:'Wagen',cross:'Querungsgenehmigungen',hub:'Umsteigebahnhof',lines:'Linienplatz',
   abandoned:'Warteschlange verlassen',best:'Rekord',day:'Tag',survived:'Betriebstage',locked:'Freischaltung ab',days:['MO','DI','MI','DO','FR','SA','SO'],
@@ -97,12 +91,6 @@ export const DE={
     'Ein Ring um eine Station zeigt an, dass sich dort Fahrgäste stauen.'],
   modes:['Halte eine wachsende Stadt in Bewegung. Dauerhafte Überfüllung beendet den Betrieb.','Linien dürfen verlängert werden. Bestehende Gleise und Zugzuweisungen sind dauerhaft.',
     'Baue auch bei Überfüllung weiter.','Platziere Stationen selbst und baue mit reichlich Infrastruktur.','Stadt und Nachfrage folgen am selben Datum demselben Zufallsstartwert. Rekorde bleiben auf diesem Mac.'],
-  help:[['Zeichnen','Ziehe zwischen Stationen. Eine Endstation verlängert die Linie. Wähle einen freien Linienplatz für eine weitere Linie.'],
-    ['Einfügen oder schließen','Ziehe ein Gleis zu einer Station, um sie einzufügen. Verbinde die Endstationen zu einem Ring.'],
-    ['Entfernen','Ziehe eine Endstation auf ihren Nachbarn oder nutze Rechtsklick oder Wahltaste an einer Station. Lösche die ganze gewählte Linie mit Entf.'],
-    ['Fahrzeuge','Ziehe eine Lok aufs Gleis, einen Wagen auf einen Zug oder ein Upgrade auf eine Station. Ziehe einen fahrenden Zug auf eine andere Linie, um ihn nach dem nächsten Halt zu versetzen.'],
-    ['Zeit','Die Leertaste pausiert den Betrieb. Mit 1, 2 oder 4 änderst du das Tempo. Esc pausiert oder bricht die aktuelle Bearbeitung ab.'],
-    ['Kreativ','Wähle das Stationswerkzeug und eine Form. Setze die Station auf Land.']]
 };
 export const cityGerman=['Ein Gezeitenfluss durchquert das alte Bahnviertel.','Ein dichter Stadtkern liegt an einem gewundenen Fluss.',
   'Zwei breite Kanäle trennen drei Landflächen.','Ein breites Überschwemmungsgebiet trennt die Außenstationen.',
