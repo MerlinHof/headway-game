@@ -434,12 +434,12 @@ const mod=(n,length)=>((n%length)+length)%length;
 const noseReach=train=>((train.nose??train.front+train.dir*15)-train.front)*train.dir;
 const rearReach=train=>(train.front-(train.rear??train.back-train.dir*15))*train.dir;
 const clearance=15;
+const creepRate=1/3;
 
 function physicalBuffer(current,others){
   const {axis,dir}=current;
-  if(!axis.loop)return clearance;
-  // A short loop can have less free track than the usual physical buffer.
-  // Relax that buffer enough to keep it moving, independently of headway.
+  // A compact line can have less free track than the whole fleet plus its
+  // standard clearances. Relax the buffer enough to avoid platform gridlock.
   let occupied=0,count=0;
   for(const train of others){
     if(train.dir!==dir)continue;
@@ -464,12 +464,18 @@ function leaderAhead(current,others){
   return {leader,frontGap,bodyGap};
 }
 
-function following(current,others,cruise){
+function following(current,others,cruise,dt=1/60){
   if(!current)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
   const {axis}=current;
   const buffer=leader?physicalBuffer(current,others):0;
-  const space=leader?Math.max(0,Math.min(bodyGap-buffer,frontGap-1)):Infinity;
+  const room=bodyGap-buffer;
+  // A reversal or edited rail can place a consist inside the spacing
+  // envelope of an already moving leader. Follow at a crawl until the
+  // normal buffer opens, rather than awaiting a gap larger than this leg.
+  const creep=room<=0&&frontGap>1&&buffer<clearance&&(leader?.velocity??0)>0
+    ?Math.min(frontGap-1,Math.max(0,leader.velocity)*dt*creepRate):0;
+  const space=leader?Math.max(creep,Math.min(room,frontGap-1)):Infinity;
   const aheadVelocity=Math.max(0,leader?.velocity??0);
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
   let speed=cruise;
@@ -561,7 +567,49 @@ function recordWeek(stats,index){
   for(const day of Object.keys(stats.days))if(+day<(index-1)*7)delete stats.days[day];
   return total;
 }
-return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, journeyOutcomes};
+
+// A map unit is 10 simulated metres (independent of zoom and display size).
+const MAP_UNITS_PER_KM=100;
+
+function ridershipStats(started){
+  return {started,days:{},totals:Array(7).fill(0)};
+}
+
+const ridershipDay=(stats,day)=>stats.days[day]??={boardings:Array(7).fill(0),passengerKm:0};
+
+function recordBoarding(stats,time,dayLength,line,count){
+  if(!count)return;
+  const day=Math.floor((time+1e-8)/dayLength);
+  ridershipDay(stats,day).boardings[line]+=count;
+  stats.totals[line]+=count;
+}
+
+function recordRiderMovement(stats,from,to,dayLength,passengers,distance){
+  if(!passengers||!(distance>0)||!(to>from))return;
+  const start=Math.max(from,stats.started);
+  const km=passengers*distance/MAP_UNITS_PER_KM/(to-from);
+  const last=Math.floor((to+1e-8)/dayLength);
+  for(let day=Math.floor((start+1e-8)/dayLength);day<=last;day++){
+    const span=Math.min(to,(day+1)*dayLength)-Math.max(start,day*dayLength);
+    if(span>0)ridershipDay(stats,day).passengerKm+=km*span;
+  }
+}
+
+function ridershipCalendar(stats,time,dayLength){
+  const current=Math.floor((time+1e-8)/dayLength),days=[];
+  for(let day=Math.max(0,current-6);day<=current;day++){
+    const start=day*dayLength,end=start+dayLength;
+    const available=stats.started<end&&stats.started<=time;
+    const entry=available?(stats.days[day]??{boardings:Array(7).fill(0),passengerKm:0}):null;
+    days.push({day:day+1,current:day===current,partial:available&&stats.started>start+1e-8,...entry});
+  }
+  return {days,totals:[...stats.totals],trackedSince:stats.started>1e-8};
+}
+
+function trimRidership(stats,day){
+  for(const key of Object.keys(stats.days))if(+key<day-6)delete stats.days[key];
+}
+return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership, journeyOutcomes};
 })();
 
 // daylight.mjs
@@ -707,7 +755,7 @@ const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.m
 const {displayWater} = __headwayModules["camera.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {LOCOS_PER_LINE: lineCapacity} = __headwayModules["fleet-limit.mjs"];
-const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
+const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape} = __headwayModules["commute.mjs"];
 const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const LOCOS_PER_LINE=lineCapacity;
@@ -845,6 +893,20 @@ function waterSpans(city,path){
   }
   waterCache.set(path,spans);
   return spans;
+}
+// A stop edit may replace the leg IDs while following the same crossing.
+// Match both banks (in either direction), not just a midpoint, when
+// reusing a permit between an old retiring leg and its live replacement.
+// Distinct live pieces of track each still require their own permit.
+const crossingMatchDistance=36;
+function crossingBanks(path,start,end){
+  return [atDistance(path,start),atDistance(path,end)];
+}
+function sameCrossing([a,b],[c,d],maxDistance=crossingMatchDistance){
+  // Scale tolerance down on short water runs: opposite banks of two
+  // separate narrow crossings must not collapse into one permit.
+  const tolerance=Math.min(maxDistance,Math.max(3,Math.min(dist(a,b),dist(c,d))*.45));
+  return Math.min(Math.max(dist(a,c),dist(b,d)),Math.max(dist(a,d),dist(b,c)))<=tolerance;
 }
 function shoreClear(city,p,margin=17){
   if(wet(city,p.x,p.y))return false;
@@ -1432,6 +1494,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
   for(const route of routes)for(const [key,water] of Object.entries(route.alignment??{})){
     alignment.set(key,water);
   }
+  const crossings=new Map();
   let total=0;
   for(const route of routes)for(const [i,[a,b]] of edges(route).entries()){
     const k=pair(a,b);
@@ -1654,17 +1717,21 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
     if(trackConflicts(final,route.loop).count)conflicts.add(route.id);
     for(const [i,[a,b]] of legs.entries()){
       const path=final[i];
-      const permits=waterSpans(city,path).length;
+      const spans=waterSpans(city,path);
       const requested=alignment.get(pair(a,b));
-      if(requested!==undefined&&Boolean(permits)!==requested)conflicts.add(route.id);
-      total+=permits;
+      if(requested!==undefined&&Boolean(spans.length)!==requested)conflicts.add(route.id);
+      if(spans.length){
+        if(!crossings.has(route.id))crossings.set(route.id,[]);
+        for(const [start,end] of spans)crossings.get(route.id).push(crossingBanks(path,start,end));
+        total+=spans.length;
+      }
       rendered.push(path);
       paths.set(edgeKey(a,b),path);
       paths.set(edgeKey(b,a),{points:path.points.slice().reverse(),lengths:path.lengths.slice().reverse().map(d=>path.length-d),length:path.length,from:b,to:a,approach:path.departure+Math.PI,departure:path.approach+Math.PI});
     }
     lines.set(route.id,paths);
   }
-  return {lines,total,choices,conflicts,memberships};
+  return {lines,total,crossings,choices,conflicts,memberships};
 }
 
 const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
@@ -1681,6 +1748,7 @@ class Network {
        !Number.isSafeInteger(snapshot.nextStation)||!snapshot.records?.waitMeasured||!snapshot.service))
       throw new TypeError('Invalid Headway run');
     this.dayLength=this.s.dayLength??140;
+    this.s.service.ridership??=ridershipStats(this.s.time);
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
@@ -1897,7 +1965,7 @@ class Network {
     const nearest=p=>this.s.stations.reduce((best,s)=>!best||dist(s,p)<dist(best,p)?s:best,null);
     return [nearest(path.points[0])?.id,nearest(path.points.at(-1))?.id];
   }
-  retiredUnderTrain(train,geo=this.geo){
+  retiredUnderTrain(train,geo=this.geo,forPermits=false){
     const path=this.trainPath(train);
     if(!path)return [];
     const paths=geo.lines.get(train.line), result=[];
@@ -1905,7 +1973,7 @@ class Network {
     const add=(old,rear,force=false)=>{
       const [a,b]=this.previousEdge(old),active=paths?.get(edgeKey(a,b));
       if(!force&&active===old)return;
-      const changed=!active||[0,.25,.5,.75,1].some(f=>dist(atDistance(old,old.length*f),atDistance(active,active.length*f))>8);
+      const changed=forPermits||!active||[0,.25,.5,.75,1].some(f=>dist(atDistance(old,old.length*f),atDistance(active,active.length*f))>8);
       if(force||changed)result.push({path:old,rear,active,key:train.line+'/'+pair(a,b)});
     };
     add(path,Math.max(0,limit),Boolean(train.retiring||train.parked));
@@ -1917,22 +1985,40 @@ class Network {
     }
     return result;
   }
-  permitReservation(geo){
+  permitReservation(geo,editId=null,editStops=null){
     const retiring=new Map();
     for(const train of this.s.trains){
-      const held=this.retiredUnderTrain(train,geo);
-      for(const path of train.recovery??[]){
-        const active=geo.lines.get(train.line)?.get(edgeKey(path.from,path.to));
-        held.push({path,active,rear:0,key:train.line+'/'+pair(path.from,path.to)});
-      }
-      for(const {path,rear,active,key} of held){
-        const water=waterSpans(this.city,path).filter(([,end])=>end>=rear).length;
-        const shared=active?waterSpans(this.city,active).length:0;
-        const needed=Math.max(0,water-shared);
-        if(needed)retiring.set(key,Math.max(retiring.get(key)??0,needed));
+      const held=this.retiredUnderTrain(train,geo,true);
+      const oldPaths=this.geo.lines.get(editId);
+      const recovery=editStops&&train.line===editId&&oldPaths&&
+        (train.recovery||train.retiring||!editStops.includes(train.to))?
+        this.rejoinPath(train,oldPaths,editStops):train.recovery??[];
+      for(const path of recovery)held.push({path,rear:0});
+      for(const {path,rear} of held){
+        for(const [start,end] of waterSpans(this.city,path)){
+          if(end<rear)continue;
+          const banks=crossingBanks(path,start,end);
+          if(!retiring.has(train.line))retiring.set(train.line,[]);
+          const crossings=retiring.get(train.line);
+          if(!crossings.some(crossing=>sameCrossing(crossing,banks,1)))crossings.push(banks);
+        }
       }
     }
-    return [...retiring.values()].reduce((a,b)=>a+b,0);
+    let reserved=0;
+    for(const [line,crossings] of retiring){
+      const active=geo.crossings.get(line)??[];
+      // A crossing can replace at most one retired span on its own line.
+      const assigned=[];
+      const reuse=(old,seen=new Set())=>active.some((span,index)=>{
+        if(seen.has(index)||!sameCrossing(old,span))return false;
+        seen.add(index);
+        if(assigned[index]&&!reuse(assigned[index],seen))return false;
+        assigned[index]=old;
+        return true;
+      });
+      for(const old of crossings)if(!reuse(old))reserved++;
+    }
+    return reserved;
   }
   availableCross(){return Math.max(0,this.s.stock.cross-this.geo.total-this.permitReservation(this.geo));}
   validate(id,ids,loop,alignment=null){
@@ -1963,7 +2049,7 @@ class Network {
     for(const style of trackStyles){
       const geo=geometry(this.city,this.s.stations,routes,style,preferences,preferDry);
       if([...geo.conflicts].some(line=>line===id||!existingConflicts.has(line)))continue;
-      const remaining=this.s.stock.cross-geo.total-this.permitReservation(geo);
+      const remaining=this.s.stock.cross-geo.total-this.permitReservation(geo,id,ids.length>=2?ids:null);
       const plan={routes,geo,style,remaining};
       if(remaining<0){invalid??=plan;continue;}
       const crossings=newLegs.reduce((sum,[a,b])=>sum+waterSpans(this.city,geo.lines.get(id).get(edgeKey(a,b))).length,0);
@@ -1995,7 +2081,7 @@ class Network {
     if(base!==this.geo||id>=this.s.stock.lines||this.linePending(id))return 'Choose a different stop';
     // Moving trains can change the number of permits reserved on old track.
     // Recheck availability without replanning or changing the visible route.
-    if(this.s.stock.cross-next.geo.total-this.permitReservation(next.geo)<0)return 'No crossing permits available';
+    if(this.s.stock.cross-next.geo.total-this.permitReservation(next.geo,id,ids.length>=2?ids:null)<0)return 'No crossing permits available';
     const old=this.route(id);
     for(const train of this.s.trains){
       if(train.line===id&&old&&ids.length>=2){
@@ -2008,7 +2094,7 @@ class Network {
           this.startExchange(train,station,null);
         }
       }
-      if(train.retiring)continue;
+      if(train.retiring||train.parked)continue;
       const path=this.trainPath(train),newPath=next.geo.lines.get(train.line)?.get(edgeKey(train.from,train.to));
       if(!path)continue;
       if(!newPath){
@@ -2069,6 +2155,41 @@ class Network {
       }
     }
     return [];
+  }
+  resumeParked(train){
+    const route=this.route(train.line);
+    const station=this.s.stations[train.to];
+    const future=route&&nextStop(route,train.to,train.dir);
+    const path=train.parked;
+    if(future){
+      const [oldFrom]=this.previousEdge(path);
+      train.history=[path,...train.history].slice(0,7);
+      [train.to,train.dir]=future;
+      train.from=station.id;
+      train.departedTerminal=train.to===oldFrom;
+      if(train.departedTerminal){train.reversed=!train.reversed;train.history=[];}
+      train.retiringPermit=false;
+      train.recovery=[];train.parked=null;
+      train.distance=train.prev=0;train.velocity=0;train.stopPlan=null;train.dwell=.14;
+      train.incomingSpacing=CAR_SPACING;
+      this.dirty=true;
+      return;
+    }
+    if(route){
+      // A loaded game may have parked the train before a rejoin was known.
+      // Reconstruct from the track it still occupies and recorded history.
+      if(train.recovery?.[0]?.from!==station.id){
+        const paths=new Map(this.geo.lines.get(train.line));
+        for(const [i,old] of train.history.entries())paths.set('history/'+i,old);
+        train.recovery=this.rejoinPath(train,paths,route.ids);
+      }
+      if(this.startRecovery(train,path))return;
+    }
+    // With no continuous track left, unload via the regular exchange
+    // before recovering the vehicles into inventory, not onto thin air.
+    if(train.people.length){
+      this.startExchange(train,station,null);
+    }else this.storeTrain(train);
   }
   startRecovery(train,path){
     const next=train.recovery?.[0];
@@ -2409,6 +2530,9 @@ class Network {
       complete:(stops?.count??0)===this.s.score
     }};
   }
+  ridershipStatistics(){
+    return ridershipCalendar(this.s.service.ridership,this.s.time,this.dayLength);
+  }
   lineStatistics(line){
     const route=this.route(line),stats=this.statistics();
     if(!route)return null;
@@ -2576,6 +2700,7 @@ class Network {
     if(boarding.size)station.queue=station.queue.filter(p=>!boarding.has(p.id));
     if(congested!==(station.queue.length>=this.crowdLimit(station)))this.dirty=true;
     this.s.records.carried+=boarding.size;
+    recordBoarding(this.s.service.ridership,this.s.time,this.dayLength,train.line,boarding.size);
     return boarding.size;
   }
   flight(type,station,train,p,index,position){
@@ -2650,8 +2775,8 @@ class Network {
         this.finishExchange(train,exchange);
         if(train.pending&&this.finishMove(train))return;
         if(!exchange.future){
+          if(train.parked){this.resumeParked(train);return;}
           if(!this.route(train.line)){this.storeTrain(train);return;}
-          if(train.parked&&this.startRecovery(train,train.parked))return;
           train.dwell=0;return;
         }
         train.dwell=.16;return;
@@ -2795,7 +2920,7 @@ class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
+      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,dt));
     }
     const pace=this.headwayPace??=new WeakMap();
     const paceEase=1-Math.exp(-dt/1.05);
@@ -2804,7 +2929,7 @@ class Network {
       const path=this.trainPath(t);
       t.prev=t.distance;
       if(t.exchange){this.exchangeTick(t);continue;}
-      if(t.parked)continue;
+      if(t.parked){this.resumeParked(t);continue;}
       if(t.dwell>0){t.dwell=Math.max(0,t.dwell-dt);continue;}
       if(!path)continue;
       const remaining=path.length-t.distance;
@@ -2839,12 +2964,15 @@ class Network {
       if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
       const movement=Math.min(t.velocity*dt,follow?.space??Infinity);
       if(movement<t.velocity*dt)t.velocity=movement/dt;
+      let travelled=Math.min(movement,Math.max(0,remaining));
+      const riders=t.people.length;
       t.distance+=movement;
       if(t.distance>=path.length){
         const excess=t.distance-path.length, passing=t.stopPlan===false;
         this.arrive(t,path);
-        if(passing&&excess>0)t.distance=excess;
+        if(passing&&excess>0){t.distance=excess;travelled+=excess;}
       }
+      recordRiderMovement(s.service.ridership,s.time-dt,s.time,this.dayLength,riders,travelled);
     }
     for(const flow of s.visualFlow){
       if(!flow.sounded&&flow.end<=s.time){
@@ -2856,6 +2984,7 @@ class Network {
     const week=serviceDay(s.time,this.dayLength);
     if(week>(s.service.lastWeek??0)){
       recordWeek(s.service,week-1);s.service.lastWeek=week;
+      trimRidership(s.service.ridership,week);
     }
     if(Math.floor(s.time)!==Math.floor(s.time-dt)){
       for(const route of s.routes){
@@ -4628,6 +4757,7 @@ const EN={
   avgIntermediateStops:'Average intermediate stops per journey',avgIntermediateStopsMeasured:'Average intermediate stops (tracked journeys)',avgIntermediateDwell:'Average dwell per journey',avgIntermediateDwellMeasured:'Average dwell (tracked journeys)',
   rolling:'Recent deliveries per city day',vsDay:'vs. yesterday’s pace',lastDay:'Previous day',
   serviceDay:'Service day',serviceChart:'Deliveries by service day',statsClock:'Waits and trips use city time. A new service day starts at 08:00 and brings a grant. The chart shows up to seven days, including today.',
+  ridershipByLine:'Passengers by line',ridershipDefinition:'Each boarding counts once for that line. Transfers count on the next line, too.',ridershipLegacy:'Totals are since tracking began. Earlier days have no data; the first tracked day may be partial.',networkPassengerKm:'Network passenger-km',passengerKmDefinition:'Onboard passengers × distance travelled along the track. Map scale: 100 units = 1 km.',passengerKmUnit:'passenger-km',boardingTotal:'Total boardings',ridershipEmpty:'No lines are carrying passengers yet.',partialDay:'partial',notTracked:'not tracked',
   deliveredToday:'Delivered this service day',boardedToday:'Boarded this service day',transfersToday:'Transferred this service day',
   occupancy:'Average occupancy',activeTrains:'Trains in service',capacity:'Passenger capacity',stops:'Stations served',
   cycle:'Average round trip',cancelMove:'Cancel train move',lineName:'Route',
@@ -4665,6 +4795,7 @@ const DE={
   avgIntermediateStops:'Ø Zwischenhalte pro Fahrt',avgIntermediateStopsMeasured:'Ø Zwischenhalte (erfasste Fahrten)',avgIntermediateDwell:'Ø Haltedauer pro Fahrt',avgIntermediateDwellMeasured:'Ø Haltedauer (erfasste Fahrten)',
   rolling:'Aktuelle Ankünfte pro Stadttag',vsDay:'zum gestrigen Tempo',lastDay:'Vorheriger Tag',
   serviceDay:'Betriebstag',serviceChart:'Ankünfte pro Betriebstag',statsClock:'Warte- und Fahrzeiten folgen der Stadtuhr. Um 08:00 beginnt ein neuer Betriebstag mit einem Zuschuss. Das Diagramm zeigt bis zu sieben Tage einschließlich heute.',
+  ridershipByLine:'Fahrgäste je Linie',ridershipDefinition:'Jeder Einstieg zählt einmal für diese Linie. Wer umsteigt, zählt auch auf der nächsten Linie.',ridershipLegacy:'Summen seit Beginn der Erfassung. Für frühere Tage fehlen Daten; der erste erfasste Tag kann unvollständig sein.',networkPassengerKm:'Personenkilometer im Netz',passengerKmDefinition:'Fahrgäste an Bord × zurückgelegte Gleisstrecke. Kartenmaßstab: 100 Einheiten = 1 km.',passengerKmUnit:'Pkm',boardingTotal:'Einstiege insgesamt',ridershipEmpty:'Noch befördert keine Linie Fahrgäste.',partialDay:'unvollständig',notTracked:'nicht erfasst',
   deliveredToday:'Ankünfte am Betriebstag',boardedToday:'Einstiege am Betriebstag',transfersToday:'Umstiege am Betriebstag',
   occupancy:'Ø Auslastung',activeTrains:'Züge im Einsatz',capacity:'Sitzplatzkapazität',stops:'Bediente Stationen',
   cycle:'Ø Umlaufzeit',cancelMove:'Zugverschiebung abbrechen',lineName:'Linie',
@@ -4883,7 +5014,10 @@ function show(id){
   }
   if(screen==='reward')renderReward();
   if(screen==='results')renderResults();
-  if(screen==='statistics'){renderStatistics();$('stats-close').focus();}
+  if(screen==='statistics'){
+    renderStatistics();$('statistics').scrollTop=0;
+    $('statistics-title').focus({preventScroll:true});
+  }
   if(screen==='game')$('map').focus({preventScroll:true});
   hudKey='';
 }
@@ -5001,7 +5135,64 @@ function appendMetrics(list,metrics){
     name.textContent=strings[label];data.textContent=value;list.append(name,data);
   }
 }
+function renderRidership(){
+  const {days,totals,trackedSince}=game.ridershipStatistics();
+  const palette=colors(game.city,document.documentElement.dataset.theme==='light',settings.access);
+  const slots=totals.map((total,line)=>({total,line})).filter(({total,line})=>total||game.route(line));
+  const lineName=line=>strings.lineName+' '+String.fromCharCode(65+line);
+  $('stat-ridership-legacy').hidden=!trackedSince;
+  const list=$('stat-ridership-totals');
+  list.setAttribute('aria-label',strings.boardingTotal);list.replaceChildren();
+  if(!slots.length){
+    const empty=document.createElement('li');empty.textContent=strings.ridershipEmpty;list.append(empty);
+  }
+  for(const {total,line} of slots){
+    const row=document.createElement('li'),chip=document.createElement('b'),value=document.createElement('strong');
+    chip.textContent=String.fromCharCode(65+line);
+    chip.style.setProperty('--swatch',palette[line]);
+    chip.style.setProperty('--swatch-ink',lineInk(palette[line]));
+    chip.setAttribute('aria-hidden','true');
+    value.textContent=count(total);
+    row.setAttribute('aria-label',lineName(line)+': '+value.textContent);
+    row.append(chip,value);list.append(row);
+  }
+  for(const mode of ['ridership','distance']){
+    const chart=$('stat-'+mode+'-chart'),distance=mode==='distance';
+    const value=entry=>distance?entry.passengerKm:entry.boardings?.reduce((a,b)=>a+b,0);
+    const max=Math.max(distance ? 0.01 : 1,...days.map(entry=>value(entry)??0));
+    chart.setAttribute('aria-label',distance?strings.networkPassengerKm:strings.ridershipByLine);
+    chart.style.setProperty('--columns',days.length);
+    chart.replaceChildren();
+    for(const entry of days){
+      const day=document.createElement('div'),plot=document.createElement('div'),bar=document.createElement('div');
+      const amount=document.createElement('span'),label=document.createElement('small');
+      const total=value(entry),summary=total==null?'—':count(total,distance?1:0);
+      day.className='ridership-column';plot.className='ridership-plot';bar.className='ridership-bar';
+      const date=strings.serviceDay+' '+count(entry.day);
+      day.title=date+' · '+(total==null?strings.notTracked:summary+
+        (distance?' '+strings.passengerKmUnit:slots.map(({line})=>' · '+lineName(line)+': '+count(entry.boardings[line])).join('')))+
+        (entry.partial?' · '+strings.partialDay:'');
+      day.setAttribute('role','img');day.setAttribute('aria-label',day.title);
+      day.classList.toggle('is-current',entry.current);
+      amount.className='ridership-amount';amount.textContent=summary;
+      label.textContent=count(entry.day)+(entry.partial?'*':'');
+      bar.style.setProperty('--share',total?100*total/max+'%':'0%');
+      if(distance)bar.classList.add('is-distance');
+      else for(const {line} of slots){
+        const boardings=entry.boardings?.[line];
+        if(!boardings)continue;
+        const segment=document.createElement('span');
+        segment.style.setProperty('--swatch',palette[line]);
+        segment.style.flexGrow=boardings;
+        segment.title=lineName(line)+': '+count(boardings);
+        bar.append(segment);
+      }
+      plot.append(bar);day.append(amount,plot,label);chart.append(day);
+    }
+  }
+}
 function renderStatistics(){
+  renderRidership();
   const stats=game.statistics(),total=stats.current.delivered;
   const outcome=journeyOutcomes(game.s.score,game.s.records.abandoned);
   $('stat-delivered').textContent=count(total);

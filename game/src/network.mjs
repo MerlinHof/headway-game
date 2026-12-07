@@ -6,7 +6,7 @@ import {displayWater} from './camera.mjs';
 import {openingLayout} from './opening.mjs';
 import {LOCOS_PER_LINE as lineCapacity} from './fleet-limit.mjs';
 export const LOCOS_PER_LINE=lineCapacity;
-import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
+import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek,ridershipStats,recordBoarding,recordRiderMovement,ridershipCalendar,trimRidership} from './service.mjs';
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination,neighborhoodDensity,naturalStationShape} from './commute.mjs';
 import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
@@ -140,6 +140,20 @@ function waterSpans(city,path){
   }
   waterCache.set(path,spans);
   return spans;
+}
+// A stop edit may replace the leg IDs while following the same crossing.
+// Match both banks (in either direction), not just a midpoint, when
+// reusing a permit between an old retiring leg and its live replacement.
+// Distinct live pieces of track each still require their own permit.
+const crossingMatchDistance=36;
+function crossingBanks(path,start,end){
+  return [atDistance(path,start),atDistance(path,end)];
+}
+function sameCrossing([a,b],[c,d],maxDistance=crossingMatchDistance){
+  // Scale tolerance down on short water runs: opposite banks of two
+  // separate narrow crossings must not collapse into one permit.
+  const tolerance=Math.min(maxDistance,Math.max(3,Math.min(dist(a,b),dist(c,d))*.45));
+  return Math.min(Math.max(dist(a,c),dist(b,d)),Math.max(dist(a,d),dist(b,c)))<=tolerance;
 }
 export function shoreClear(city,p,margin=17){
   if(wet(city,p.x,p.y))return false;
@@ -727,6 +741,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
   for(const route of routes)for(const [key,water] of Object.entries(route.alignment??{})){
     alignment.set(key,water);
   }
+  const crossings=new Map();
   let total=0;
   for(const route of routes)for(const [i,[a,b]] of edges(route).entries()){
     const k=pair(a,b);
@@ -949,17 +964,21 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
     if(trackConflicts(final,route.loop).count)conflicts.add(route.id);
     for(const [i,[a,b]] of legs.entries()){
       const path=final[i];
-      const permits=waterSpans(city,path).length;
+      const spans=waterSpans(city,path);
       const requested=alignment.get(pair(a,b));
-      if(requested!==undefined&&Boolean(permits)!==requested)conflicts.add(route.id);
-      total+=permits;
+      if(requested!==undefined&&Boolean(spans.length)!==requested)conflicts.add(route.id);
+      if(spans.length){
+        if(!crossings.has(route.id))crossings.set(route.id,[]);
+        for(const [start,end] of spans)crossings.get(route.id).push(crossingBanks(path,start,end));
+        total+=spans.length;
+      }
       rendered.push(path);
       paths.set(edgeKey(a,b),path);
       paths.set(edgeKey(b,a),{points:path.points.slice().reverse(),lengths:path.lengths.slice().reverse().map(d=>path.length-d),length:path.length,from:b,to:a,approach:path.departure+Math.PI,departure:path.approach+Math.PI});
     }
     lines.set(route.id,paths);
   }
-  return {lines,total,choices,conflicts,memberships};
+  return {lines,total,crossings,choices,conflicts,memberships};
 }
 
 const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
@@ -976,6 +995,7 @@ export class Network {
        !Number.isSafeInteger(snapshot.nextStation)||!snapshot.records?.waitMeasured||!snapshot.service))
       throw new TypeError('Invalid Headway run');
     this.dayLength=this.s.dayLength??140;
+    this.s.service.ridership??=ridershipStats(this.s.time);
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
@@ -1192,7 +1212,7 @@ export class Network {
     const nearest=p=>this.s.stations.reduce((best,s)=>!best||dist(s,p)<dist(best,p)?s:best,null);
     return [nearest(path.points[0])?.id,nearest(path.points.at(-1))?.id];
   }
-  retiredUnderTrain(train,geo=this.geo){
+  retiredUnderTrain(train,geo=this.geo,forPermits=false){
     const path=this.trainPath(train);
     if(!path)return [];
     const paths=geo.lines.get(train.line), result=[];
@@ -1200,7 +1220,7 @@ export class Network {
     const add=(old,rear,force=false)=>{
       const [a,b]=this.previousEdge(old),active=paths?.get(edgeKey(a,b));
       if(!force&&active===old)return;
-      const changed=!active||[0,.25,.5,.75,1].some(f=>dist(atDistance(old,old.length*f),atDistance(active,active.length*f))>8);
+      const changed=forPermits||!active||[0,.25,.5,.75,1].some(f=>dist(atDistance(old,old.length*f),atDistance(active,active.length*f))>8);
       if(force||changed)result.push({path:old,rear,active,key:train.line+'/'+pair(a,b)});
     };
     add(path,Math.max(0,limit),Boolean(train.retiring||train.parked));
@@ -1212,22 +1232,40 @@ export class Network {
     }
     return result;
   }
-  permitReservation(geo){
+  permitReservation(geo,editId=null,editStops=null){
     const retiring=new Map();
     for(const train of this.s.trains){
-      const held=this.retiredUnderTrain(train,geo);
-      for(const path of train.recovery??[]){
-        const active=geo.lines.get(train.line)?.get(edgeKey(path.from,path.to));
-        held.push({path,active,rear:0,key:train.line+'/'+pair(path.from,path.to)});
-      }
-      for(const {path,rear,active,key} of held){
-        const water=waterSpans(this.city,path).filter(([,end])=>end>=rear).length;
-        const shared=active?waterSpans(this.city,active).length:0;
-        const needed=Math.max(0,water-shared);
-        if(needed)retiring.set(key,Math.max(retiring.get(key)??0,needed));
+      const held=this.retiredUnderTrain(train,geo,true);
+      const oldPaths=this.geo.lines.get(editId);
+      const recovery=editStops&&train.line===editId&&oldPaths&&
+        (train.recovery||train.retiring||!editStops.includes(train.to))?
+        this.rejoinPath(train,oldPaths,editStops):train.recovery??[];
+      for(const path of recovery)held.push({path,rear:0});
+      for(const {path,rear} of held){
+        for(const [start,end] of waterSpans(this.city,path)){
+          if(end<rear)continue;
+          const banks=crossingBanks(path,start,end);
+          if(!retiring.has(train.line))retiring.set(train.line,[]);
+          const crossings=retiring.get(train.line);
+          if(!crossings.some(crossing=>sameCrossing(crossing,banks,1)))crossings.push(banks);
+        }
       }
     }
-    return [...retiring.values()].reduce((a,b)=>a+b,0);
+    let reserved=0;
+    for(const [line,crossings] of retiring){
+      const active=geo.crossings.get(line)??[];
+      // A crossing can replace at most one retired span on its own line.
+      const assigned=[];
+      const reuse=(old,seen=new Set())=>active.some((span,index)=>{
+        if(seen.has(index)||!sameCrossing(old,span))return false;
+        seen.add(index);
+        if(assigned[index]&&!reuse(assigned[index],seen))return false;
+        assigned[index]=old;
+        return true;
+      });
+      for(const old of crossings)if(!reuse(old))reserved++;
+    }
+    return reserved;
   }
   availableCross(){return Math.max(0,this.s.stock.cross-this.geo.total-this.permitReservation(this.geo));}
   validate(id,ids,loop,alignment=null){
@@ -1258,7 +1296,7 @@ export class Network {
     for(const style of trackStyles){
       const geo=geometry(this.city,this.s.stations,routes,style,preferences,preferDry);
       if([...geo.conflicts].some(line=>line===id||!existingConflicts.has(line)))continue;
-      const remaining=this.s.stock.cross-geo.total-this.permitReservation(geo);
+      const remaining=this.s.stock.cross-geo.total-this.permitReservation(geo,id,ids.length>=2?ids:null);
       const plan={routes,geo,style,remaining};
       if(remaining<0){invalid??=plan;continue;}
       const crossings=newLegs.reduce((sum,[a,b])=>sum+waterSpans(this.city,geo.lines.get(id).get(edgeKey(a,b))).length,0);
@@ -1290,7 +1328,7 @@ export class Network {
     if(base!==this.geo||id>=this.s.stock.lines||this.linePending(id))return 'Choose a different stop';
     // Moving trains can change the number of permits reserved on old track.
     // Recheck availability without replanning or changing the visible route.
-    if(this.s.stock.cross-next.geo.total-this.permitReservation(next.geo)<0)return 'No crossing permits available';
+    if(this.s.stock.cross-next.geo.total-this.permitReservation(next.geo,id,ids.length>=2?ids:null)<0)return 'No crossing permits available';
     const old=this.route(id);
     for(const train of this.s.trains){
       if(train.line===id&&old&&ids.length>=2){
@@ -1303,7 +1341,7 @@ export class Network {
           this.startExchange(train,station,null);
         }
       }
-      if(train.retiring)continue;
+      if(train.retiring||train.parked)continue;
       const path=this.trainPath(train),newPath=next.geo.lines.get(train.line)?.get(edgeKey(train.from,train.to));
       if(!path)continue;
       if(!newPath){
@@ -1364,6 +1402,41 @@ export class Network {
       }
     }
     return [];
+  }
+  resumeParked(train){
+    const route=this.route(train.line);
+    const station=this.s.stations[train.to];
+    const future=route&&nextStop(route,train.to,train.dir);
+    const path=train.parked;
+    if(future){
+      const [oldFrom]=this.previousEdge(path);
+      train.history=[path,...train.history].slice(0,7);
+      [train.to,train.dir]=future;
+      train.from=station.id;
+      train.departedTerminal=train.to===oldFrom;
+      if(train.departedTerminal){train.reversed=!train.reversed;train.history=[];}
+      train.retiringPermit=false;
+      train.recovery=[];train.parked=null;
+      train.distance=train.prev=0;train.velocity=0;train.stopPlan=null;train.dwell=.14;
+      train.incomingSpacing=CAR_SPACING;
+      this.dirty=true;
+      return;
+    }
+    if(route){
+      // A loaded game may have parked the train before a rejoin was known.
+      // Reconstruct from the track it still occupies and recorded history.
+      if(train.recovery?.[0]?.from!==station.id){
+        const paths=new Map(this.geo.lines.get(train.line));
+        for(const [i,old] of train.history.entries())paths.set('history/'+i,old);
+        train.recovery=this.rejoinPath(train,paths,route.ids);
+      }
+      if(this.startRecovery(train,path))return;
+    }
+    // With no continuous track left, unload via the regular exchange
+    // before recovering the vehicles into inventory, not onto thin air.
+    if(train.people.length){
+      this.startExchange(train,station,null);
+    }else this.storeTrain(train);
   }
   startRecovery(train,path){
     const next=train.recovery?.[0];
@@ -1704,6 +1777,9 @@ export class Network {
       complete:(stops?.count??0)===this.s.score
     }};
   }
+  ridershipStatistics(){
+    return ridershipCalendar(this.s.service.ridership,this.s.time,this.dayLength);
+  }
   lineStatistics(line){
     const route=this.route(line),stats=this.statistics();
     if(!route)return null;
@@ -1871,6 +1947,7 @@ export class Network {
     if(boarding.size)station.queue=station.queue.filter(p=>!boarding.has(p.id));
     if(congested!==(station.queue.length>=this.crowdLimit(station)))this.dirty=true;
     this.s.records.carried+=boarding.size;
+    recordBoarding(this.s.service.ridership,this.s.time,this.dayLength,train.line,boarding.size);
     return boarding.size;
   }
   flight(type,station,train,p,index,position){
@@ -1945,8 +2022,8 @@ export class Network {
         this.finishExchange(train,exchange);
         if(train.pending&&this.finishMove(train))return;
         if(!exchange.future){
+          if(train.parked){this.resumeParked(train);return;}
           if(!this.route(train.line)){this.storeTrain(train);return;}
-          if(train.parked&&this.startRecovery(train,train.parked))return;
           train.dwell=0;return;
         }
         train.dwell=.16;return;
@@ -2090,7 +2167,7 @@ export class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
+      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,dt));
     }
     const pace=this.headwayPace??=new WeakMap();
     const paceEase=1-Math.exp(-dt/1.05);
@@ -2099,7 +2176,7 @@ export class Network {
       const path=this.trainPath(t);
       t.prev=t.distance;
       if(t.exchange){this.exchangeTick(t);continue;}
-      if(t.parked)continue;
+      if(t.parked){this.resumeParked(t);continue;}
       if(t.dwell>0){t.dwell=Math.max(0,t.dwell-dt);continue;}
       if(!path)continue;
       const remaining=path.length-t.distance;
@@ -2134,12 +2211,15 @@ export class Network {
       if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
       const movement=Math.min(t.velocity*dt,follow?.space??Infinity);
       if(movement<t.velocity*dt)t.velocity=movement/dt;
+      let travelled=Math.min(movement,Math.max(0,remaining));
+      const riders=t.people.length;
       t.distance+=movement;
       if(t.distance>=path.length){
         const excess=t.distance-path.length, passing=t.stopPlan===false;
         this.arrive(t,path);
-        if(passing&&excess>0)t.distance=excess;
+        if(passing&&excess>0){t.distance=excess;travelled+=excess;}
       }
+      recordRiderMovement(s.service.ridership,s.time-dt,s.time,this.dayLength,riders,travelled);
     }
     for(const flow of s.visualFlow){
       if(!flow.sounded&&flow.end<=s.time){
@@ -2151,6 +2231,7 @@ export class Network {
     const week=serviceDay(s.time,this.dayLength);
     if(week>(s.service.lastWeek??0)){
       recordWeek(s.service,week-1);s.service.lastWeek=week;
+      trimRidership(s.service.ridership,week);
     }
     if(Math.floor(s.time)!==Math.floor(s.time-dt)){
       for(const route of s.routes){

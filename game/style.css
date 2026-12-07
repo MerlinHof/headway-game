@@ -202,6 +202,7 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
 #score-toggle * {pointer-events:none}
 #score-toggle:hover {background:var(--surface)}
 #cancel-train-move {position:absolute;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--land);font-size:12px;white-space:nowrap}
+#statistics {align-items:start}
 .statistics-body {width:min(625px,100%);padding:16px 0}
 #statistics h2 {font-size:clamp(28px,5vw,47px)}
 .statistics-lead {display:grid;grid-template-columns:repeat(2,1fr);margin:18px 0}
@@ -292,3 +293,20 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
   .home-content .home-subtitle {margin-top:8px}
   .home-content .menu {margin-top:14px}
 }
+
+/* Journeys: per-day service and distance, aligned to the same day labels. */
+.ridership-panel {margin:20px auto;text-align:left;padding:14px clamp(8px,2.4vw,16px);border:1px solid var(--rule);border-radius:8px;max-width:530px}
+.ridership-panel h3 {margin:0 0 4px;font-size:clamp(17px,3vw,23px)}
+.ridership-panel p {margin:0 0 8px;font-size:12px;line-height:1.35}
+.ridership-panel #stat-ridership-legacy {margin:8px 0 0}
+.ridership-chart {display:grid;grid-template-columns:repeat(var(--columns), minmax(0,1fr));gap:4px;text-align:center;margin:10px auto}
+.ridership-column {display:grid;grid-template-rows:auto 68px auto;gap:3px;min-width:0}
+.ridership-column small,.ridership-amount {font-size:clamp(9px,2.05vw,12px);font-variant-numeric:tabular-nums;line-height:1.25}
+.ridership-column.is-current small {font-weight:750}
+.ridership-plot {display:flex;align-items:end;justify-content:center;border-bottom:1px solid var(--rule)}
+.ridership-bar {display:flex;flex-direction:column-reverse;width:min(78%,34px);height:var(--share);border-radius:3px 3px 0 0;overflow:hidden}
+.ridership-bar span {background:var(--swatch);flex-basis:0}
+.ridership-bar.is-distance {background:var(--accent)}
+.ridership-totals {display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:6px 0 0}
+.ridership-totals li {display:flex;align-items:center;gap:5px;border:1px solid var(--rule);border-radius:4px;padding:3px 6px;font-size:12px}
+.ridership-totals b {background:var(--swatch);color:var(--swatch-ink);padding:1px 5px;border-radius:3px}

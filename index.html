@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#161e25">
   <title>Headway</title>
-  <link rel="stylesheet" href="./game/style.css?v=45">
-  <script defer src="./game/game.js?v=46"></script>
+  <link rel="stylesheet" href="./game/style.css?v=47">
+  <script defer src="./game/game.js?v=47"></script>
 </head>
 <body>
   <canvas id="map" aria-label="Interactive railway map"></canvas>
@@ -121,7 +121,19 @@
     </section>
     <section id="statistics" class="screen overlay" role="dialog" aria-modal="true" aria-labelledby="statistics-title" hidden>
       <div class="statistics-body">
-        <h2 id="statistics-title" data-t="statistics">Network performance</h2>
+        <h2 id="statistics-title" tabindex="-1" data-t="statistics">Network performance</h2>
+        <section class="ridership-panel" aria-labelledby="stat-ridership-title">
+          <h3 id="stat-ridership-title" data-t="ridershipByLine">Passengers by line</h3>
+          <p data-t="ridershipDefinition">Each boarding counts once for that line. Transfers count on the next line, too.</p>
+          <div id="stat-ridership-chart" class="ridership-chart" role="group"></div>
+          <ul id="stat-ridership-totals" class="ridership-totals"></ul>
+          <p id="stat-ridership-legacy" data-t="ridershipLegacy" hidden>Totals are since tracking began. Earlier days have no data; the first tracked day may be partial.</p>
+        </section>
+        <section class="ridership-panel" aria-labelledby="stat-distance-title">
+          <h3 id="stat-distance-title" data-t="networkPassengerKm">Network passenger-km</h3>
+          <p data-t="passengerKmDefinition">Onboard passengers × distance travelled along the track. Map scale: 100 units = 1 km.</p>
+          <div id="stat-distance-chart" class="ridership-chart" role="group"></div>
+        </section>
         <div class="statistics-lead">
           <div><small data-t="thisDay">This service day</small><output id="stat-delivered"></output><p id="stat-comparison"></p></div>
           <div><small data-t="dailyAverage">Deliveries per city day</small><output id="stat-average"></output></div>

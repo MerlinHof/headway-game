@@ -31,12 +31,12 @@ const mod=(n,length)=>((n%length)+length)%length;
 const noseReach=train=>((train.nose??train.front+train.dir*15)-train.front)*train.dir;
 const rearReach=train=>(train.front-(train.rear??train.back-train.dir*15))*train.dir;
 const clearance=15;
+const creepRate=1/3;
 
 function physicalBuffer(current,others){
   const {axis,dir}=current;
-  if(!axis.loop)return clearance;
-  // A short loop can have less free track than the usual physical buffer.
-  // Relax that buffer enough to keep it moving, independently of headway.
+  // A compact line can have less free track than the whole fleet plus its
+  // standard clearances. Relax the buffer enough to avoid platform gridlock.
   let occupied=0,count=0;
   for(const train of others){
     if(train.dir!==dir)continue;
@@ -61,12 +61,18 @@ function leaderAhead(current,others){
   return {leader,frontGap,bodyGap};
 }
 
-export function following(current,others,cruise){
+export function following(current,others,cruise,dt=1/60){
   if(!current)return {space:Infinity,speed:cruise,pace:cruise,safe:Infinity};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
   const {axis}=current;
   const buffer=leader?physicalBuffer(current,others):0;
-  const space=leader?Math.max(0,Math.min(bodyGap-buffer,frontGap-1)):Infinity;
+  const room=bodyGap-buffer;
+  // A reversal or edited rail can place a consist inside the spacing
+  // envelope of an already moving leader. Follow at a crawl until the
+  // normal buffer opens, rather than awaiting a gap larger than this leg.
+  const creep=room<=0&&frontGap>1&&buffer<clearance&&(leader?.velocity??0)>0
+    ?Math.min(frontGap-1,Math.max(0,leader.velocity)*dt*creepRate):0;
+  const space=leader?Math.max(creep,Math.min(room,frontGap-1)):Infinity;
   const aheadVelocity=Math.max(0,leader?.velocity??0);
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
   let speed=cruise;
@@ -157,4 +163,46 @@ export function recordWeek(stats,index){
   stats.weeks[index]=total;
   for(const day of Object.keys(stats.days))if(+day<(index-1)*7)delete stats.days[day];
   return total;
+}
+
+// A map unit is 10 simulated metres (independent of zoom and display size).
+export const MAP_UNITS_PER_KM=100;
+
+export function ridershipStats(started){
+  return {started,days:{},totals:Array(7).fill(0)};
+}
+
+const ridershipDay=(stats,day)=>stats.days[day]??={boardings:Array(7).fill(0),passengerKm:0};
+
+export function recordBoarding(stats,time,dayLength,line,count){
+  if(!count)return;
+  const day=Math.floor((time+1e-8)/dayLength);
+  ridershipDay(stats,day).boardings[line]+=count;
+  stats.totals[line]+=count;
+}
+
+export function recordRiderMovement(stats,from,to,dayLength,passengers,distance){
+  if(!passengers||!(distance>0)||!(to>from))return;
+  const start=Math.max(from,stats.started);
+  const km=passengers*distance/MAP_UNITS_PER_KM/(to-from);
+  const last=Math.floor((to+1e-8)/dayLength);
+  for(let day=Math.floor((start+1e-8)/dayLength);day<=last;day++){
+    const span=Math.min(to,(day+1)*dayLength)-Math.max(start,day*dayLength);
+    if(span>0)ridershipDay(stats,day).passengerKm+=km*span;
+  }
+}
+
+export function ridershipCalendar(stats,time,dayLength){
+  const current=Math.floor((time+1e-8)/dayLength),days=[];
+  for(let day=Math.max(0,current-6);day<=current;day++){
+    const start=day*dayLength,end=start+dayLength;
+    const available=stats.started<end&&stats.started<=time;
+    const entry=available?(stats.days[day]??{boardings:Array(7).fill(0),passengerKm:0}):null;
+    days.push({day:day+1,current:day===current,partial:available&&stats.started>start+1e-8,...entry});
+  }
+  return {days,totals:[...stats.totals],trackedSince:stats.started>1e-8};
+}
+
+export function trimRidership(stats,day){
+  for(const key of Object.keys(stats.days))if(+key<day-6)delete stats.days[key];
 }

@@ -131,7 +131,10 @@ function show(id){
   }
   if(screen==='reward')renderReward();
   if(screen==='results')renderResults();
-  if(screen==='statistics'){renderStatistics();$('stats-close').focus();}
+  if(screen==='statistics'){
+    renderStatistics();$('statistics').scrollTop=0;
+    $('statistics-title').focus({preventScroll:true});
+  }
   if(screen==='game')$('map').focus({preventScroll:true});
   hudKey='';
 }
@@ -249,7 +252,64 @@ function appendMetrics(list,metrics){
     name.textContent=strings[label];data.textContent=value;list.append(name,data);
   }
 }
+function renderRidership(){
+  const {days,totals,trackedSince}=game.ridershipStatistics();
+  const palette=colors(game.city,document.documentElement.dataset.theme==='light',settings.access);
+  const slots=totals.map((total,line)=>({total,line})).filter(({total,line})=>total||game.route(line));
+  const lineName=line=>strings.lineName+' '+String.fromCharCode(65+line);
+  $('stat-ridership-legacy').hidden=!trackedSince;
+  const list=$('stat-ridership-totals');
+  list.setAttribute('aria-label',strings.boardingTotal);list.replaceChildren();
+  if(!slots.length){
+    const empty=document.createElement('li');empty.textContent=strings.ridershipEmpty;list.append(empty);
+  }
+  for(const {total,line} of slots){
+    const row=document.createElement('li'),chip=document.createElement('b'),value=document.createElement('strong');
+    chip.textContent=String.fromCharCode(65+line);
+    chip.style.setProperty('--swatch',palette[line]);
+    chip.style.setProperty('--swatch-ink',lineInk(palette[line]));
+    chip.setAttribute('aria-hidden','true');
+    value.textContent=count(total);
+    row.setAttribute('aria-label',lineName(line)+': '+value.textContent);
+    row.append(chip,value);list.append(row);
+  }
+  for(const mode of ['ridership','distance']){
+    const chart=$('stat-'+mode+'-chart'),distance=mode==='distance';
+    const value=entry=>distance?entry.passengerKm:entry.boardings?.reduce((a,b)=>a+b,0);
+    const max=Math.max(distance ? 0.01 : 1,...days.map(entry=>value(entry)??0));
+    chart.setAttribute('aria-label',distance?strings.networkPassengerKm:strings.ridershipByLine);
+    chart.style.setProperty('--columns',days.length);
+    chart.replaceChildren();
+    for(const entry of days){
+      const day=document.createElement('div'),plot=document.createElement('div'),bar=document.createElement('div');
+      const amount=document.createElement('span'),label=document.createElement('small');
+      const total=value(entry),summary=total==null?'—':count(total,distance?1:0);
+      day.className='ridership-column';plot.className='ridership-plot';bar.className='ridership-bar';
+      const date=strings.serviceDay+' '+count(entry.day);
+      day.title=date+' · '+(total==null?strings.notTracked:summary+
+        (distance?' '+strings.passengerKmUnit:slots.map(({line})=>' · '+lineName(line)+': '+count(entry.boardings[line])).join('')))+
+        (entry.partial?' · '+strings.partialDay:'');
+      day.setAttribute('role','img');day.setAttribute('aria-label',day.title);
+      day.classList.toggle('is-current',entry.current);
+      amount.className='ridership-amount';amount.textContent=summary;
+      label.textContent=count(entry.day)+(entry.partial?'*':'');
+      bar.style.setProperty('--share',total?100*total/max+'%':'0%');
+      if(distance)bar.classList.add('is-distance');
+      else for(const {line} of slots){
+        const boardings=entry.boardings?.[line];
+        if(!boardings)continue;
+        const segment=document.createElement('span');
+        segment.style.setProperty('--swatch',palette[line]);
+        segment.style.flexGrow=boardings;
+        segment.title=lineName(line)+': '+count(boardings);
+        bar.append(segment);
+      }
+      plot.append(bar);day.append(amount,plot,label);chart.append(day);
+    }
+  }
+}
 function renderStatistics(){
+  renderRidership();
   const stats=game.statistics(),total=stats.current.delivered;
   const outcome=journeyOutcomes(game.s.score,game.s.records.abandoned);
   $('stat-delivered').textContent=count(total);

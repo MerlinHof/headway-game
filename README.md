@@ -32,6 +32,10 @@ Your city saves in the browser when local storage is available. Reopen it in the
 | <a href="game/docs/images/headway-v45-atlas.webp"><img src="game/docs/images/headway-v45-atlas.webp" width="480" alt="The city atlas with ten cities and a preview of Rainport."></a> | <a href="game/docs/images/headway-v45-statistics.webp"><img src="game/docs/images/headway-v45-statistics.webp" width="480" alt="The statistics panel showing deliveries, waiting times, and service performance."></a> |
 | Ten fictional cities, from tidal estuaries to harbor canals. | Tap the journey counter to see how your network is doing. |
 
+<p align="center">
+  <img src="game/docs/images/headway-v47-ridership.webp" width="520" alt="Seven in-game days of color-coded passenger boardings by line and passenger-kilometres for the whole network.">
+</p>
+
 <div align="center">
 
 <a href="game/docs/images/headway-v45-phone-home.webp"><img src="game/docs/images/headway-v45-phone-home.webp" width="255" alt="Headway’s phone menu in night appearance, with the demo railway framed below the controls."></a>
@@ -48,7 +52,7 @@ Your city saves in the browser when local storage is available. Reopen it in the
 - **Growth isn’t a countdown.** Early stations arrive faster; new stations become less frequent as the network grows, without a fixed cap. Growth pauses while two or more stations are unconnected. Close pairs can happen, but three stations of the same shape in one small area are deliberately uncommon.
 - **The commute has a rhythm.** Morning and evening bring the strongest waves; nights are quieter. Those waves follow the city clock, not the Day or Night theme. The 1×, 2×, and 4× controls scale the whole simulation together.
 
-At the end of each service day, you get a locomotive while there’s room in your fleet, then carriages instead. A line holds up to **five trains**; seven unlocked lines make **35** the fleet ceiling. Tap the journey counter to see completed and failed trips, success rate, average waiting time, and time spent at intermediate stops.
+At the end of each service day, you get a locomotive while there’s room in your fleet, then carriages instead. A line holds up to **five trains**; seven unlocked lines make **35** the fleet ceiling. Tap the journey counter to see completed and failed trips, success rate, average waiting time, time spent at intermediate stops, color-coded daily boardings and totals by line, and passenger-kilometres traveled across the network. A transfer counts as a boarding on the next line, but not as a second completed journey.
 
 ## Modes
 
