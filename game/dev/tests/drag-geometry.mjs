@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {geometry,trackConflicts} from '../../src/network.mjs';
+import {Network,geometry,trackConflicts} from '../../src/network.mjs';
 import {previewLink} from '../../src/map.mjs';
 
 const stops=[[0,255],[123,214],[222,83],[302,159]].map(([x,y],id)=>({x,y,id}));
@@ -27,3 +27,17 @@ for(let x=45;x<=55;x+=.25){
 }
 assert.equal(previewLink(a,a).length,0);
 console.log('PASS smooth screenshot-like corner, unchanged endpoints, and a continuous drag guide.');
+
+// A legal extension once exhausted the local elbow search and displayed a
+// self-crossing warning even though a wider octolinear plan fits.
+const extension=[[477,307],[378,3],[366,25],[260,303],[2,277],[130,63],[25,330]]
+  .map(([x,y],id)=>({x,y,id,queue:[]}));
+const n=new Network(0,'Creative',233);
+n.city={...n.city,water:[]};
+n.s.stations=extension;
+assert.equal(n.edit(0,[0,1,2,3,4,5]),'');
+const plan=n.planEdit(0,[0,1,2,3,4,5,6]);
+assert.equal(plan.error,undefined);
+assert.equal(n.commitEdit(plan),'');
+const accepted=n.route(0).ids.slice(1).map((id,i)=>n.geo.lines.get(0).get(i+':'+id));
+assert.equal(trackConflicts(accepted,false).count,0);

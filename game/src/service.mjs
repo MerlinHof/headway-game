@@ -30,25 +30,17 @@ const noseReach=train=>((train.nose??train.front+train.dir*15)-train.front)*trai
 const rearReach=train=>(train.front-(train.rear??train.back-train.dir*15))*train.dir;
 const clearance=15;
 
-function serviceEnvelope(current,others,leader,fleetSize){
+function physicalBuffer(current,others){
   const {axis,dir}=current;
-  const ideal=axis.length/Math.max(1,fleetSize);
-  const nose=noseReach(current),tail=rearReach(leader);
-  // Share the free track after allowing room for complete consists. On
-  // short crowded routes, don't demand an equal gap that the fleet cannot
-  // physically fit. Body clearance remains an independent hard limit.
-  const same=others.filter(train=>train.dir===dir);
-  const lengths=same.reduce((sum,train)=>sum+noseReach(train)+rearReach(train),0);
-  const slots=Math.max(1,same.length-(axis.loop?0:1));
-  const free=(axis.length-lengths)/slots;
-  // Only a saturated loop has no open end at which the whole queue can
-  // drain. Compress its physical buffer if the ordinary clearance won't
-  // fit. If track edits shrink it even below the total body lengths, some
-  // visual overlap is unavoidable; keep front order and let trains move.
-  const buffer=axis.loop?Math.min(clearance,free-.65):clearance;
-  const fitted=Math.max(1,nose+tail+Math.max(buffer,free));
-  const target=Math.min(Math.max(ideal,nose+tail+buffer),fitted);
-  return {buffer,target};
+  if(!axis.loop)return clearance;
+  // A short loop can have less free track than the usual physical buffer.
+  // Relax that buffer enough to keep it moving, independently of headway.
+  let occupied=0,count=0;
+  for(const train of others){
+    if(train.dir!==dir)continue;
+    occupied+=noseReach(train)+rearReach(train);count++;
+  }
+  return Math.min(clearance,(axis.length-occupied)/Math.max(1,count)-.65);
 }
 
 function leaderAhead(current,others){
@@ -67,30 +59,26 @@ function leaderAhead(current,others){
   return {leader,frontGap,bodyGap};
 }
 
-export function following(current,others,cruise,fleetSize=others.length){
+export function following(current,others,cruise){
   if(!current)return {space:Infinity,speed:cruise};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
   if(!leader)return {space:Infinity,speed:cruise};
-  const {buffer,target}=serviceEnvelope(current,others,leader,fleetSize);
-  const error=frontGap-target;
-  const aheadVelocity=Math.max(0,leader.velocity??0);
+  const buffer=physicalBuffer(current,others);
   const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
-  // Regulate the front-to-front service interval, but retain a separate
-  // tail-to-nose safety allowance. Falling below the target slows a
-  // follower below the leader's speed, so a bunch can spread back out.
-  // A tiny positive bias lets an already-even loop accelerate together.
-  const pace=aheadVelocity+(error+.65)*.63;
-  const motion=error<-.65?aheadVelocity*.28:0;
+  const aheadVelocity=Math.max(0,leader.velocity??0);
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
-  return {space,speed:clamp(Math.min(safe,Math.max(motion,pace)),0,cruise)};
-}
-
-// A brief platform hold uses the same service interval as rolling control.
-// It is just an early opportunity to regulate; the rolling controller will
-// still respond to a leader after the bounded hold has expired.
-export function departureHeadway(current,fleet,fleetSize=fleet.length){
-  const {leader,frontGap}=leaderAhead(current,fleet);
-  return Boolean(leader&&frontGap<serviceEnvelope(current,fleet,leader,fleetSize).target-.65);
+  let speed=cruise;
+  if(current.active!==false&&leader.active!==false){
+    const count=others.reduce((sum,t)=>sum+Number(t.dir===current.dir&&t.active!==false),0);
+    if(count>1){
+      // Headway is advisory, with a 20% dead band. Ease in smoothly and
+      // cap the effect at 15% of cruise; only physical clearance can stop a train.
+      const target=current.axis.length/count;
+      const t=clamp(1-frontGap/(.8*target),0,1);
+      speed*=1-.15*t*t*(3-2*t);
+    }
+  }
+  return {space,speed:Math.min(safe,speed)};
 }
 
 export function intervalGap(a,b){

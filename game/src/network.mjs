@@ -3,7 +3,7 @@ import {Heap} from './priority-queue.mjs';
 import {routeTopology,nextStop,direction,connectedRoutes} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
 import {openingLayout} from './opening.mjs';
-import {routeAxis,formationInterval,following,departureHeadway,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
+import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination,neighborhoodDensity,naturalStationShape} from './commute.mjs';
 import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
@@ -643,7 +643,7 @@ function buildTrack(plan,legs,loop,smooth){
     return path;
   });
 }
-function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city,preferDry){
+function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city,preferDry,searchBudget=108){
   const seen=new Set();
   function evaluate(plan){
     const key=plan.map(o=>o.index).join();
@@ -669,7 +669,6 @@ function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city
   let best=evaluate(initial),front=[best];
   if(!best.conflict.count&&!best.crossings&&!best.wetCount)return best;
   // Preview runs during a drag. Bound the work on a long, tangled route.
-  const searchBudget=108;
   for(let step=0;step<4&&front.length&&seen.size<searchBudget;step++){
     const next=[];
     search: for(const state of front){
@@ -733,9 +732,9 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
   }
   for(const route of routes){
     const paths=new Map(),legs=edges(route);
-    const candidates=legs.map(([a,b])=>{
+    const makeCandidates=(extra=false)=>legs.map(([a,b])=>{
       const key=pair(a,b),group=groups.get(key);
-      const cacheKey=key+'/'+(alignment.get(key)===true?'bridge':preferDry.has(key)||alignment.get(key)===false?'dry':'normal');
+      const cacheKey=key+(extra?'/rescue':'')+'/'+(alignment.get(key)===true?'bridge':preferDry.has(key)||alignment.get(key)===false?'dry':'normal');
       if(!canonical.has(key)&&cached.has(cacheKey))canonical.set(key,cached.get(cacheKey));
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
@@ -809,6 +808,19 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
             variants[3+j]=detour;
           }
         }
+        if(extra){
+          // A route that cannot be laid with the usual candidates may need
+          // an elbow closer to a station, or a wider octolinear bypass.
+          for(let i=1;i<20;i++)variants[140+i]=schematic(start,end,i/20);
+          const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
+          const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
+          for(const [i,d] of [15,-15,22,-22,38,-38,62,-62,95,-95,140,-140].entries()){
+            if(Math.abs(d)>len*.55)continue;
+            const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
+            variants[170+i]=[...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)];
+            variants[190+i]=[...schematic(start,via,1).slice(0,-1),...schematic(via,end,0)];
+          }
+        }
         if(!classic){
           const dx=Math.abs(end.x-start.x),dy=Math.abs(end.y-start.y);
           variants[112]=schematic(start,end,.26);
@@ -880,9 +892,20 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
     });
     if(!legs.length){lines.set(route.id,paths);continue;}
     const smooth=style==='smooth';
-    let planned=chooseRoute(candidates,route.loop);
-    const track=uncrossTrack(planned,candidates,legs,route.loop,smooth,classic?[]:rendered,stations,city,preferDry);
-    planned=track.plan;
+    canonical.clear();
+    const candidates=makeCandidates(legs.some(([a,b])=>(shared.get(pair(a,b))??0)>=140));
+    const context=[legs,route.loop,smooth,classic?[]:rendered,stations,city,preferDry];
+    let track=uncrossTrack(chooseRoute(candidates,route.loop),candidates,...context);
+    if(track.conflict.count){
+      canonical.clear();
+      const rescue=makeCandidates(true);
+      const expanded=rescue.map((options,i)=>options.sort((a,b)=>a.baseCost-b.baseCost)
+        .filter((o,k,all)=>all.findIndex(p=>o.pts.length===p.pts.length&&o.pts.every((q,n)=>dist(q,p.pts[n])<.001))===k));
+      const alternative=uncrossTrack(chooseRoute(expanded,route.loop),expanded,...context,320);
+      if(alternative.conflict.count<track.conflict.count)track=alternative;
+      canonical.clear();
+    }
+    const planned=track.plan;
     const usedChoices=new Map();
     for(let i=0;i<legs.length;i++){
       const k=pair(...legs[i]);
@@ -1362,7 +1385,7 @@ export class Network {
       rear:result.back-result.dir*bodyReach(train.cars)
     }:{};
     const stationary=train.exchange||train.parked||train.dwell>0;
-    return {...result,...footprint,id:train.id,line:train.line,velocity:stationary?0:train.velocity??0};
+    return {...result,...footprint,id:train.id,line:train.line,active:!train.parked&&!train.retiring,velocity:stationary?0:train.velocity??0};
   }
   placement(line,from,to,fraction,except=null){
     const path=this.geo.lines.get(line)?.get(edgeKey(from,to)),route=this.route(line);
@@ -1621,7 +1644,7 @@ export class Network {
       if(!onTrack)continue;
       let at=train.to,dir=train.dir;
       const fullness=train.people.length/Math.max(1,this.capacity(train));
-      const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time,(train.exchange.holdCheck??0)-this.s.time)+.32:train.dwell;
+      const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time)+.32:train.dwell;
       if(stopDelay>0)add(onLine(route.id,train.from,dir),stopDelay+Math.max(0,fullness-.6)*6);
       let eta=stopDelay+Math.max(0,onTrack.length-train.distance)/(this.city.speed*.9);
       for(let leg=0;leg<route.ids.length*2&&eta<90;leg++){
@@ -1873,30 +1896,9 @@ export class Network {
       const minimum=(exchange.started??now)+this.city.dwell+(exchange.handled??0)*.20;
       exchange.ready=Math.max(now+.13,exchange.landingUntil+.13,minimum);
     }
-    if(exchange.stage==='leave'&&exchange.ready<=now&&!this.holdDeparture(train,exchange)){
+    if(exchange.stage==='leave'&&exchange.ready<=now){
       this.finishExchange(train,exchange);train.dwell=0;
     }
-  }
-  activeFleetSize(line){return this.s.trains.reduce((count,train)=>count+Number(train.line===line&&!train.parked),0);}
-  holdDeparture(train,exchange){
-    if(train.pending||train.carMove||train.retiring||train.parked||!exchange.future)return false;
-    const now=this.s.time;
-    // Keep the hold in the saved station exchange. Reevaluate after each
-    // short interval, but never start a fresh hold at the same stop.
-    if(now>=(exchange.holdUntil??Infinity))return false;
-    if(exchange.holdCheck>now)return true;
-    const current=this.interval(train,train.distance,true);
-    if(!current)return false;
-    const fleet=[current];
-    for(const other of this.s.trains){
-      if(other===train||other.line!==train.line||other.pending||other.retiring||other.parked)continue;
-      const footprint=this.interval(other,other.distance,true);
-      if(footprint)fleet.push(footprint);
-    }
-    if(!departureHeadway(current,fleet,this.activeFleetSize(train.line)))return false;
-    exchange.holdUntil??=now+2.6;
-    exchange.holdCheck=now+.10;
-    return true;
   }
   arrive(t,path){
     const station=this.s.stations[t.to],route=this.route(t.line),previous=t.from;
@@ -2005,8 +2007,7 @@ export class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      const activeCount=trains.reduce((count,t)=>count+Number(!t.parked),0);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,activeCount));
+      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
     }
     for(const t of s.trains){
       if(t.pending&&this.tryPendingTrain(t))continue;

@@ -269,25 +269,17 @@ const noseReach=train=>((train.nose??train.front+train.dir*15)-train.front)*trai
 const rearReach=train=>(train.front-(train.rear??train.back-train.dir*15))*train.dir;
 const clearance=15;
 
-function serviceEnvelope(current,others,leader,fleetSize){
+function physicalBuffer(current,others){
   const {axis,dir}=current;
-  const ideal=axis.length/Math.max(1,fleetSize);
-  const nose=noseReach(current),tail=rearReach(leader);
-  // Share the free track after allowing room for complete consists. On
-  // short crowded routes, don't demand an equal gap that the fleet cannot
-  // physically fit. Body clearance remains an independent hard limit.
-  const same=others.filter(train=>train.dir===dir);
-  const lengths=same.reduce((sum,train)=>sum+noseReach(train)+rearReach(train),0);
-  const slots=Math.max(1,same.length-(axis.loop?0:1));
-  const free=(axis.length-lengths)/slots;
-  // Only a saturated loop has no open end at which the whole queue can
-  // drain. Compress its physical buffer if the ordinary clearance won't
-  // fit. If track edits shrink it even below the total body lengths, some
-  // visual overlap is unavoidable; keep front order and let trains move.
-  const buffer=axis.loop?Math.min(clearance,free-.65):clearance;
-  const fitted=Math.max(1,nose+tail+Math.max(buffer,free));
-  const target=Math.min(Math.max(ideal,nose+tail+buffer),fitted);
-  return {buffer,target};
+  if(!axis.loop)return clearance;
+  // A short loop can have less free track than the usual physical buffer.
+  // Relax that buffer enough to keep it moving, independently of headway.
+  let occupied=0,count=0;
+  for(const train of others){
+    if(train.dir!==dir)continue;
+    occupied+=noseReach(train)+rearReach(train);count++;
+  }
+  return Math.min(clearance,(axis.length-occupied)/Math.max(1,count)-.65);
 }
 
 function leaderAhead(current,others){
@@ -306,30 +298,26 @@ function leaderAhead(current,others){
   return {leader,frontGap,bodyGap};
 }
 
-function following(current,others,cruise,fleetSize=others.length){
+function following(current,others,cruise){
   if(!current)return {space:Infinity,speed:cruise};
   const {leader,frontGap,bodyGap}=leaderAhead(current,others);
   if(!leader)return {space:Infinity,speed:cruise};
-  const {buffer,target}=serviceEnvelope(current,others,leader,fleetSize);
-  const error=frontGap-target;
-  const aheadVelocity=Math.max(0,leader.velocity??0);
+  const buffer=physicalBuffer(current,others);
   const space=Math.max(0,Math.min(bodyGap-buffer,frontGap-1));
-  // Regulate the front-to-front service interval, but retain a separate
-  // tail-to-nose safety allowance. Falling below the target slows a
-  // follower below the leader's speed, so a bunch can spread back out.
-  // A tiny positive bias lets an already-even loop accelerate together.
-  const pace=aheadVelocity+(error+.65)*.63;
-  const motion=error<-.65?aheadVelocity*.28:0;
+  const aheadVelocity=Math.max(0,leader.velocity??0);
   const safe=Math.sqrt(aheadVelocity*aheadVelocity+2*120*space);
-  return {space,speed:clamp(Math.min(safe,Math.max(motion,pace)),0,cruise)};
-}
-
-// A brief platform hold uses the same service interval as rolling control.
-// It is just an early opportunity to regulate; the rolling controller will
-// still respond to a leader after the bounded hold has expired.
-function departureHeadway(current,fleet,fleetSize=fleet.length){
-  const {leader,frontGap}=leaderAhead(current,fleet);
-  return Boolean(leader&&frontGap<serviceEnvelope(current,fleet,leader,fleetSize).target-.65);
+  let speed=cruise;
+  if(current.active!==false&&leader.active!==false){
+    const count=others.reduce((sum,t)=>sum+Number(t.dir===current.dir&&t.active!==false),0);
+    if(count>1){
+      // Headway is advisory, with a 20% dead band. Ease in smoothly and
+      // cap the effect at 15% of cruise; only physical clearance can stop a train.
+      const target=current.axis.length/count;
+      const t=clamp(1-frontGap/(.8*target),0,1);
+      speed*=1-.15*t*t*(3-2*t);
+    }
+  }
+  return {space,speed:Math.min(safe,speed)};
 }
 
 function intervalGap(a,b){
@@ -390,7 +378,7 @@ function recordWeek(stats,index){
   for(const day of Object.keys(stats.days))if(+day<(index-1)*7)delete stats.days[day];
   return total;
 }
-return {routeAxis, formationInterval, following, departureHeadway, intervalGap, serviceStats, activity, calendar, recordWeek, journeyOutcomes};
+return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, journeyOutcomes};
 })();
 
 // daylight.mjs
@@ -511,7 +499,7 @@ const {Heap} = __headwayModules["priority-queue.mjs"];
 const {routeTopology, nextStop, direction, connectedRoutes} = __headwayModules["route-topology.mjs"];
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
-const {routeAxis, formationInterval, following, departureHeadway, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
+const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape} = __headwayModules["commute.mjs"];
 const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent'];
@@ -1150,7 +1138,7 @@ function buildTrack(plan,legs,loop,smooth){
     return path;
   });
 }
-function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city,preferDry){
+function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city,preferDry,searchBudget=108){
   const seen=new Set();
   function evaluate(plan){
     const key=plan.map(o=>o.index).join();
@@ -1176,7 +1164,6 @@ function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city
   let best=evaluate(initial),front=[best];
   if(!best.conflict.count&&!best.crossings&&!best.wetCount)return best;
   // Preview runs during a drag. Bound the work on a long, tangled route.
-  const searchBudget=108;
   for(let step=0;step<4&&front.length&&seen.size<searchBudget;step++){
     const next=[];
     search: for(const state of front){
@@ -1240,9 +1227,9 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
   }
   for(const route of routes){
     const paths=new Map(),legs=edges(route);
-    const candidates=legs.map(([a,b])=>{
+    const makeCandidates=(extra=false)=>legs.map(([a,b])=>{
       const key=pair(a,b),group=groups.get(key);
-      const cacheKey=key+'/'+(alignment.get(key)===true?'bridge':preferDry.has(key)||alignment.get(key)===false?'dry':'normal');
+      const cacheKey=key+(extra?'/rescue':'')+'/'+(alignment.get(key)===true?'bridge':preferDry.has(key)||alignment.get(key)===false?'dry':'normal');
       if(!canonical.has(key)&&cached.has(cacheKey))canonical.set(key,cached.get(cacheKey));
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
@@ -1316,6 +1303,19 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
             variants[3+j]=detour;
           }
         }
+        if(extra){
+          // A route that cannot be laid with the usual candidates may need
+          // an elbow closer to a station, or a wider octolinear bypass.
+          for(let i=1;i<20;i++)variants[140+i]=schematic(start,end,i/20);
+          const dx=end.x-start.x,dy=end.y-start.y,len=dist(start,end);
+          const mid=point((start.x+end.x)/2,(start.y+end.y)/2);
+          for(const [i,d] of [15,-15,22,-22,38,-38,62,-62,95,-95,140,-140].entries()){
+            if(Math.abs(d)>len*.55)continue;
+            const via=point(mid.x-dy*d/len,mid.y+dx*d/len);
+            variants[170+i]=[...schematic(start,via,0).slice(0,-1),...schematic(via,end,1)];
+            variants[190+i]=[...schematic(start,via,1).slice(0,-1),...schematic(via,end,0)];
+          }
+        }
         if(!classic){
           const dx=Math.abs(end.x-start.x),dy=Math.abs(end.y-start.y);
           variants[112]=schematic(start,end,.26);
@@ -1387,9 +1387,20 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
     });
     if(!legs.length){lines.set(route.id,paths);continue;}
     const smooth=style==='smooth';
-    let planned=chooseRoute(candidates,route.loop);
-    const track=uncrossTrack(planned,candidates,legs,route.loop,smooth,classic?[]:rendered,stations,city,preferDry);
-    planned=track.plan;
+    canonical.clear();
+    const candidates=makeCandidates(legs.some(([a,b])=>(shared.get(pair(a,b))??0)>=140));
+    const context=[legs,route.loop,smooth,classic?[]:rendered,stations,city,preferDry];
+    let track=uncrossTrack(chooseRoute(candidates,route.loop),candidates,...context);
+    if(track.conflict.count){
+      canonical.clear();
+      const rescue=makeCandidates(true);
+      const expanded=rescue.map((options,i)=>options.sort((a,b)=>a.baseCost-b.baseCost)
+        .filter((o,k,all)=>all.findIndex(p=>o.pts.length===p.pts.length&&o.pts.every((q,n)=>dist(q,p.pts[n])<.001))===k));
+      const alternative=uncrossTrack(chooseRoute(expanded,route.loop),expanded,...context,320);
+      if(alternative.conflict.count<track.conflict.count)track=alternative;
+      canonical.clear();
+    }
+    const planned=track.plan;
     const usedChoices=new Map();
     for(let i=0;i<legs.length;i++){
       const k=pair(...legs[i]);
@@ -1869,7 +1880,7 @@ class Network {
       rear:result.back-result.dir*bodyReach(train.cars)
     }:{};
     const stationary=train.exchange||train.parked||train.dwell>0;
-    return {...result,...footprint,id:train.id,line:train.line,velocity:stationary?0:train.velocity??0};
+    return {...result,...footprint,id:train.id,line:train.line,active:!train.parked&&!train.retiring,velocity:stationary?0:train.velocity??0};
   }
   placement(line,from,to,fraction,except=null){
     const path=this.geo.lines.get(line)?.get(edgeKey(from,to)),route=this.route(line);
@@ -2128,7 +2139,7 @@ class Network {
       if(!onTrack)continue;
       let at=train.to,dir=train.dir;
       const fullness=train.people.length/Math.max(1,this.capacity(train));
-      const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time,(train.exchange.holdCheck??0)-this.s.time)+.32:train.dwell;
+      const stopDelay=train.exchange?Math.max(.15,train.exchange.ready-this.s.time)+.32:train.dwell;
       if(stopDelay>0)add(onLine(route.id,train.from,dir),stopDelay+Math.max(0,fullness-.6)*6);
       let eta=stopDelay+Math.max(0,onTrack.length-train.distance)/(this.city.speed*.9);
       for(let leg=0;leg<route.ids.length*2&&eta<90;leg++){
@@ -2380,30 +2391,9 @@ class Network {
       const minimum=(exchange.started??now)+this.city.dwell+(exchange.handled??0)*.20;
       exchange.ready=Math.max(now+.13,exchange.landingUntil+.13,minimum);
     }
-    if(exchange.stage==='leave'&&exchange.ready<=now&&!this.holdDeparture(train,exchange)){
+    if(exchange.stage==='leave'&&exchange.ready<=now){
       this.finishExchange(train,exchange);train.dwell=0;
     }
-  }
-  activeFleetSize(line){return this.s.trains.reduce((count,train)=>count+Number(train.line===line&&!train.parked),0);}
-  holdDeparture(train,exchange){
-    if(train.pending||train.carMove||train.retiring||train.parked||!exchange.future)return false;
-    const now=this.s.time;
-    // Keep the hold in the saved station exchange. Reevaluate after each
-    // short interval, but never start a fresh hold at the same stop.
-    if(now>=(exchange.holdUntil??Infinity))return false;
-    if(exchange.holdCheck>now)return true;
-    const current=this.interval(train,train.distance,true);
-    if(!current)return false;
-    const fleet=[current];
-    for(const other of this.s.trains){
-      if(other===train||other.line!==train.line||other.pending||other.retiring||other.parked)continue;
-      const footprint=this.interval(other,other.distance,true);
-      if(footprint)fleet.push(footprint);
-    }
-    if(!departureHeadway(current,fleet,this.activeFleetSize(train.line)))return false;
-    exchange.holdUntil??=now+2.6;
-    exchange.holdCheck=now+.10;
-    return true;
   }
   arrive(t,path){
     const station=this.s.stations[t.to],route=this.route(t.line),previous=t.from;
@@ -2512,8 +2502,7 @@ class Network {
     for(const trains of lineTrains.values()){
       if(trains.length<2)continue;
       const fleet=trains.map(t=>this.interval(t,t.distance,true)).filter(Boolean);
-      const activeCount=trains.reduce((count,t)=>count+Number(!t.parked),0);
-      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed,activeCount));
+      for(const item of fleet)separation.set(item.id,following(item,fleet,this.city.speed));
     }
     for(const t of s.trains){
       if(t.pending&&this.tryPendingTrain(t))continue;
