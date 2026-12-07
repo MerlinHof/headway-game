@@ -81,3 +81,39 @@ for(const z of [.61,1.3,1.55,3.8]){
   }
 }
 console.log('PASS equal visual carriage gaps, both directions, curves, terminal reversals, three coaches, zoom and untouched service intervals.');
+
+// Exercise the actual renderer: physical bodies and riders hold their places,
+// and only the direction mark switches ends.
+for(const cars of [0,1,2,3]){
+  const game=new Network(0,'Creative',233);
+  const t={cars,history:[],line:0,people:Array.from({length:game.city.seats+cars*game.city.carSeats},(_,i)=>({id:i,shape:i%3,seat:i}))};
+  function render(train,path,d){
+    const bodies=[],markers=[],riders=[];let x,y,angle;
+    const ctx=new Proxy({}, {get(target,key){
+      if(key==='translate')return (a,b)=>{x=a;y=b;};
+      if(key==='rotate')return a=>{angle=a;};
+      if(key==='roundRect')return (a,b,w,h)=>bodies.push({x,y,angle,w,h});
+      if(key==='fillRect')return a=>markers.push(x+Math.cos(angle)*(a+.725));
+      if(key==='createLinearGradient')return ()=>({addColorStop(){}});
+      return target[key]??(()=>{});
+    }});
+    const poses=visualFormation(train,path,d,!train.reversed,null,1);
+    MapView.prototype.formation.call({ctx,settings:{}},game,train,poses,['#333333'],'#ffffff',1,0,riders);
+    return {bodies,markers,riders:riders.sort((a,b)=>a.id-b.id)};
+  }
+  const inTrain={...t,coaches:Array.from({length:cars},(_,i)=>i+10)};
+  const before=render(inTrain,straight,320);
+  const after=render({...inTrain,reversed:true,departedTerminal:true},reverse,0);
+  assert.equal(after.markers.length,1);
+  assert(before.markers[0]>320&&after.markers[0]<320);
+  for(const [i,p] of before.bodies.entries()){
+    const q=after.bodies.at(-1-i);
+    assert(Math.hypot(p.x-q.x,p.y-q.y)<1e-8,'same physical body center');
+    assert(Math.cos(p.angle-q.angle)>.999999);
+    assert.deepEqual([p.w,p.h],[q.w,q.h]);
+  }
+  for(const [i,p] of before.riders.entries()){
+    const q=after.riders[i];assert.equal(p.id,q.id);
+    assert(Math.hypot(p.x-q.x,p.y-q.y)<1e-8,'same passenger on the same seat');
+  }
+}

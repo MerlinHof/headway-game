@@ -260,10 +260,13 @@ function bodyReach(index){
 const locomotiveBody=Object.freeze({length:32.5,height:15.2});
 const carriageBody=Object.freeze({length:31,height:14});
 export const vehicleBody=index=>index===0?locomotiveBody:carriageBody;
+export const physicalVehicleIndex=(train,index)=>train.reversed?train.cars-index:index;
+export const physicalVehicleAngle=(train,angle)=>angle+(train.reversed?Math.PI:0);
 const bodyGap=(zoom,scale)=>Math.min(3.2/zoom,4.0*scale);
-export function visualCouplerDistance(index,zoom,ghost=false){
+export function visualCouplerDistance(index,zoom,ghost=false,train=null){
   const scale=vehicleBodyScale(zoom);
-  return (ghost?locomotiveBody.length:(vehicleBody(index-1).length+vehicleBody(index).length)/2)*scale+bodyGap(zoom,scale);
+  const physical=i=>train?physicalVehicleIndex(train,i):i;
+  return (ghost?locomotiveBody.length:(vehicleBody(physical(index-1)).length+vehicleBody(physical(index)).length)/2)*scale+bodyGap(zoom,scale);
 }
 function projectedHalfBody(body,angle,axis,scale){
   return (body.length*Math.abs(Math.cos(angle-axis))+body.height*Math.abs(Math.sin(angle-axis)))*scale/2;
@@ -272,7 +275,7 @@ export function visualFormation(train,path,logicalDistance,terminalApproach=fals
   const d=clamp(logicalDistance,0,path.length),cars=train.cars;
   if(!cars)return [paintPose(train,path,nextPath,d)];
   const scale=vehicleBodyScale(zoom),gap=bodyGap(zoom,scale);
-  const desired=Array.from({length:cars},(_,i)=>visualCouplerDistance(i+1,zoom,ghost));
+  const desired=Array.from({length:cars},(_,i)=>visualCouplerDistance(i+1,zoom,ghost,train));
   const span=desired.reduce((a,b)=>a+b,0), fit=Math.max(0,path.length-4);
   // Paint from the same terminal anchor at the reversal, but use the
   // visual footprint rather than the larger service-spacing footprint.
@@ -288,7 +291,7 @@ export function visualFormation(train,path,logicalDistance,terminalApproach=fals
     // Curves change the two facing silhouettes. Find a bounded correction
     // along the actual track, not a cosmetic displacement off the rail.
     const spacingError=pose=>{
-      const axis=heading(ahead,pose),before=vehicleBody(ghost?0:i-1),after=vehicleBody(ghost?0:i);
+      const axis=heading(ahead,pose),before=vehicleBody(ghost?0:physicalVehicleIndex(train,i-1)),after=vehicleBody(ghost?0:physicalVehicleIndex(train,i));
       return dist(ahead,pose)-projectedHalfBody(before,ahead.angle,axis,scale)-
         projectedHalfBody(after,pose.angle,axis,scale)-gap;
     };
@@ -1263,8 +1266,8 @@ export class Network {
     const result=formationInterval(axis,train,headDistance,tailDistance);
     if(!result)return null;
     const footprint=includeBodies?{
-      nose:result.front+result.dir*bodyReach(0),
-      rear:result.back-result.dir*bodyReach(train.cars)
+      nose:result.front+result.dir*bodyReach(physicalVehicleIndex(train,0)),
+      rear:result.back-result.dir*bodyReach(physicalVehicleIndex(train,train.cars))
     }:{};
     const stationary=train.exchange||train.parked||train.dwell>0;
     return {...result,...footprint,id:train.id,line:train.line,velocity:stationary?0:train.velocity??0};
@@ -1326,7 +1329,7 @@ export class Network {
     return train.cars+pending<3&&length>=(train.cars+pending+2)*24;
   }
   coachAt(train,index){
-    const physical=train.reversed?train.cars-index:index;
+    const physical=physicalVehicleIndex(train,index);
     return physical===0?null:train.coaches[physical-1];
   }
   capacity(train){return this.city.seats+train.cars*this.city.carSeats;}

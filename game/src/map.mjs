@@ -1,5 +1,5 @@
 import {cityDistricts,regionalTerrain,regionTileBounds,reliefContours,sunlight} from './terrain.mjs';
-import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
+import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
 const TAU=Math.PI*2;
@@ -403,9 +403,9 @@ export class MapView {
       ctx.fillStyle='rgba(15,24,27,'+alpha+')';
       ctx.beginPath();
       for(const [i,p] of poses.entries()){
-        const {length,height}=vehicleBody(i);
-        ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(p.angle);ctx.scale(size,size);
-        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,i===0?[2,4,4,2]:2);
+        const physical=physicalVehicleIndex(t,i),{length,height}=vehicleBody(physical);
+        ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(physicalVehicleAngle(t,p.angle));ctx.scale(size,size);
+        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,physical===0?[2,4,4,2]:2);
         ctx.restore();
       }
       ctx.fill();
@@ -433,8 +433,8 @@ export class MapView {
     const stroke=palette[t.line],foreground=lineInk(stroke);
     for(let i=t.cars;i>=0;i--){
       const p=poses[i];
-      const {length,height}=vehicleBody(i);
-      const coach=n.coachAt(t,i),angle=p.angle;
+      const physical=physicalVehicleIndex(t,i),{length,height}=vehicleBody(physical);
+      const coach=n.coachAt(t,i),angle=physicalVehicleAngle(t,p.angle);
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);
       ctx.globalAlpha=(t.pending||t.carMove?.coach===coach) ? .66 : 1;
@@ -444,10 +444,9 @@ export class MapView {
       shading.addColorStop(.47,stroke);
       shading.addColorStop(1,blend(stroke,'#172227',.18));
       ctx.fillStyle=this.settings.access?stroke:shading;ctx.strokeStyle=land;ctx.lineWidth=1.25;
-      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,i===0?[2,4,4,2]:2);ctx.fill();ctx.stroke();
-      if(i===0){ctx.fillStyle=foreground;ctx.fillRect(11.25,-3.8,1.45,7.6);}
+      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,physical===0?[2,4,4,2]:2);ctx.fill();ctx.stroke();
+      if(i===0){ctx.fillStyle=foreground;const mark=length/2-4.3;ctx.fillRect(t.reversed?-mark-1.45:mark,-3.8,1.45,7.6);}
       ctx.restore();
-      const physical=t.reversed?t.cars-i:i;
       const from=physical===0?0:n.city.seats+(physical-1)*n.city.carSeats;
       const limit=physical===0?n.city.seats:n.city.carSeats,cols=Math.ceil(limit/2);
       for(const rider of t.people){
