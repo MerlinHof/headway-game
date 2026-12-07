@@ -84,7 +84,7 @@ export function tripDestination(origin,stations,markets){
   });
 }
 
-export function naturalStationShape(roll,pick,stations){
+export function naturalStationShape(roll,pick,stations,site){
   if(stations.length>=6&&(roll>.78||stations.length>=24)){
     const count=Math.min(6,1+Math.floor((stations.length-6)/2));
     const landmarks=Array.from({length:count},(_,i)=>i+3)
@@ -92,5 +92,24 @@ export function naturalStationShape(roll,pick,stations){
     if(landmarks.length)return landmarks[Math.floor(pick()*landmarks.length)];
   }
   const ordinary=stations.length<6?roll:roll>.78?(roll-.78)/.22:roll/.78;
-  return ordinary<.48?0:ordinary<.78?1:2;
+  const weights=[.48,.30,.22];
+  if(site){
+    // Position is already chosen: diversify the neighborhood without
+    // pushing stations farther apart. Pairs are fine; triples get rare.
+    const nearest=[Infinity,Infinity,Infinity],second=nearest.slice();
+    for(const p of stations){
+      if(p.shape>=3)continue;
+      const d=Math.hypot(p.x-site.x,p.y-site.y);
+      if(d<nearest[p.shape]){
+        second[p.shape]=nearest[p.shape];
+        nearest[p.shape]=d;
+      }else if(d<second[p.shape])second[p.shape]=d;
+    }
+    for(let shape=0;shape<3;shape++){
+      const openness=Math.max(0,Math.min(1,(second[shape]-140)/52));
+      weights[shape]*=.012+.988*smooth(openness);
+    }
+  }
+  const draw=ordinary*(weights[0]+weights[1]+weights[2]);
+  return draw<weights[0]?0:draw<weights[0]+weights[1]?1:2;
 }

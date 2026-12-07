@@ -1015,7 +1015,7 @@ export class Network {
         const tightness=clamp((1.14-relativeGap)/.14,0,1);
         if(tightness>0&&this.rand()<mix(.55,.35,room)*tightness)continue;
       }
-      const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations);
+      const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations,site);
       this.addStation(origin.x,origin.y,shape,s.time,site);
       this.events.push({type:'station',station:s.stations.length-1,shape});
       break;
