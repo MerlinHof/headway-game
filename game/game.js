@@ -3,211 +3,75 @@
 "use strict";
 const __headwayModules = Object.create(null);
 
-// terrain.mjs
-__headwayModules["terrain.mjs"] = (() => {
-// Named geographic features, authored independently of the track planner.
-const lakeSites=[
-  [-268,-148,65,41], [200,-167,52,40], [-360,-315,61,41],
-  [244,-150,74,45], [315,-35,53,30], [-305,-170,81,48],
-  [220,-189,65,45], [-258,-142,70,44], [248,-125,60,44],
-  [-230,-92,58,39]
+// geography.mjs
+__headwayModules["geography.mjs"] = (() => {
+// Each chart starts from a hand-drawn spine and keeps its open water connected
+// to the same edge both in the simulator and in the extended artwork.
+const LAND_LIMITS={left:-2120,right:2120,top:-1510,bottom:1510};
+const MAP_REVISION=2;
+const river=(spine,widths)=>[
+  ...spine.map(([x,y],i)=>[x,y-widths[i]/2]),
+  ...spine.map(([x,y],i)=>[x,y+widths[i]/2]).reverse()
 ];
-function lakeOutline(city){
-  const [x,y,rx,ry]=lakeSites[city];
-  return Array.from({length:36},(_,i)=>{
-    const a=2*Math.PI*i/36;
-    const r=1+.14*Math.sin(a*3+city*.73)+.08*Math.sin(a*5-.87);
-    const u=Math.cos(a)*rx*r,v=Math.sin(a)*ry*r;
-    return [x+u*.955-v*.296,y+u*.296+v*.955];
-  });
-}
-const sunlight=[.64,.77]; // positive x and y is away from the sun
-const ridges=[
-  [[-280,-240,190,96],[465,280,255,140]], [[350,-190,175,141]],
-  [[-470,-455,259,155],[390,292,166,110]], [[410,-140,190,110]],
-  [[-420,-278,245,140],[345,340,185,90]], [[380,-255,220,125]],
-  [[-360,-218,225,129]], [[350,-190,180,118]],
-  [[-420,-255,230,139],[350,356,165,116]], [[400,-143,220,126]]
+const coast=(edge,sign)=>[...edge,[edge.at(-1)[0],sign*1760],[edge[0][0],sign*1760]];
+const lake=(x,y,w,h,angle,phase=0)=>Array.from({length:18},(_,i)=>{
+  const t=i*Math.PI/9,r=1+.14*Math.sin(t*3+phase)+.07*Math.cos(t*5-phase);
+  const a=Math.cos(t)*w*r,b=Math.sin(t)*h*r;
+  return [x+a*Math.cos(angle)-b*Math.sin(angle),y+a*Math.sin(angle)+b*Math.cos(angle)];
+});
+const xseams=[[0,-2120,-2400],[0,2120,2400]];
+const yseams=[[1,-1510,-1760],[1,1510,1760]];
+const maps=[
+  // Broadens into a tidal estuary at the eastern end.
+  ['A tidal estuary winds through ferry towns, wooded headlands, and long northern valleys.',[
+    river([[-2400,460],[-1650,490],[-1170,290],[-820,335],[-570,172],[-250,188],[20,104],[375,81],[665,238],[1040,365],[1450,270],[1840,470],[2400,550]],[105,110,88,73,71,77,76,108,155,190,258,340,480]),
+    lake(-775,-420,171,89,.54,1),lake(780,-480,118,55,-.4,2),lake(-1190,645,190,87,-.25,3)
+  ],xseams],
+  ['An old town nestles inside a river loop, with lakes and market towns beyond the bend.',[
+    river([[-2400,-125],[-1720,38],[-1250,-280],[-941,-245],[-525,40],[-286,90],[-101,23],[119,147],[346,107],[557,186],[820,-33],[1110,-243],[1500,-168],[1850,110],[2400,38]],[54,79,63,59,48,50,45,46,57,51,59,72,61,72,92]),
+    lake(285,-228,107,62,.32,4),lake(-670,462,169,96,-.3,1),lake(1120,465,202,73,.47,8)
+  ],xseams],
+  ['Two shipping channels flare out around a long island; the quieter inland lakes sit beyond the ports.',[
+    river([[-2400,550],[-1770,487],[-1110,459],[-640,342],[-275,195],[35,103],[339,38],[655,166],[984,355],[1360,325],[1880,430],[2400,608]],[205,170,135,115,119,99,124,159,189,190,232,302]),
+    river([[-2400,-510],[-1680,-535],[-1250,-295],[-880,-251],[-510,-392],[-185,-239],[167,-247],[502,-188],[891,-298],[1210,-473],[1730,-626],[2400,-661]],[185,160,119,98,103,87,87,105,141,175,210,270]),
+    lake(-850,675,154,65,.2,1),lake(680,-724,160,64,-.35,3)
+  ],xseams],
+  ['A wide alluvial valley runs between oxbow lakes and the edges of the brickmaking towns.',[
+    river([[-2400,170],[-1780,214],[-1320,68],[-1000,190],[-620,154],[-342,132],[-85,212],[192,142],[450,143],[742,326],[1190,400],[1615,277],[2400,445]],[96,108,72,85,79,100,64,76,127,99,127,139,145]),
+    lake(396,-220,173,63,-.27,3),lake(-667,449,196,95,.45,6),lake(-310,-457,169,84,.2,2),lake(1020,-351,125,52,.35,1)
+  ],xseams],
+  ['Long skerries and exposed straits shape the railway, with only one crossing permit to start.',[
+    river([[-2400,437],[-1690,583],[-1257,504],[-766,383],[-440,173],[-170,147],[133,166],[403,210],[730,336],[1125,461],[1618,420],[2400,666]],[332,255,194,158,111,94,105,123,155,190,218,292]),
+    river([[-2400,-653],[-1730,-567],[-1270,-651],[-846,-461],[-478,-233],[-193,-205],[190,-216],[445,-288],[780,-462],[1125,-341],[1680,-553],[2400,-488]],[220,162,165,127,118,83,98,116,117,131,176,241]),
+    lake(680,8,145,54,.36,5),lake(-1363,-35,129,61,-.58,2)
+  ],xseams],
+  ['A hooked peninsula reaches into the bay, past deep coves, a lighthouse shore, and inland lakes.',[
+    coast([[-2400,322],[-1760,384],[-1350,112],[-962,248],[-704,351],[-350,210],[-80,128],[172,146],[310,6],[489,-125],[775,-113],[947,41],[886,203],[696,303],[920,396],[1288,174],[1745,-113],[2400,-179]],1),
+    lake(-755,-278,241,110,-.21,6),lake(550,-420,169,97,.55,2),lake(-1520,-527,147,72,.25,1)
+  ],[...xseams,yseams[1]]],
+  ['A swift river bends between narrow terraces and distant highland reservoirs.',[
+    river([[-2400,-352],[-1880,-284],[-1480,-486],[-1090,-237],[-755,-255],[-465,-125],[-207,43],[46,103],[309,133],[547,37],[833,-132],[1113,-121],[1593,104],[1950,26],[2400,90]],[68,57,68,88,63,64,60,61,69,66,79,95,84,86,109]),
+    lake(-588,404,217,98,-.38,7),lake(590,-420,218,95,.35,2),lake(1320,541,174,79,-.26,3)
+  ],xseams],
+  ['Trams link a chain of mill towns along the river, beneath a broad wooded escarpment.',[
+    river([[-2400,688],[-1930,457],[-1450,465],[-1130,330],[-770,379],[-465,229],[-178,162],[99,123],[363,70],[601,174],[872,337],[1205,296],[1560,553],[1940,380],[2400,469]],[84,98,73,56,64,61,54,60,65,58,68,84,89,80,113]),
+    lake(-640,-338,204,84,.47,1),lake(424,-375,185,69,-.32,7),lake(1084,-28,133,57,.44,6)
+  ],xseams],
+  ['A north–south shipping river splits Siltgate, fed by long lakes in the outer valleys.',[
+    river([[-1760,-180],[-1310,-111],[-975,-217],[-610,-122],[-308,-18],[-73,-34],[175,-39],[468,-141],[772,-67],[1070,-216],[1430,-247],[1760,-183]],[150,142,136,135,123,128,156,182,156,158,171,185]).map(([y,x])=>[x,y]),
+    lake(-671,-435,145,224,.13,2),lake(476,388,104,224,-.36,5),lake(867,-539,193,101,.36,1)
+  ],yseams],
+  ['A scalloped harbor cuts into the city, with industrial quays and a canal behind them.',[
+    coast([[-2400,530],[-1740,389],[-1390,655],[-995,566],[-678,374],[-448,294],[-236,323],[-12,169],[214,224],[421,169],[639,360],[839,473],[1028,326],[1180,301],[1450,479],[1780,211],[2400,316]],1),
+    river([[-2400,-340],[-1770,-389],[-1250,-449],[-831,-331],[-446,-279],[-48,-270],[336,-241],[664,-350],[1030,-384],[1517,-264],[1915,-317],[2400,-290]],[72,79,59,51,56,54,53,59,62,73,76,102]),
+    lake(-613,-673,174,89,.33,1),lake(909,-669,174,102,-.5,4)
+  ],[...xseams,yseams[1]]]
 ];
-function reliefContours(city){
-  return ridges[city].flatMap(([x,y,rx,ry],k)=>Array.from({length:8},(_,level)=>{
-    const scale=1-level*.104;
-    return Array.from({length:64},(_,i)=>{
-      const a=i/64*Math.PI*2;
-      const r=scale*(1+.11*Math.cos(3*a+k+.17*level)+.055*Math.sin(5*a+city));
-      const u=rx*r*Math.cos(a),v=ry*r*Math.sin(a);
-      return [x+level*3+u*.924-v*.382,y-level*2+u*.382+v*.924];
-    });
-  }));
+function cityGeography(id){
+  const [description,water,waterSeams]=maps[id];
+  return {description,water,waterSeams,chart:LAND_LIMITS};
 }
-
-// District outlines are a cartographic layer, not simulation inputs.
-// Each city has its own layout; positions never move with the camera or seed.
-// Entries are x, y, half-width, half-height, and rotation.
-const parkSites=[
-  [[-214,82,94,57,-.15],[213,-172,103,63,.27],[-369,-198,135,76,-.38],[486,212,162,94,.22]],
-  [[-244,-105,83,60,-.20],[130,210,120,56,.15],[341,-219,139,92,.31],[-428,280,134,85,-.37]],
-  [[-210,-54,103,53,-.40],[208,-257,113,52,.24],[-436,-412,137,88,-.25],[369,208,147,97,.16]],
-  [[-265,11,107,56,.15],[210,-182,131,84,-.28],[-412,-203,120,80,.11],[445,324,156,76,-.15]],
-  [[-245,-87,96,59,.30],[174,-151,91,54,-.22],[-409,-277,130,86,.23],[350,340,143,80,.13]],
-  [[-234,-56,98,57,.23],[148,-180,116,73,-.22],[-445,-280,163,91,.16],[485,-320,128,63,-.44]],
-  [[-231,-95,96,56,-.30],[140,163,104,68,.22],[-366,-244,149,74,.24],[381,-146,176,77,-.32]],
-  [[-231,-122,101,55,-.34],[204,72,104,60,.23],[-400,256,142,88,.19],[379,-219,150,82,-.21]],
-  [[-212,-44,93,61,.19],[158,112,97,62,-.25],[-372,-245,143,103,.42],[388,281,140,108,-.45]],
-  [[-252,-120,108,58,-.38],[181,19,103,60,-.22],[-425,-354,145,85,.12],[381,-156,144,72,.25]]
-];
-const homesSites=[
-  [[-84,-87,89,61,-.12],[198,62,104,60,-.39],[-420,45,104,69,.20],[334,250,109,66,.21]],
-  [[-141,133,91,65,.19],[74,-97,98,57,-.20],[362,32,104,67,.33],[-393,-185,103,75,-.10]],
-  [[-116,-137,81,49,-.39],[162,61,97,61,.25],[-381,62,113,68,-.10],[387,-146,117,64,.10]],
-  [[-140,-102,96,63,.11],[132,74,99,66,-.16],[-405,74,108,67,.36],[401,-90,105,66,-.14]],
-  [[-116,161,96,63,.24],[126,-36,94,57,-.22],[-380,-32,102,61,.18],[363,98,106,63,.33]],
-  [[-118,-85,91,60,-.22],[116,-53,93,55,-.32],[-395,-69,104,67,.11],[341,-243,113,65,-.20]],
-  [[-110,100,88,60,.29],[136,-61,95,59,-.19],[-375,12,105,64,.12],[385,93,107,65,-.27]],
-  [[-133,8,90,54,.36],[134,-129,95,63,-.17],[-356,-51,107,70,.20],[406,61,105,67,-.23]],
-  [[-173,143,71,77,.18],[174,-66,88,63,-.14],[-331,171,101,66,-.18],[333,-179,107,68,.22]],
-  [[-105,22,93,62,-.26],[104,-127,93,59,.19],[-375,-54,103,65,.21],[365,77,104,62,-.17]]
-];
-const organic=(x,y,p)=>[x*(1+.11*Math.cos(3*p+.42)+.055*Math.sin(5*p-1.6)),
-  y*(1+.09*Math.sin(4*p-.64))];
-const districtCache=new Map(),districtBounds=new Map();
-const boundsOf=ring=>ring.reduce(([l,t,r,b],[x,y])=>
-  [Math.min(l,x),Math.min(t,y),Math.max(r,x),Math.max(b,y)],[Infinity,Infinity,-Infinity,-Infinity]);
-const overlap=(a,b,gap=0)=>a[0]<b[2]+gap&&a[2]>b[0]-gap&&a[1]<b[3]+gap&&a[3]>b[1]-gap;
-
-function cityDistricts(city){
-  if(districtCache.has(city))return districtCache.get(city);
-  const scale=([x,y,w,h,a],u,v=u)=>[x,y,w*u,h*v,a];
-  const start=homesSites[city],green=parkSites[city];
-  const layout=[
-    {site:scale(start[0],1.43,1.35),kind:'downtown'},
-    ...start.slice(1).map((site,j)=>({site:scale(site,[1.44,.76,1.22][j],[1.22,.68,1.30][j]),kind:'housing'})),
-    ...green.map((site,j)=>({site:scale(site,[.54,1.55,1.35,1.22][j],[.71,1.2,1.3,1.15][j]),kind:'park'})),
-    {site:scale([green[2][0]*1.65,green[2][1]*1.55,170,75,green[2][4]],1.3),kind:'woods'},
-    {site:[start[1][0]*.78+18,start[1][1]*.83+46,27,17,0],kind:'park'},
-    {site:[start[2][0]*1.48,start[2][1]*1.65-23,91,46,start[2][4]],kind:'housing'}
-  ];
-  const occupied=[];
-  const districts=layout.flatMap(({site:[x,y,rx,ry,angle],kind},i)=>{
-    const c=Math.cos(angle),s=Math.sin(angle);
-    const point=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
-    const normalized=(u,v)=>point(u*rx,v*ry);
-    const park=kind==='park'||kind==='woods',dense=kind==='downtown';
-    const boundary=park?Array.from({length:36},(_,j)=>{
-      const p=j*Math.PI/18+i*.63+city*.27;
-      return point(...organic(rx*Math.cos(p),ry*Math.sin(p),p));
-    }):[[-1,-.60],[-.65,-1],[.22,-1],[.86,-.73],[1,-.12],[.73,.54],
-      [.16,.94],[-.65,.78],[-.98,.25]].map(([u,v])=>normalized(u,v));
-    const trails=(kind==='woods'?[
-      [[-.87,.04],[-.48,-.22],[.08,.12],[.38,.29],[.76,.07]]
-    ]:park?[
-      [[-.86,.17],[-.49,-.14],[-.14,-.24],[.14,-.07],[.48,.13],[.90,-.06]],
-      [[-.14,-.24],[.05,-.51],[.23,-.76]]
-    ]:dense?[
-      [[-.92,.04],[-.27,-.11],[.28,-.05],[.91,-.16]],[[.05,-.87],[-.06,-.2],[.02,.52],[.03,.86]]
-    ]:[]).map(line=>line.map(([u,v])=>normalized(u,v)));
-    const columns=dense?8:rx<90?5:7,rows=dense?5:3;
-    const buildings=park?[]:Array.from({length:rows},(_,row)=>
-      Array.from({length:columns},(_,col)=>{
-        if((row*7+col*3+i+city)%6===0 || (dense&&row===2&&col>=3&&col<=4))return null;
-        const u=(col/(columns-1)-.5)*1.48+(row-1)*.025,v=(row/(rows-1)-.5)*.90;
-        const a=(.30+((row*3+col+i)%3)*.035)/columns,b=(.26+(col%3)*.045)/rows;
-        return [[-a,-b],[a,-b],[a,b],[-a,b]].map(([du,dv])=>normalized(u+du,v+dv));
-      }).filter(Boolean)).flat();
-    // Uneven grove clusters keep the extra low-contrast detail out of grids.
-    const trees=!park||rx<46?[]:Array.from({length:kind==='woods'?36:18},(_,j)=>{
-      const p=j*2.399963+i, r=.78*Math.sqrt((j+.5)/(kind==='woods'?36:18));
-      const [tx,ty]=normalized(Math.cos(p)*r,Math.sin(p)*r*.90);
-      return [tx,ty,2.1+(j*11+i+city)%5*.65];
-    });
-    const box=boundsOf(boundary);
-    // Keep an actual gap between neighborhoods. Prefer the authored
-    // location; look outward only when two footprints would overlap.
-    const offsets=[[0,0]];
-    const bearing=Math.atan2(y,x);
-    for(const distance of [25,50,80,115,155,205,265,335]){
-      for(const delta of [0,.62,-.62,1.25,-1.25,Math.PI]){
-        offsets.push([Math.cos(bearing+delta)*distance,Math.sin(bearing+delta)*distance]);
-      }
-    }
-    const offset=offsets.find(([dx,dy])=>!occupied.some(o=>
-      overlap([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy],o,10)));
-    if(!offset)return [];
-    const [dx,dy]=offset;
-    occupied.push([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy]);
-    const shift=([x,y])=>[x+dx,y+dy];
-    return [{kind,boundary:boundary.map(shift),trails:trails.map(l=>l.map(shift)),
-      buildings:buildings.map(l=>l.map(shift)),trees:trees.map(([x,y,r])=>[x+dx,y+dy,r])}];
-  });
-  districtCache.set(city,districts);districtBounds.set(city,occupied);
-  return districts;
-}
-
-// A stable, viewport-driven regional layer. The authored city sits inside
-// it, rather than at its edge. No procedural features feed the simulation.
-const REGION_TILE=520;
-const unit=(x,y,n)=>{
-  let v=Math.imul(x^0x12f3a5b7,0x27d4eb2d)^Math.imul(y,0x165667b1)^Math.imul(n,0x9e3779b9);
-  v=Math.imul(v^(v>>>15),0x85ebca6b);return ((v^(v>>>13))>>>0)/4294967296;
-};
-function regionTileBounds(left,top,right,bottom){
-  const guard=460;
-  return [left-guard,top-guard,right+guard,bottom+guard].map(n=>Math.floor(n/REGION_TILE));
-}
-function regionalTerrain(city,tx,ty){
-  const rnd=n=>unit(tx,ty,city*431+n),out=[];
-  // Hierarchical parcels allocate disjoint land before choosing the shapes.
-  // Reserve some entire parcels for a large woodland/field; other parcels
-  // are divided unevenly into separate small or medium plots.
-  const large=rnd(192)<.24;
-  const tileX=tx*REGION_TILE,tileY=ty*REGION_TILE;
-  const splitX=.42+rnd(193)*.16,splitY=.42+rnd(194)*.16;
-  const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
-    [0,splitY,splitX,1],[splitX,splitY,1,1]];
-  cityDistricts(city);
-  const downtown=districtBounds.get(city);
-  for(const [j,[l,t,r,b]] of slots.entries()){
-    const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
-    if(!large&&j!==0&&rnd(i+4)<.44)continue;
-    const x=tileX+(l+r)*REGION_TILE/2+(rnd(i+1)-.5)*parcelW*.14;
-    const y=tileY+(t+b)*REGION_TILE/2+(rnd(i+2)-.5)*parcelH*.14;
-    const radius=Math.hypot(x,y), town=!large&&radius<2100&&rnd(i+3)<Math.max(.16,.88-radius/2550);
-    if(radius<250)continue;
-    const type=town?'settlement':rnd(i+5)<.44?'farmland':'woodland';
-    // The usual small patch has ~78 world-unit half-width. Large parcels
-    // use 180–218 units (roughly 5–8x the land area at equal aspect ratio).
-    const w=large?180+rnd(i+6)*38:Math.min(78+rnd(i+6)*25,Math.min(parcelW,parcelH)*.42);
-    const h=(.46+rnd(i+7)*.30)*w, angle=rnd(i+8)*Math.PI*2;
-    const c=Math.cos(angle),s=Math.sin(angle);
-    const at=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
-    const ring=Array.from({length:18},(_,k)=>{
-      const p=k*Math.PI/9,g=1+.14*Math.sin(p*3+rnd(i+9)*5)+.07*Math.cos(p*5);
-      return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
-    });
-    const bounds=boundsOf(ring);
-    const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
-    if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||
-       downtown.some(box=>overlap(box,bounds,16)))continue;
-    const detail=[];
-    if(town){
-      for(let row=-1;row<=1;row++)for(let col=-2;col<=2;col++){
-        const a=col*w*.33,b=row*h*.45, bw=w*(.07+rnd(i+10+col*3+row)*.045),bh=h*.13;
-        detail.push([[a-bw,b-bh],[a+bw,b-bh],[a+bw,b+bh],[a-bw,b+bh]].map(([u,v])=>at(u,v)));
-      }
-    }else if(type==='farmland'){
-      for(let k=-2;k<=2;k++)detail.push([at(-.68*w,k*.22*h),at(.68*w,k*.22*h)]);
-    }else{
-      for(let k=0;k<11;k++){
-        const p=k*2.399963, f=.82*Math.sqrt((k+.5)/11);
-        const [u,v]=at(Math.cos(p)*w*f,Math.sin(p)*h*f);
-        detail.push([u,v,3+rnd(i+k)*4]);
-      }
-    }
-    out.push({type,ring,detail});
-  }
-  return out;
-}
-return {lakeOutline, cityDistricts, regionalTerrain, regionTileBounds, reliefContours, sunlight};
+return {cityGeography, LAND_LIMITS, MAP_REVISION};
 })();
 
 // opening.mjs
@@ -457,7 +321,7 @@ return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestinatio
 
 // network.mjs
 __headwayModules["network.mjs"] = (() => {
-const {lakeOutline} = __headwayModules["terrain.mjs"];
+const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination} = __headwayModules["commute.mjs"];
@@ -465,8 +329,8 @@ const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
-const STATION_LIMIT=144;
-const RULES_VERSION=16;
+const STATION_LIMIT=192;
+const RULES_VERSION=17;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -477,7 +341,6 @@ const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const mix=(a,b,t)=>a+(b-a)*t;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const point=(x,y)=>({x,y});
-const band=(p,w)=>[...p.map(([x,y])=>[x,y-w/2]),...p.slice().reverse().map(([x,y])=>[x,y+w/2])];
 const shoreRadius=156;
 function naturalWater(polygons,radius){
   if(radius===0)return polygons;
@@ -501,19 +364,16 @@ const palettes=[
   ['#996a00','#007eae','#007751','#706600','#004a91','#ae4700','#954180']
 ];
 const maps=[
-  ['Bracken Ferry','A tidal river cuts through the old rail district.',[band([[-1400,280],[-490,155],[-210,105],[10,122],[260,35],[480,65],[1400,-225]],72)],0,1,84,0],
-  ['Vellum','A dense core wraps around a narrow, looping river.',[band([[-1400,85],[-520,112],[-270,30],[-105,24],[90,147],[270,98],[520,150],[1400,40]],48)],4,1.17,92,0],
-  ['Gull Sound','Three landmasses share two broad channels.',[band([[-1400,375],[-370,160],[-100,45],[116,-50],[1400,-420]],94),band([[-1400,-340],[-340,-175],[44,-185],[500,-320],[1400,-500]],85)],2,1.04,80,35],
-  ['Brickmark','A broad floodplain separates the outer stations.',[band([[-1400,197],[-410,160],[-80,218],[180,195],[360,143],[1400,210]],74)],3,1.08,88,55],
-  ['Skerry Reach','Island hops compete for a single starting crossing.',[band([[-1400,280],[-320,115],[50,110],[280,180],[1400,315]],91),band([[-1400,-310],[-280,-215],[94,-166],[330,-202],[1400,-350]],83)],1,1.02,75,75],
-  ['Lantern Bay','The peninsula pushes growth along winding corridors.',[[[-1400,90],[-220,118],[-115,158],[90,103],[230,-2],[355,-136],[1400,-160],[1400,650],[-1400,650]]],5,1.24,97,90],
-  ['Swiftbank','Fast trains carry fewer riders between short stops.',[band([[-1400,-50],[-420,-82],[-172,36],[42,103],[255,125],[1400,-22]],61)],6,1.24,100,105],
-  ['Wattle Junction','Small trams dwell briefly and gain capacity from carriages.',[band([[-1400,30],[-430,167],[-110,151],[85,65],[330,118],[1400,212]],55)],3,1.12,86,120],
-  ['Siltgate','One wide river bisects a long, narrow city.',[[[-116,-850],[-50,-420],[-83,-180],[-100,45],[-65,215],[-58,850],[48,850],[57,210],[10,65],[27,-160],[64,-410],[21,-850]]],2,1.12,77,140],
-  ['Rainport','Distributed demand grows around several inlets.',[[[-1400,244],[-560,120],[-420,147],[-280,260],[-100,166],[50,206],[165,74],[300,116],[400,260],[1400,185],[1400,900],[-1400,900]],band([[-1400,-310],[-205,-225],[87,-201],[350,-240],[1400,-250]],55)],6,1.28,95,160]
+  ['Bracken Ferry',0,1,84,0],['Vellum',4,1.17,92,0],['Gull Sound',2,1.04,80,35],
+  ['Brickmark',3,1.08,88,55],['Skerry Reach',1,1.02,75,75],['Lantern Bay',5,1.24,97,90],
+  ['Swiftbank',6,1.24,100,105],['Wattle Junction',3,1.12,86,120],
+  ['Siltgate',2,1.12,77,140],['Rainport',6,1.28,95,160]
 ];
-const CITIES=maps.map(([name,description,rawWater,palette,demand,bpm,unlock],id)=>({
-  id,name,description,rawWater,water:naturalWater(rawWater,shoreRadius),palette,demand,bpm,unlock,root:[45,48,50,43,47,51,46,49,44,52][id],
+const CITIES=maps.map(([name,palette,demand,bpm,unlock],id)=>{
+  const {description,water:rawWater,waterSeams,chart}=cityGeography(id);
+  return {
+  id,name,description,rawWater,water:naturalWater(rawWater,shoreRadius),waterSeams,chart,palette,demand,bpm,unlock,
+  root:[45,48,50,43,47,51,46,49,44,52][id],
   notes:[[0,2,5,7,9],[0,3,5,7,10],[0,2,4,7,9]][id%3],
   starting:[
     [[-158,-53],[-12,50],[151,-50]], [[-145,-47],[5,-38],[125,112]],
@@ -526,12 +386,7 @@ const CITIES=maps.map(([name,description,rawWater,palette,demand,bpm,unlock],id)
   speed:id===6?91:id===7?48:63,seats:id===6||id===7?5:6,carSeats:id===7?8:6,dwell:id===7?.42:.6,
   crowd:id===1?8:id===4?6:7,limit:id===4?52:58,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
-}));
-const newWater=CITIES.map(city=>{
-  // The added lake must be genuinely separate from the existing banks.
-  const lake=lakeOutline(city.id);
-  return lake.every(([x,y])=>shoreClear(city,{x,y},21))
-    ? [...city.water,naturalWater([lake],20)[0]] : city.water;
+};
 });
 function colors(city,light,safe){
   const palette=palettes[Number(light)+Number(safe)*2];
@@ -1313,19 +1168,18 @@ const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
 const trackStyles=['smooth','angular','classic'];
 class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
-    this.s=snapshot??{city,mode,seed,terrain:fixedOpening?0:1,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
+    this.s=snapshot??{city,mode,seed,mapRevision:MAP_REVISION,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
       stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
       records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0},intermediateMeasured:{count:0,stops:0,seconds:0}}};
-    if(snapshot&&(!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
+    if(snapshot&&(snapshot.mapRevision!==MAP_REVISION||!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
        !Number.isSafeInteger(snapshot.nextStation)||!snapshot.records?.waitMeasured||!snapshot.service))
       throw new TypeError('Invalid Headway run');
     this.dayLength=this.s.dayLength??140;
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
-    if(this.s.terrain===1)this.city.water=newWater[this.s.city];
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
     this.city.limit*=this.rules.grace;
@@ -1367,7 +1221,7 @@ class Network {
     if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
-    const extra=growth?Math.min(1040,growth*7+Math.max(0,s.time-800)*.28):0;
+    const extra=growth?Math.min(1880,growth*10+Math.max(0,s.time-800)*.36):0;
     const reach=178+Math.min(545,s.time*.99)+extra;
     const room=clamp((growth-22)/70,0,1);
     // Far suburbs still need more space than the core. At very large sizes,
@@ -1376,8 +1230,8 @@ class Network {
     const space=p=>mix(stationSpacing(this.city,p),66,compression*room);
     const spacing=(p,q)=>(space(p)+space(q))*.5;
     const centralChance=mix(.68,.21,clamp(growth/95,0,1));
-    const top=this.city.id===8 ? -710:-790,bottom=this.city.id===8?710:this.city.id===5?550:790;
-    const within=p=>Math.abs(p.x)<=1220 && p.y>=top && p.y<=bottom;
+    const {left,right,top,bottom}=LAND_LIMITS;
+    const within=p=>p.x>=left+65&&p.x<=right-65&&p.y>=top+65&&p.y<=bottom-65;
     for(let attempt=0;attempt<(growth?170:95);attempt++){
       // Core growth stays active; established networks gradually get more
       // room to develop outside the old suburb ring, at the same core clearance.
@@ -1388,7 +1242,7 @@ class Network {
       const radius=Math.sqrt(mix(inner*inner,outer*outer,radial));
       const angle=direction*Math.PI*2;
       const searchInBounds=growth && attempt>=95;
-      const origin=searchInBounds ? {x:mix(-1220,1220,radial),y:mix(top,bottom,direction)} :
+      const origin=searchInBounds ? {x:mix(left+65,right-65,radial),y:mix(top,bottom,direction)} :
         {x:Math.cos(angle)*radius*1.17,y:Math.sin(angle)*radius*.83*this.city.spread};
       if(!within(origin)||(searchInBounds&&cityRadius(this.city,origin)>reach))continue;
       const site=this.stationSite(origin,spacing);
@@ -1424,7 +1278,9 @@ class Network {
   stationLocation(p,separation=47){
     // Creative mode keeps its manual placement rules independent of the
     // automatic density profile.
-    if(!shoreClear(this.city,p)||this.s.stations.some(q=>dist(p,q)<separation))return false;
+    const {left,right,top,bottom}=LAND_LIMITS;
+    if(p.x<left+35||p.x>right-35||p.y<top+35||p.y>bottom-35||
+      !shoreClear(this.city,p)||this.s.stations.some(q=>dist(p,q)<separation))return false;
     const aligned=alignStation(this.city,p,this.s.stations);
     for(const route of this.s.routes){
       const paths=this.geo.lines.get(route.id);
@@ -2362,23 +2218,304 @@ class Network {
 return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance};
 })();
 
+// terrain.mjs
+__headwayModules["terrain.mjs"] = (() => {
+// Named geographic features, authored independently of the track planner.
+const lakeSites=[
+  [-268,-148,65,41], [200,-167,52,40], [-360,-315,61,41],
+  [244,-150,74,45], [315,-35,53,30], [-305,-170,81,48],
+  [220,-189,65,45], [-258,-142,70,44], [248,-125,60,44],
+  [-230,-92,58,39]
+];
+function lakeOutline(city){
+  const [x,y,rx,ry]=lakeSites[city];
+  return Array.from({length:36},(_,i)=>{
+    const a=2*Math.PI*i/36;
+    const r=1+.14*Math.sin(a*3+city*.73)+.08*Math.sin(a*5-.87);
+    const u=Math.cos(a)*rx*r,v=Math.sin(a)*ry*r;
+    return [x+u*.955-v*.296,y+u*.296+v*.955];
+  });
+}
+const sunlight=[.64,.77]; // positive x and y is away from the sun
+const ridges=[
+  [[-280,-240,190,96],[465,280,255,140]], [[350,-190,175,141]],
+  [[-470,-455,259,155],[390,292,166,110]], [[410,-140,190,110]],
+  [[-420,-278,245,140],[345,340,185,90]], [[380,-255,220,125]],
+  [[-360,-218,225,129]], [[350,-190,180,118]],
+  [[-420,-255,230,139],[350,356,165,116]], [[400,-143,220,126]]
+];
+function reliefLandforms(city){
+  const relief=[...ridges[city],
+    ...[1,3].map((j,i)=>{
+      const [x,y,w,h]=regionalLandmarks[city][j];
+      const width=w*(i?.46:.59),height=h*(i?.55:.72);
+      return [x+(i?-.12:.12)*w,y-h*.09,width,height];
+    })];
+  return relief.map(([x,y,rx,ry],k)=>({center:[x,y], reach:Math.max(rx,ry), rings:Array.from({length:8},(_,level)=>{
+    const scale=1-level*.104;
+    return Array.from({length:64},(_,i)=>{
+      const a=i/64*Math.PI*2;
+      const r=scale*(1+.11*Math.cos(3*a+k+.17*level)+.055*Math.sin(5*a+city));
+      const u=rx*r*Math.cos(a),v=ry*r*Math.sin(a);
+      return [x+level*3+u*.924-v*.382,y-level*2+u*.382+v*.924];
+    });
+  })}));
+}
+function reliefContours(city){return reliefLandforms(city).flatMap(hill=>hill.rings);}
+
+// District outlines are a cartographic layer, not simulation inputs.
+// Each city has its own layout; positions never move with the camera or seed.
+// Entries are x, y, half-width, half-height, and rotation.
+const parkSites=[
+  [[-214,82,94,57,-.15],[213,-172,103,63,.27],[-369,-198,135,76,-.38],[486,212,162,94,.22]],
+  [[-244,-105,83,60,-.20],[130,210,120,56,.15],[341,-219,139,92,.31],[-428,280,134,85,-.37]],
+  [[-210,-54,103,53,-.40],[208,-257,113,52,.24],[-436,-412,137,88,-.25],[369,208,147,97,.16]],
+  [[-265,11,107,56,.15],[210,-182,131,84,-.28],[-412,-203,120,80,.11],[445,324,156,76,-.15]],
+  [[-245,-87,96,59,.30],[174,-151,91,54,-.22],[-409,-277,130,86,.23],[350,340,143,80,.13]],
+  [[-234,-56,98,57,.23],[148,-180,116,73,-.22],[-445,-280,163,91,.16],[485,-320,128,63,-.44]],
+  [[-231,-95,96,56,-.30],[140,163,104,68,.22],[-366,-244,149,74,.24],[381,-146,176,77,-.32]],
+  [[-231,-122,101,55,-.34],[204,72,104,60,.23],[-400,256,142,88,.19],[379,-219,150,82,-.21]],
+  [[-212,-44,93,61,.19],[158,112,97,62,-.25],[-372,-245,143,103,.42],[388,281,140,108,-.45]],
+  [[-252,-120,108,58,-.38],[181,19,103,60,-.22],[-425,-354,145,85,.12],[381,-156,144,72,.25]]
+];
+const homesSites=[
+  [[-84,-87,89,61,-.12],[198,62,104,60,-.39],[-420,45,104,69,.20],[334,250,109,66,.21]],
+  [[-141,133,91,65,.19],[74,-97,98,57,-.20],[362,32,104,67,.33],[-393,-185,103,75,-.10]],
+  [[-116,-137,81,49,-.39],[162,61,97,61,.25],[-381,62,113,68,-.10],[387,-146,117,64,.10]],
+  [[-140,-102,96,63,.11],[132,74,99,66,-.16],[-405,74,108,67,.36],[401,-90,105,66,-.14]],
+  [[-116,161,96,63,.24],[126,-36,94,57,-.22],[-380,-32,102,61,.18],[363,98,106,63,.33]],
+  [[-118,-85,91,60,-.22],[116,-53,93,55,-.32],[-395,-69,104,67,.11],[341,-243,113,65,-.20]],
+  [[-110,100,88,60,.29],[136,-61,95,59,-.19],[-375,12,105,64,.12],[385,93,107,65,-.27]],
+  [[-133,8,90,54,.36],[134,-129,95,63,-.17],[-356,-51,107,70,.20],[406,61,105,67,-.23]],
+  [[-173,143,71,77,.18],[174,-66,88,63,-.14],[-331,171,101,66,-.18],[333,-179,107,68,.22]],
+  [[-105,22,93,62,-.26],[104,-127,93,59,.19],[-375,-54,103,65,.21],[365,77,104,62,-.17]]
+];
+const organic=(x,y,p)=>[x*(1+.11*Math.cos(3*p+.42)+.055*Math.sin(5*p-1.6)),
+  y*(1+.09*Math.sin(4*p-.64))];
+const districtCache=new Map(),districtBounds=new Map();
+const boundsOf=ring=>ring.reduce(([l,t,r,b],[x,y])=>
+  [Math.min(l,x),Math.min(t,y),Math.max(r,x),Math.max(b,y)],[Infinity,Infinity,-Infinity,-Infinity]);
+const overlap=(a,b,gap=0)=>a[0]<b[2]+gap&&a[2]>b[0]-gap&&a[1]<b[3]+gap&&a[3]>b[1]-gap;
+
+function cityDistricts(city){
+  if(districtCache.has(city))return districtCache.get(city);
+  const scale=([x,y,w,h,a],u,v=u)=>[x,y,w*u,h*v,a];
+  const start=homesSites[city],green=parkSites[city];
+  const layout=[
+    {site:scale(start[0],1.43,1.35),kind:'downtown'},
+    ...start.slice(1).map((site,j)=>({site:scale(site,[1.44,.76,1.22][j],[1.22,.68,1.30][j]),kind:'housing'})),
+    ...green.map((site,j)=>({site:scale(site,[.54,1.55,1.35,1.22][j],[.71,1.2,1.3,1.15][j]),kind:'park'})),
+    {site:scale([green[2][0]*1.65,green[2][1]*1.55,170,75,green[2][4]],1.3),kind:'woods'},
+    {site:[start[1][0]*.78+18,start[1][1]*.83+46,27,17,0],kind:'park'},
+    {site:[start[2][0]*1.48,start[2][1]*1.65-23,91,46,start[2][4]],kind:'housing'}
+  ];
+  const occupied=[];
+  const districts=layout.flatMap(({site:[x,y,rx,ry,angle],kind},i)=>{
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const point=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
+    const normalized=(u,v)=>point(u*rx,v*ry);
+    const park=kind==='park'||kind==='woods',dense=kind==='downtown';
+    const boundary=park?Array.from({length:36},(_,j)=>{
+      const p=j*Math.PI/18+i*.63+city*.27;
+      return point(...organic(rx*Math.cos(p),ry*Math.sin(p),p));
+    }):[[-1,-.60],[-.65,-1],[.22,-1],[.86,-.73],[1,-.12],[.73,.54],
+      [.16,.94],[-.65,.78],[-.98,.25]].map(([u,v])=>normalized(u,v));
+    const trails=(kind==='woods'?[
+      [[-.87,.04],[-.48,-.22],[.08,.12],[.38,.29],[.76,.07]]
+    ]:park?[
+      [[-.86,.17],[-.49,-.14],[-.14,-.24],[.14,-.07],[.48,.13],[.90,-.06]],
+      [[-.14,-.24],[.05,-.51],[.23,-.76]]
+    ]:dense?[
+      [[-.92,.04],[-.27,-.11],[.28,-.05],[.91,-.16]],[[.05,-.87],[-.06,-.2],[.02,.52],[.03,.86]]
+    ]:[]).map(line=>line.map(([u,v])=>normalized(u,v)));
+    const columns=dense?8:rx<90?5:7,rows=dense?5:3;
+    const buildings=park?[]:Array.from({length:rows},(_,row)=>
+      Array.from({length:columns},(_,col)=>{
+        if((row*7+col*3+i+city)%6===0 || (dense&&row===2&&col>=3&&col<=4))return null;
+        const u=(col/(columns-1)-.5)*1.48+(row-1)*.025,v=(row/(rows-1)-.5)*.90;
+        const a=(.30+((row*3+col+i)%3)*.035)/columns,b=(.26+(col%3)*.045)/rows;
+        return [[-a,-b],[a,-b],[a,b],[-a,b]].map(([du,dv])=>normalized(u+du,v+dv));
+      }).filter(Boolean)).flat();
+    // Uneven grove clusters keep the extra low-contrast detail out of grids.
+    const trees=!park||rx<46?[]:Array.from({length:kind==='woods'?36:18},(_,j)=>{
+      const p=j*2.399963+i, r=.78*Math.sqrt((j+.5)/(kind==='woods'?36:18));
+      const [tx,ty]=normalized(Math.cos(p)*r,Math.sin(p)*r*.90);
+      return [tx,ty,2.1+(j*11+i+city)%5*.65];
+    });
+    const box=boundsOf(boundary);
+    // Keep an actual gap between neighborhoods. Prefer the authored
+    // location; look outward only when two footprints would overlap.
+    const offsets=[[0,0]];
+    const bearing=Math.atan2(y,x);
+    for(const distance of [25,50,80,115,155,205,265,335]){
+      for(const delta of [0,.62,-.62,1.25,-1.25,Math.PI]){
+        offsets.push([Math.cos(bearing+delta)*distance,Math.sin(bearing+delta)*distance]);
+      }
+    }
+    const offset=offsets.find(([dx,dy])=>!occupied.some(o=>
+      overlap([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy],o,10)));
+    if(!offset)return [];
+    const [dx,dy]=offset;
+    occupied.push([box[0]+dx,box[1]+dy,box[2]+dx,box[3]+dy]);
+    const shift=([x,y])=>[x+dx,y+dy];
+    return [{kind,boundary:boundary.map(shift),trails:trails.map(l=>l.map(shift)),
+      buildings:buildings.map(l=>l.map(shift)),trees:trees.map(([x,y,r])=>[x+dx,y+dy,r])}];
+  });
+  districtCache.set(city,districts);districtBounds.set(city,occupied);
+  return districts;
+}
+
+// Paint identifiable metropolitan and countryside belts behind the
+// street-scale districts. These are continuous footprints, not clusters of
+// the small procedurally distributed patches used beyond the city.
+const regionalLandmarks=[
+  // Urban basin                 First hinterland                Second hinterland         Third hinterland
+  [[35,-104,510,211,-.13],[-1200,-854,650,334,.19],[1022,596,634,328,-.16],[-1000,639,489,283,.35]],
+  [[-31,-49,547,222,.09],[1190,-902,640,325,-.31],[-1020,580,668,340,.12],[1150,660,550,266,.15]],
+  [[-86,-44,489,200,-.35],[-972,-724,660,349,.32],[1060,640,670,343,-.18],[1110,-677,525,245,.21]],
+  [[-68,-93,541,221,.13],[-1200,-920,690,360,-.22],[963,650,646,350,.27],[-1062,710,598,256,-.11]],
+  [[5,-19,488,181,.10],[-952,-684,633,345,.28],[1028,631,718,366,-.06],[1150,-671,494,277,-.14]],
+  [[-162,-114,524,181,-.21],[-1200,-890,644,285,.22],[1170,-838,667,292,-.21],[1160,-230,475,190,.07]],
+  [[65,-121,544,237,.11],[-1200,-850,712,287,-.31],[1061,630,678,306,.25],[-1079,725,515,285,.11]],
+  [[30,-71,516,217,-.28],[1160,-906,720,381,.19],[-1006,626,681,319,-.31],[1141,654,516,274,-.11]],
+  [[-150,-61,297,511,.20],[-1190,-927,613,318,-.27],[1084,648,702,310,.15],[1198,-645,563,275,-.27]],
+  [[10,-114,559,201,.09],[-1230,-890,701,330,-.23],[1091,-649,644,302,.20],[-1310,113,555,159,.11]]
+];
+const landscapeCache=new Map();
+function cityLandscape(city){
+  if(landscapeCache.has(city))return landscapeCache.get(city);
+  const types=['urban','forest','fields',city%3===0?'heath':'forest'];
+  const used=[];
+  const regions=regionalLandmarks[city].flatMap(([x,y,w,h,angle],i)=>{
+    const type=types[i],c=Math.cos(angle),s=Math.sin(angle);
+    const at=(u,v)=>[x+u*w*c-v*h*s,y+u*w*s+v*h*c];
+    const phase=city*.78+i*1.57;
+    const ring=Array.from({length:44},(_,k)=>{
+      const p=k*Math.PI/22;
+      const shape=1+.14*Math.sin(3*p+phase)+.055*Math.cos(5*p-phase)+.06*Math.sin(2*p-phase);
+      const flatten=type==='fields'?.77:1, d=type==='urban'?1.04:1;
+      return at(Math.cos(p)*shape*d,Math.sin(p)*shape*flatten);
+    });
+    const bounds=boundsOf(ring);
+    if(used.some(previous=>overlap(previous,bounds,18)))return [];
+    used.push(bounds);
+    const strokes=[],marks=[];
+    if(type==='urban'){
+      // Group streets into connected strips, leaving space for local artwork.
+      for(let j=-2;j<=2;j++){
+        const a=j*.245,b=.74-Math.abs(j)*.065;
+        strokes.push([at(-b,a+.07),at(-.31,a+.02),at(.16,a-.045),at(b,a+.045)]);
+      }
+      for(const u of [-.49,-.19,.15,.46])strokes.push([at(u-.18,-.62),at(u-.06,-.18),at(u+.01,.19),at(u+.20,.60)]);
+      for(let row=-2;row<=2;row++)for(let col=-3;col<=3;col++){
+        if((row*13+col*7+city)%6===0)continue;
+        const u=col*.17+.035*row,v=row*.22+.09,du=.039+(city+col*col)%4*.006,dv=.031;
+        marks.push([[u-du,v-dv],[u+du,v-dv],[u+du,v+dv],[u-du,v+dv]].map(([a,b])=>at(a,b)));
+      }
+    }else if(type==='fields'){
+      for(const u of [-.47,-.22,.13,.43])strokes.push([at(u-.08,-.51),at(u+.01,-.14),at(u+.13,.45)]);
+      for(let j=-2;j<=2;j++){
+        const v=j*.168;
+        strokes.push([at(-.65,v-.08),at(-.21,v+.015),at(.29,v-.045),at(.58,v+.01)]);
+      }
+    }else{
+      for(let j=0;j<3;j++){
+        const left=-.6+j*.52, t=.16*Math.sin(phase+j);
+        strokes.push([at(left-.18,-.41+t),at(left-.09,-.18+t),at(left+.09,.03+t),at(left+.19,.39+t)]);
+      }
+      // A few organically spaced groups of tree crowns, not a dot grid.
+      const groves=[[-.42,-.22],[.30,-.20],[-.07,.24],[.48,.24]];
+      for(let j=0;j<(type==='heath'?18:52);j++){
+        const [u,v]=groves[j%4],p=j*2.399963+phase,d=.20*Math.sqrt((j+.5)/(type==='heath'?18:52));
+        const [px,py]=at(u+Math.cos(p)*d,v+Math.sin(p)*d);
+        marks.push([px,py,3.8+j%5*1.25]);
+      }
+    }
+    return [{type,ring,bounds,strokes,marks}];
+  });
+  landscapeCache.set(city,regions);return regions;
+}
+
+// A stable, viewport-driven regional layer. The authored city sits inside
+// it, rather than at its edge. No procedural features feed the simulation.
+const REGION_TILE=520;
+const unit=(x,y,n)=>{
+  let v=Math.imul(x^0x12f3a5b7,0x27d4eb2d)^Math.imul(y,0x165667b1)^Math.imul(n,0x9e3779b9);
+  v=Math.imul(v^(v>>>15),0x85ebca6b);return ((v^(v>>>13))>>>0)/4294967296;
+};
+function regionTileBounds(left,top,right,bottom){
+  const guard=460;
+  return [left-guard,top-guard,right+guard,bottom+guard].map(n=>Math.floor(n/REGION_TILE));
+}
+function regionalTerrain(city,tx,ty){
+  const rnd=n=>unit(tx,ty,city*431+n),out=[];
+  // Hierarchical parcels allocate disjoint land before choosing the shapes.
+  // Reserve some entire parcels for a large woodland/field; other parcels
+  // are divided unevenly into separate small or medium plots.
+  const large=rnd(192)<.24;
+  const tileX=tx*REGION_TILE,tileY=ty*REGION_TILE;
+  const splitX=.42+rnd(193)*.16,splitY=.42+rnd(194)*.16;
+  const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
+    [0,splitY,splitX,1],[splitX,splitY,1,1]];
+  cityDistricts(city);
+  const downtown=districtBounds.get(city),largeRegions=cityLandscape(city);
+  for(const [j,[l,t,r,b]] of slots.entries()){
+    const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
+    if(!large&&j!==0&&rnd(i+4)<.44)continue;
+    const x=tileX+(l+r)*REGION_TILE/2+(rnd(i+1)-.5)*parcelW*.14;
+    const y=tileY+(t+b)*REGION_TILE/2+(rnd(i+2)-.5)*parcelH*.14;
+    const radius=Math.hypot(x,y), town=!large&&radius<2100&&rnd(i+3)<Math.max(.16,.88-radius/2550);
+    if(radius<250)continue;
+    const type=town?'settlement':rnd(i+5)<.44?'farmland':'woodland';
+    // The usual small patch has ~78 world-unit half-width. Large parcels
+    // use 180–218 units (roughly 5–8x the land area at equal aspect ratio).
+    const w=large?180+rnd(i+6)*38:Math.min(78+rnd(i+6)*25,Math.min(parcelW,parcelH)*.42);
+    const h=(.46+rnd(i+7)*.30)*w, angle=rnd(i+8)*Math.PI*2;
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const at=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
+    const ring=Array.from({length:18},(_,k)=>{
+      const p=k*Math.PI/9,g=1+.14*Math.sin(p*3+rnd(i+9)*5)+.07*Math.cos(p*5);
+      return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
+    });
+    const bounds=boundsOf(ring);
+    const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
+    if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||
+       downtown.some(box=>overlap(box,bounds,16))||
+       largeRegions.some(region=>overlap(region.bounds,bounds,14)))continue;
+    const detail=[];
+    if(town){
+      for(let row=-1;row<=1;row++)for(let col=-2;col<=2;col++){
+        const a=col*w*.33,b=row*h*.45, bw=w*(.07+rnd(i+10+col*3+row)*.045),bh=h*.13;
+        detail.push([[a-bw,b-bh],[a+bw,b-bh],[a+bw,b+bh],[a-bw,b+bh]].map(([u,v])=>at(u,v)));
+      }
+    }else if(type==='farmland'){
+      for(let k=-2;k<=2;k++)detail.push([at(-.68*w,k*.22*h),at(.68*w,k*.22*h)]);
+    }else{
+      for(let k=0;k<11;k++){
+        const p=k*2.399963, f=.82*Math.sqrt((k+.5)/11);
+        const [u,v]=at(Math.cos(p)*w*f,Math.sin(p)*h*f);
+        detail.push([u,v,3+rnd(i+k)*4]);
+      }
+    }
+    out.push({type,ring,detail});
+  }
+  return out;
+}
+return {cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight};
+})();
+
 // camera.mjs
 __headwayModules["camera.mjs"] = (() => {
 // The camera center stays near the city, but its viewport may show the
 // surrounding land and water. This is separate from buildable geography.
-const regular={left:-1320,right:1320,top:-900,bottom:900};
-const charts=new Map([
-  [5,{...regular,bottom:610}],
-  [8,{...regular,top:-760,bottom:760}],
-  [9,{...regular,bottom:850}]
-]);
+const regular={left:-2120,right:2120,top:-1510,bottom:1510};
 const WATER_EXTENT=131072;
 function chartBounds(city){
-  return charts.get(city?.id)??regular;
+  return city?.chart??regular;
 }
 function cameraZoomMin(width,height){
   // Numerical/readability floor, not a crop to the authored map boundaries.
-  return Math.max(.075,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
+  return Math.max(.06,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
 }
 function withinChart(p,city,padding=0){
   const b=chartBounds(city);
@@ -2415,9 +2552,7 @@ function detailedWater(city){
 const waterDisplayCache=new WeakMap();
 function displayWater(city){
   if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
-  const {left,right,top,bottom}=chartBounds(city);
-  const sides=city.id===8?[[1,top,-850],[1,bottom,850]]:
-    [[0,left,-1400],[0,right,1400],...([5,9].includes(city.id)?[[1,bottom,city.id===5?650:900]]:[])];
+  const sides=city.waterSeams??[];
   const polys=city.water.map(poly=>poly.flatMap((p,i)=>{
     const q=poly[(i+1)%poly.length], cuts=[0];
     for(const [axis,seam] of sides){
@@ -2442,7 +2577,7 @@ return {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater
 
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
-const {cityDistricts, regionalTerrain, regionTileBounds, reliefContours, sunlight} = __headwayModules["terrain.mjs"];
+const {cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
 const {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
@@ -2553,6 +2688,31 @@ function districtPaths(city){
     }
     for(const [x,y,r] of trees){details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);}
     return {kind,area,details,paths};
+  });
+}
+const landscapePaint={
+  light:{urban:'#977C6B',forest:'#5F8153',fields:'#9B955A',heath:'#8A835D'},
+  dark:{urban:'#B49786',forest:'#789766',fields:'#A7A56B',heath:'#A89972'}
+};
+function landscapePaths(city){
+  return cityLandscape(city).map(({type,ring,strokes,marks})=>{
+    const area=new Path2D(),lines=new Path2D(),details=new Path2D();
+    roundedOutline(area,ring,31);
+    for(const l of strokes){
+      lines.moveTo(...l[0]);
+      for(let i=1;i<l.length-1;i++){
+        const next=l[i+1];
+        lines.quadraticCurveTo(...l[i],...(i===l.length-2?next:l[i].map((v,j)=>(v+next[j])/2)));
+      }
+    }
+    for(const m of marks){
+      if(type==='urban'){
+        details.moveTo(...m[0]);for(const p of m.slice(1))details.lineTo(...p);details.closePath();
+      }else{
+        const [x,y,r]=m;details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);
+      }
+    }
+    return {type,area,lines,details};
   });
 }
 const regionalTypes=['settlement','farmland','woodland'];
@@ -2944,6 +3104,12 @@ class MapView {
     if(this.terrainCity!==n.city.id||this.waterCity!==n.city.water){
       this.terrainCity=n.city.id;
       this.districts=districtPaths(n.city.id);
+      this.landscape=landscapePaths(n.city.id);
+      // Paint macro footprints as a single land use wherever a more
+      // specific local park or neighborhood doesn't already occupy it.
+      this.landscapeMask=new Path2D();
+      this.landscapeMask.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
+      for(const district of this.districts)this.landscapeMask.addPath(district.area);
       this.regionCache=new Map();this.regionFrame=null;
       this.waterCity=n.city.water;
       this.waterPath=new Path2D();
@@ -2957,9 +3123,9 @@ class MapView {
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
       for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,poly,46);
-      this.reliefPaths=reliefContours(n.city.id).map(poly=>{
-        const path=new Path2D();roundedOutline(path,poly);return path;
-      });
+      this.reliefPaths=reliefLandforms(n.city.id).map(({center,reach,rings})=>({center,reach,
+        paths:rings.map(poly=>{const path=new Path2D();roundedOutline(path,poly);return path;})
+      }));
       this.artworkLand=new Path2D();
       this.artworkLand.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
       this.artworkLand.addPath(this.waterArtwork);
@@ -2967,6 +3133,21 @@ class MapView {
     if(!this.settings.access){
       // Softly tinted contour bands suggest uplands without obscuring tracks.
       ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      ctx.save();ctx.clip(this.landscapeMask,'evenodd');
+      const currentLandscape=landscapePaint[light?'light':'dark'];
+      const previousLandscape=landscapePaint[(this.fromLight??light)?'light':'dark'];
+      for(const {type,area,lines,details} of this.landscape){
+        const color=blend(previousLandscape[type],currentLandscape[type],tint);
+        ctx.fillStyle=color;ctx.globalAlpha=type==='urban'?.12:type==='forest'?.20:.155;ctx.fill(area);
+        if(z>.11){
+          ctx.save();ctx.clip(area);
+          ctx.globalAlpha=clamp((z-.11)/.34,0,1)*.31;
+          ctx.strokeStyle=land;ctx.lineWidth=type==='urban'?4.4:3.1;ctx.stroke(lines);
+          ctx.globalAlpha=clamp((z-.17)/.42,0,1)*.21;
+          ctx.fill(details);ctx.restore();
+        }
+      }
+      ctx.restore();
       const left=this.cam.x-w*this.anchor[0]/z,top=this.cam.y-h*this.anchor[1]/z;
       const bounds=regionTileBounds(left,top,left+w/z,top+h/z);
       const hasDetail=z>.25;
@@ -3015,15 +3196,40 @@ class MapView {
         }
       }
       ctx.globalAlpha=1;
-      for(const [i,path] of this.reliefPaths.entries()){
-        const depth=i%8;
-        ctx.fillStyle=light?'rgba(130,146,101,.026)':'rgba(125,149,123,.026)';
-        ctx.fill(path);
-        if(z>.11){
-          ctx.strokeStyle=light?'rgba(104,113,84,.12)':'rgba(177,191,159,.14)';
-          ctx.lineWidth=(depth%3===0?1.15:.66)*size;
-          ctx.stroke(path);
+      // Light comes from the same northwest bearing as the train shadows.
+      // Shadow falls inside each hill silhouette; the gradient fades before
+      // the outer edge, so land-use patches never get a hard cast-shadow rim.
+      for(const {center:[x,y],reach,paths} of this.reliefPaths){
+        const [dx,dy]=sunlight;
+        const shade=ctx.createLinearGradient(x-reach*dx,y-reach*dy,x+reach*dx,y+reach*dy);
+        shade.addColorStop(0,'rgba(226,224,177,0)');
+        shade.addColorStop(.29,light?'rgba(234,221,162,.18)':'rgba(205,219,170,.10)');
+        shade.addColorStop(.49,light?'rgba(158,161,110,.06)':'rgba(138,162,127,.06)');
+        shade.addColorStop(.73,light?'rgba(75,94,66,.19)':'rgba(6,22,25,.29)');
+        shade.addColorStop(1,'rgba(54,75,60,0)');
+        ctx.fillStyle=shade;ctx.fill(paths[0]);
+        for(let depth=1;depth<paths.length;depth++){
+          const path=paths[depth];
+          ctx.fillStyle=light?'rgba(130,146,101,.022)':'rgba(125,149,123,.026)';
+          ctx.fill(path);
+          if(z>.11){
+            ctx.strokeStyle=light?'rgba(104,113,84,.086)':'rgba(177,191,159,.12)';
+            ctx.lineWidth=(depth%3===0?1.15:.66)*size;
+            ctx.stroke(path);
+          }
         }
+      }
+      ctx.restore();
+    }
+    if(!this.settings.access){
+      // Three sand tones feather into the land. Water is painted on top,
+      // so beaches never shift the simulation bank or bridge count.
+      ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      const sandy=[5,9].includes(n.city.id);
+      for(const [width,opacity] of [[48,.075],[28,.10],[13,.13]]){
+        ctx.strokeStyle=light?'#B99F6D':'#A98D65';
+        ctx.globalAlpha=opacity*(sandy?1:.63);
+        ctx.lineWidth=width;ctx.stroke(this.waterArtwork);
       }
       ctx.restore();
     }
@@ -3735,6 +3941,28 @@ function departureDrag(anchor,stop,point,zoom,touch){
 return {departureDrag, routePress};
 })();
 
+// save.mjs
+__headwayModules["save.mjs"] = (() => {
+const {MAP_REVISION} = __headwayModules["geography.mjs"];
+const SAVE_KEY='headway.save.v2';
+const SAVE_FORMAT=2;
+
+// A run belongs to its geography. Preserve preferences and the profile,
+// but remove incompatible runs from storage before the game can read them.
+function readSave(storage){
+  try{
+    const state=JSON.parse(storage.getItem(SAVE_KEY));
+    if(state?.version!==SAVE_FORMAT)return null;
+    if(state.run&&state.run.mapRevision!==MAP_REVISION){
+      state.run=null;
+      try{storage.setItem(SAVE_KEY,JSON.stringify(state));}catch{}
+    }
+    return state;
+  }catch{return null;}
+}
+return {SAVE_KEY, SAVE_FORMAT, readSave};
+})();
+
 // app.mjs
 const {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} = __headwayModules["network.mjs"];
 const {MapView, previewLink, lineInk} = __headwayModules["map.mjs"];
@@ -3746,9 +3974,10 @@ const {snapTrack, snapCoach, inInventory} = __headwayModules["drop.mjs"];
 const {EN, DE, icon, cityGerman} = __headwayModules["ui.mjs"];
 const {departureDrag, routePress} = __headwayModules["route-drag.mjs"];
 const {freshCitySeed} = __headwayModules["opening.mjs"];
+const {SAVE_KEY, SAVE_FORMAT, readSave} = __headwayModules["save.mjs"];
 const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
-const version=2,cacheKey='headway.save.v2';
+const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -3760,10 +3989,7 @@ function preferences(saved){
   result.volume=clamp(result.volume,0,1);
   return result;
 }
-function readLocal(){
-  try{const state=JSON.parse(localStorage.getItem(cacheKey));return state?.version===version?state:null;}catch{return null;}
-}
-const saved=readLocal();
+const saved=readSave(localStorage);
 const debugging=typeof location!=='undefined'&&new URLSearchParams(location.search).get('debug')==='balance';
 let balanceOverrides={};
 const settings=preferences(saved?.settings);

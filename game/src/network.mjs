@@ -1,4 +1,4 @@
-import {lakeOutline} from './terrain.mjs';
+import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
 import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination} from './commute.mjs';
@@ -7,8 +7,8 @@ import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
-export const STATION_LIMIT=144;
-export const RULES_VERSION=16;
+export const STATION_LIMIT=192;
+export const RULES_VERSION=17;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -19,7 +19,6 @@ export const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 export const mix=(a,b,t)=>a+(b-a)*t;
 export const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const point=(x,y)=>({x,y});
-const band=(p,w)=>[...p.map(([x,y])=>[x,y-w/2]),...p.slice().reverse().map(([x,y])=>[x,y+w/2])];
 const shoreRadius=156;
 function naturalWater(polygons,radius){
   if(radius===0)return polygons;
@@ -43,19 +42,16 @@ const palettes=[
   ['#996a00','#007eae','#007751','#706600','#004a91','#ae4700','#954180']
 ];
 const maps=[
-  ['Bracken Ferry','A tidal river cuts through the old rail district.',[band([[-1400,280],[-490,155],[-210,105],[10,122],[260,35],[480,65],[1400,-225]],72)],0,1,84,0],
-  ['Vellum','A dense core wraps around a narrow, looping river.',[band([[-1400,85],[-520,112],[-270,30],[-105,24],[90,147],[270,98],[520,150],[1400,40]],48)],4,1.17,92,0],
-  ['Gull Sound','Three landmasses share two broad channels.',[band([[-1400,375],[-370,160],[-100,45],[116,-50],[1400,-420]],94),band([[-1400,-340],[-340,-175],[44,-185],[500,-320],[1400,-500]],85)],2,1.04,80,35],
-  ['Brickmark','A broad floodplain separates the outer stations.',[band([[-1400,197],[-410,160],[-80,218],[180,195],[360,143],[1400,210]],74)],3,1.08,88,55],
-  ['Skerry Reach','Island hops compete for a single starting crossing.',[band([[-1400,280],[-320,115],[50,110],[280,180],[1400,315]],91),band([[-1400,-310],[-280,-215],[94,-166],[330,-202],[1400,-350]],83)],1,1.02,75,75],
-  ['Lantern Bay','The peninsula pushes growth along winding corridors.',[[[-1400,90],[-220,118],[-115,158],[90,103],[230,-2],[355,-136],[1400,-160],[1400,650],[-1400,650]]],5,1.24,97,90],
-  ['Swiftbank','Fast trains carry fewer riders between short stops.',[band([[-1400,-50],[-420,-82],[-172,36],[42,103],[255,125],[1400,-22]],61)],6,1.24,100,105],
-  ['Wattle Junction','Small trams dwell briefly and gain capacity from carriages.',[band([[-1400,30],[-430,167],[-110,151],[85,65],[330,118],[1400,212]],55)],3,1.12,86,120],
-  ['Siltgate','One wide river bisects a long, narrow city.',[[[-116,-850],[-50,-420],[-83,-180],[-100,45],[-65,215],[-58,850],[48,850],[57,210],[10,65],[27,-160],[64,-410],[21,-850]]],2,1.12,77,140],
-  ['Rainport','Distributed demand grows around several inlets.',[[[-1400,244],[-560,120],[-420,147],[-280,260],[-100,166],[50,206],[165,74],[300,116],[400,260],[1400,185],[1400,900],[-1400,900]],band([[-1400,-310],[-205,-225],[87,-201],[350,-240],[1400,-250]],55)],6,1.28,95,160]
+  ['Bracken Ferry',0,1,84,0],['Vellum',4,1.17,92,0],['Gull Sound',2,1.04,80,35],
+  ['Brickmark',3,1.08,88,55],['Skerry Reach',1,1.02,75,75],['Lantern Bay',5,1.24,97,90],
+  ['Swiftbank',6,1.24,100,105],['Wattle Junction',3,1.12,86,120],
+  ['Siltgate',2,1.12,77,140],['Rainport',6,1.28,95,160]
 ];
-export const CITIES=maps.map(([name,description,rawWater,palette,demand,bpm,unlock],id)=>({
-  id,name,description,rawWater,water:naturalWater(rawWater,shoreRadius),palette,demand,bpm,unlock,root:[45,48,50,43,47,51,46,49,44,52][id],
+export const CITIES=maps.map(([name,palette,demand,bpm,unlock],id)=>{
+  const {description,water:rawWater,waterSeams,chart}=cityGeography(id);
+  return {
+  id,name,description,rawWater,water:naturalWater(rawWater,shoreRadius),waterSeams,chart,palette,demand,bpm,unlock,
+  root:[45,48,50,43,47,51,46,49,44,52][id],
   notes:[[0,2,5,7,9],[0,3,5,7,10],[0,2,4,7,9]][id%3],
   starting:[
     [[-158,-53],[-12,50],[151,-50]], [[-145,-47],[5,-38],[125,112]],
@@ -68,12 +64,7 @@ export const CITIES=maps.map(([name,description,rawWater,palette,demand,bpm,unlo
   speed:id===6?91:id===7?48:63,seats:id===6||id===7?5:6,carSeats:id===7?8:6,dwell:id===7?.42:.6,
   crowd:id===1?8:id===4?6:7,limit:id===4?52:58,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
-}));
-const newWater=CITIES.map(city=>{
-  // The added lake must be genuinely separate from the existing banks.
-  const lake=lakeOutline(city.id);
-  return lake.every(([x,y])=>shoreClear(city,{x,y},21))
-    ? [...city.water,naturalWater([lake],20)[0]] : city.water;
+};
 });
 export function colors(city,light,safe){
   const palette=palettes[Number(light)+Number(safe)*2];
@@ -855,19 +846,18 @@ const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
 const trackStyles=['smooth','angular','classic'];
 export class Network {
   constructor(city=0,mode='Standard',seed=Date.now(),snapshot=null,overrides={},fixedOpening=false){
-    this.s=snapshot??{city,mode,seed,terrain:fixedOpening?0:1,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
+    this.s=snapshot??{city,mode,seed,mapRevision:MAP_REVISION,rng:seed>>>0||1,time:0,score:0,serial:0,nextStation:0,
       stations:[],routes:[],trains:[],visualFlow:[],trackStyle:'smooth',trackChoices:[],
       stock:{...CITIES[city].stock},dayLength:CITY_DAY,spawnAt:31,week:0,reward:null,failed:null,
       tutorial:0,paused:false,speed:1,reliefUntil:0,service:serviceStats(),
       records:{carried:0,transfers:0,peak:0,abandoned:0,local:0,generated:0,waitMeasured:{count:0,seconds:0},intermediateMeasured:{count:0,stops:0,seconds:0}}};
-    if(snapshot&&(!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
+    if(snapshot&&(snapshot.mapRevision!==MAP_REVISION||!trackStyles.includes(snapshot.trackStyle)||!Array.isArray(snapshot.trackChoices)||
        !Number.isSafeInteger(snapshot.nextStation)||!snapshot.records?.waitMeasured||!snapshot.service))
       throw new TypeError('Invalid Headway run');
     this.dayLength=this.s.dayLength??140;
     this.rules={...BALANCE,...snapshot?.balance,...overrides};
     if(Object.keys(overrides).length)this.s.balance={...overrides};
     this.city={...CITIES[this.s.city]};
-    if(this.s.terrain===1)this.city.water=newWater[this.s.city];
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
     this.city.limit*=this.rules.grace;
@@ -909,7 +899,7 @@ export class Network {
     if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
-    const extra=growth?Math.min(1040,growth*7+Math.max(0,s.time-800)*.28):0;
+    const extra=growth?Math.min(1880,growth*10+Math.max(0,s.time-800)*.36):0;
     const reach=178+Math.min(545,s.time*.99)+extra;
     const room=clamp((growth-22)/70,0,1);
     // Far suburbs still need more space than the core. At very large sizes,
@@ -918,8 +908,8 @@ export class Network {
     const space=p=>mix(stationSpacing(this.city,p),66,compression*room);
     const spacing=(p,q)=>(space(p)+space(q))*.5;
     const centralChance=mix(.68,.21,clamp(growth/95,0,1));
-    const top=this.city.id===8 ? -710:-790,bottom=this.city.id===8?710:this.city.id===5?550:790;
-    const within=p=>Math.abs(p.x)<=1220 && p.y>=top && p.y<=bottom;
+    const {left,right,top,bottom}=LAND_LIMITS;
+    const within=p=>p.x>=left+65&&p.x<=right-65&&p.y>=top+65&&p.y<=bottom-65;
     for(let attempt=0;attempt<(growth?170:95);attempt++){
       // Core growth stays active; established networks gradually get more
       // room to develop outside the old suburb ring, at the same core clearance.
@@ -930,7 +920,7 @@ export class Network {
       const radius=Math.sqrt(mix(inner*inner,outer*outer,radial));
       const angle=direction*Math.PI*2;
       const searchInBounds=growth && attempt>=95;
-      const origin=searchInBounds ? {x:mix(-1220,1220,radial),y:mix(top,bottom,direction)} :
+      const origin=searchInBounds ? {x:mix(left+65,right-65,radial),y:mix(top,bottom,direction)} :
         {x:Math.cos(angle)*radius*1.17,y:Math.sin(angle)*radius*.83*this.city.spread};
       if(!within(origin)||(searchInBounds&&cityRadius(this.city,origin)>reach))continue;
       const site=this.stationSite(origin,spacing);
@@ -966,7 +956,9 @@ export class Network {
   stationLocation(p,separation=47){
     // Creative mode keeps its manual placement rules independent of the
     // automatic density profile.
-    if(!shoreClear(this.city,p)||this.s.stations.some(q=>dist(p,q)<separation))return false;
+    const {left,right,top,bottom}=LAND_LIMITS;
+    if(p.x<left+35||p.x>right-35||p.y<top+35||p.y>bottom-35||
+      !shoreClear(this.city,p)||this.s.stations.some(q=>dist(p,q)<separation))return false;
     const aligned=alignStation(this.city,p,this.s.stations);
     for(const route of this.s.routes){
       const paths=this.geo.lines.get(route.id);

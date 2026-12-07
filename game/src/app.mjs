@@ -9,9 +9,10 @@ import {EN,DE,icon,cityGerman} from './ui.mjs';
 import {departureDrag,routePress} from './route-drag.mjs';
 import {freshCitySeed} from './opening.mjs';
 
+import {SAVE_KEY,SAVE_FORMAT,readSave} from './save.mjs';
 const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
-const version=2,cacheKey='headway.save.v2';
+const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -23,10 +24,7 @@ function preferences(saved){
   result.volume=clamp(result.volume,0,1);
   return result;
 }
-function readLocal(){
-  try{const state=JSON.parse(localStorage.getItem(cacheKey));return state?.version===version?state:null;}catch{return null;}
-}
-const saved=readLocal();
+const saved=readSave(localStorage);
 const debugging=typeof location!=='undefined'&&new URLSearchParams(location.search).get('debug')==='balance';
 let balanceOverrides={};
 const settings=preferences(saved?.settings);

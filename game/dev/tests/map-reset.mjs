@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {Network} from '../../src/network.mjs';
+import {MAP_REVISION} from '../../src/geography.mjs';
+import {readSave,SAVE_FORMAT,SAVE_KEY} from '../../src/save.mjs';
+const store=new Map();
+const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+const old={version:SAVE_FORMAT,settings:{theme:'dark'},profile:{scores:{'0/Standard':114}},run:{stations:[{x:1,y:2}]}};
+store.set(SAVE_KEY,JSON.stringify(old));
+assert.equal(readSave(storage).run,null);
+assert.deepEqual(JSON.parse(store.get(SAVE_KEY)),{...old,run:null});
+const game=new Network(0,'Standard',17);
+assert.equal(game.s.mapRevision,MAP_REVISION);
+store.set(SAVE_KEY,JSON.stringify({...old,run:game.s}));
+assert.deepEqual(readSave(storage).run,game.s);
+assert.throws(()=>new Network(0,'Standard',17,old.run));
+console.log('PASS incompatible active maps are cleared without touching settings or records.');

@@ -1,18 +1,13 @@
 // The camera center stays near the city, but its viewport may show the
 // surrounding land and water. This is separate from buildable geography.
-const regular={left:-1320,right:1320,top:-900,bottom:900};
-const charts=new Map([
-  [5,{...regular,bottom:610}],
-  [8,{...regular,top:-760,bottom:760}],
-  [9,{...regular,bottom:850}]
-]);
+const regular={left:-2120,right:2120,top:-1510,bottom:1510};
 export const WATER_EXTENT=131072;
 export function chartBounds(city){
-  return charts.get(city?.id)??regular;
+  return city?.chart??regular;
 }
 export function cameraZoomMin(width,height){
   // Numerical/readability floor, not a crop to the authored map boundaries.
-  return Math.max(.075,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
+  return Math.max(.06,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
 }
 export function withinChart(p,city,padding=0){
   const b=chartBounds(city);
@@ -49,9 +44,7 @@ export function detailedWater(city){
 const waterDisplayCache=new WeakMap();
 export function displayWater(city){
   if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
-  const {left,right,top,bottom}=chartBounds(city);
-  const sides=city.id===8?[[1,top,-850],[1,bottom,850]]:
-    [[0,left,-1400],[0,right,1400],...([5,9].includes(city.id)?[[1,bottom,city.id===5?650:900]]:[])];
+  const sides=city.waterSeams??[];
   const polys=city.water.map(poly=>poly.flatMap((p,i)=>{
     const q=poly[(i+1)%poly.length], cuts=[0];
     for(const [axis,seam] of sides){

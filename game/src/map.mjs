@@ -1,4 +1,4 @@
-import {cityDistricts,regionalTerrain,regionTileBounds,reliefContours,sunlight} from './terrain.mjs';
+import {cityLandscape,cityDistricts,regionalTerrain,regionTileBounds,reliefLandforms,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
@@ -110,6 +110,31 @@ function districtPaths(city){
     }
     for(const [x,y,r] of trees){details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);}
     return {kind,area,details,paths};
+  });
+}
+const landscapePaint={
+  light:{urban:'#977C6B',forest:'#5F8153',fields:'#9B955A',heath:'#8A835D'},
+  dark:{urban:'#B49786',forest:'#789766',fields:'#A7A56B',heath:'#A89972'}
+};
+function landscapePaths(city){
+  return cityLandscape(city).map(({type,ring,strokes,marks})=>{
+    const area=new Path2D(),lines=new Path2D(),details=new Path2D();
+    roundedOutline(area,ring,31);
+    for(const l of strokes){
+      lines.moveTo(...l[0]);
+      for(let i=1;i<l.length-1;i++){
+        const next=l[i+1];
+        lines.quadraticCurveTo(...l[i],...(i===l.length-2?next:l[i].map((v,j)=>(v+next[j])/2)));
+      }
+    }
+    for(const m of marks){
+      if(type==='urban'){
+        details.moveTo(...m[0]);for(const p of m.slice(1))details.lineTo(...p);details.closePath();
+      }else{
+        const [x,y,r]=m;details.moveTo(x+r,y);details.arc(x,y,r,0,TAU);
+      }
+    }
+    return {type,area,lines,details};
   });
 }
 const regionalTypes=['settlement','farmland','woodland'];
@@ -501,6 +526,12 @@ export class MapView {
     if(this.terrainCity!==n.city.id||this.waterCity!==n.city.water){
       this.terrainCity=n.city.id;
       this.districts=districtPaths(n.city.id);
+      this.landscape=landscapePaths(n.city.id);
+      // Paint macro footprints as a single land use wherever a more
+      // specific local park or neighborhood doesn't already occupy it.
+      this.landscapeMask=new Path2D();
+      this.landscapeMask.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
+      for(const district of this.districts)this.landscapeMask.addPath(district.area);
       this.regionCache=new Map();this.regionFrame=null;
       this.waterCity=n.city.water;
       this.waterPath=new Path2D();
@@ -514,9 +545,9 @@ export class MapView {
       this.landPath.addPath(this.waterPath);
       this.waterArtwork=new Path2D();
       for(const poly of detailedWater(n.city))roundedOutline(this.waterArtwork,poly,46);
-      this.reliefPaths=reliefContours(n.city.id).map(poly=>{
-        const path=new Path2D();roundedOutline(path,poly);return path;
-      });
+      this.reliefPaths=reliefLandforms(n.city.id).map(({center,reach,rings})=>({center,reach,
+        paths:rings.map(poly=>{const path=new Path2D();roundedOutline(path,poly);return path;})
+      }));
       this.artworkLand=new Path2D();
       this.artworkLand.rect(-2*WATER_EXTENT,-2*WATER_EXTENT,4*WATER_EXTENT,4*WATER_EXTENT);
       this.artworkLand.addPath(this.waterArtwork);
@@ -524,6 +555,21 @@ export class MapView {
     if(!this.settings.access){
       // Softly tinted contour bands suggest uplands without obscuring tracks.
       ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      ctx.save();ctx.clip(this.landscapeMask,'evenodd');
+      const currentLandscape=landscapePaint[light?'light':'dark'];
+      const previousLandscape=landscapePaint[(this.fromLight??light)?'light':'dark'];
+      for(const {type,area,lines,details} of this.landscape){
+        const color=blend(previousLandscape[type],currentLandscape[type],tint);
+        ctx.fillStyle=color;ctx.globalAlpha=type==='urban'?.12:type==='forest'?.20:.155;ctx.fill(area);
+        if(z>.11){
+          ctx.save();ctx.clip(area);
+          ctx.globalAlpha=clamp((z-.11)/.34,0,1)*.31;
+          ctx.strokeStyle=land;ctx.lineWidth=type==='urban'?4.4:3.1;ctx.stroke(lines);
+          ctx.globalAlpha=clamp((z-.17)/.42,0,1)*.21;
+          ctx.fill(details);ctx.restore();
+        }
+      }
+      ctx.restore();
       const left=this.cam.x-w*this.anchor[0]/z,top=this.cam.y-h*this.anchor[1]/z;
       const bounds=regionTileBounds(left,top,left+w/z,top+h/z);
       const hasDetail=z>.25;
@@ -572,15 +618,40 @@ export class MapView {
         }
       }
       ctx.globalAlpha=1;
-      for(const [i,path] of this.reliefPaths.entries()){
-        const depth=i%8;
-        ctx.fillStyle=light?'rgba(130,146,101,.026)':'rgba(125,149,123,.026)';
-        ctx.fill(path);
-        if(z>.11){
-          ctx.strokeStyle=light?'rgba(104,113,84,.12)':'rgba(177,191,159,.14)';
-          ctx.lineWidth=(depth%3===0?1.15:.66)*size;
-          ctx.stroke(path);
+      // Light comes from the same northwest bearing as the train shadows.
+      // Shadow falls inside each hill silhouette; the gradient fades before
+      // the outer edge, so land-use patches never get a hard cast-shadow rim.
+      for(const {center:[x,y],reach,paths} of this.reliefPaths){
+        const [dx,dy]=sunlight;
+        const shade=ctx.createLinearGradient(x-reach*dx,y-reach*dy,x+reach*dx,y+reach*dy);
+        shade.addColorStop(0,'rgba(226,224,177,0)');
+        shade.addColorStop(.29,light?'rgba(234,221,162,.18)':'rgba(205,219,170,.10)');
+        shade.addColorStop(.49,light?'rgba(158,161,110,.06)':'rgba(138,162,127,.06)');
+        shade.addColorStop(.73,light?'rgba(75,94,66,.19)':'rgba(6,22,25,.29)');
+        shade.addColorStop(1,'rgba(54,75,60,0)');
+        ctx.fillStyle=shade;ctx.fill(paths[0]);
+        for(let depth=1;depth<paths.length;depth++){
+          const path=paths[depth];
+          ctx.fillStyle=light?'rgba(130,146,101,.022)':'rgba(125,149,123,.026)';
+          ctx.fill(path);
+          if(z>.11){
+            ctx.strokeStyle=light?'rgba(104,113,84,.086)':'rgba(177,191,159,.12)';
+            ctx.lineWidth=(depth%3===0?1.15:.66)*size;
+            ctx.stroke(path);
+          }
         }
+      }
+      ctx.restore();
+    }
+    if(!this.settings.access){
+      // Three sand tones feather into the land. Water is painted on top,
+      // so beaches never shift the simulation bank or bridge count.
+      ctx.save();ctx.clip(this.artworkLand,'evenodd');
+      const sandy=[5,9].includes(n.city.id);
+      for(const [width,opacity] of [[48,.075],[28,.10],[13,.13]]){
+        ctx.strokeStyle=light?'#B99F6D':'#A98D65';
+        ctx.globalAlpha=opacity*(sandy?1:.63);
+        ctx.lineWidth=width;ctx.stroke(this.waterArtwork);
       }
       ctx.restore();
     }

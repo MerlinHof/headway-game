@@ -85,22 +85,22 @@ assert(creative.s.stations.length===4);
 console.log('PASS seeded gameplay entry, route clearance, save/reload and Creative placement.');
 
 
-assert.equal(STATION_LIMIT,144);
+assert.equal(STATION_LIMIT,192);
 for(const city of CITIES){
   // Exercise authored coastlines, including the narrow Lantern Bay land
   // strip, with seeded normal delays instead of forced hourly expansion.
   for(let seed=1;seed<=4;seed++){
     const n=new Network(city.id,['Standard','Extreme','Daily','Endless'][seed-1],seed*7127);
-    for(let i=0;i<230&&n.s.stations.length<STATION_LIMIT;i++){
+    for(let i=0;i<270&&n.s.stations.length<STATION_LIMIT;i++){
       n.s.time=n.s.spawnAt;
       const before=n.s.stations.length;
       n.spawn();
       n.s.spawnAt+=n.spawnDelay();
       if(n.s.stations.length===before)continue;
-      const p=n.s.stations.at(-1),ymax=city.id===8?710:city.id===5?550:790;
+      const p=n.s.stations.at(-1);
       assert(shoreClear(n.city,p),city.name+' late growth must stay on the land');
       assert(nearest(p,n.s.stations)>=66-1e-6,city.name+' late growth keeps the minimum spacing');
-      assert(Math.abs(p.x)<=1220&&p.y>=(city.id===8?-710:-790)&&p.y<=ymax,
+      assert(Math.abs(p.x)<=2055&&Math.abs(p.y)<=1445,
         city.name+' late growth remains inside playable camera bounds');
     }
     assert.equal(n.s.stations.length,STATION_LIMIT,city.name+' has room all the way to the large-network cap');

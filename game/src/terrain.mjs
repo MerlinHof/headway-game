@@ -22,8 +22,14 @@ const ridges=[
   [[-360,-218,225,129]], [[350,-190,180,118]],
   [[-420,-255,230,139],[350,356,165,116]], [[400,-143,220,126]]
 ];
-export function reliefContours(city){
-  return ridges[city].flatMap(([x,y,rx,ry],k)=>Array.from({length:8},(_,level)=>{
+export function reliefLandforms(city){
+  const relief=[...ridges[city],
+    ...[1,3].map((j,i)=>{
+      const [x,y,w,h]=regionalLandmarks[city][j];
+      const width=w*(i?.46:.59),height=h*(i?.55:.72);
+      return [x+(i?-.12:.12)*w,y-h*.09,width,height];
+    })];
+  return relief.map(([x,y,rx,ry],k)=>({center:[x,y], reach:Math.max(rx,ry), rings:Array.from({length:8},(_,level)=>{
     const scale=1-level*.104;
     return Array.from({length:64},(_,i)=>{
       const a=i/64*Math.PI*2;
@@ -31,8 +37,9 @@ export function reliefContours(city){
       const u=rx*r*Math.cos(a),v=ry*r*Math.sin(a);
       return [x+level*3+u*.924-v*.382,y-level*2+u*.382+v*.924];
     });
-  }));
+  })}));
 }
+export function reliefContours(city){return reliefLandforms(city).flatMap(hill=>hill.rings);}
 
 // District outlines are a cartographic layer, not simulation inputs.
 // Each city has its own layout; positions never move with the camera or seed.
@@ -136,6 +143,77 @@ export function cityDistricts(city){
   return districts;
 }
 
+// Paint identifiable metropolitan and countryside belts behind the
+// street-scale districts. These are continuous footprints, not clusters of
+// the small procedurally distributed patches used beyond the city.
+const regionalLandmarks=[
+  // Urban basin                 First hinterland                Second hinterland         Third hinterland
+  [[35,-104,510,211,-.13],[-1200,-854,650,334,.19],[1022,596,634,328,-.16],[-1000,639,489,283,.35]],
+  [[-31,-49,547,222,.09],[1190,-902,640,325,-.31],[-1020,580,668,340,.12],[1150,660,550,266,.15]],
+  [[-86,-44,489,200,-.35],[-972,-724,660,349,.32],[1060,640,670,343,-.18],[1110,-677,525,245,.21]],
+  [[-68,-93,541,221,.13],[-1200,-920,690,360,-.22],[963,650,646,350,.27],[-1062,710,598,256,-.11]],
+  [[5,-19,488,181,.10],[-952,-684,633,345,.28],[1028,631,718,366,-.06],[1150,-671,494,277,-.14]],
+  [[-162,-114,524,181,-.21],[-1200,-890,644,285,.22],[1170,-838,667,292,-.21],[1160,-230,475,190,.07]],
+  [[65,-121,544,237,.11],[-1200,-850,712,287,-.31],[1061,630,678,306,.25],[-1079,725,515,285,.11]],
+  [[30,-71,516,217,-.28],[1160,-906,720,381,.19],[-1006,626,681,319,-.31],[1141,654,516,274,-.11]],
+  [[-150,-61,297,511,.20],[-1190,-927,613,318,-.27],[1084,648,702,310,.15],[1198,-645,563,275,-.27]],
+  [[10,-114,559,201,.09],[-1230,-890,701,330,-.23],[1091,-649,644,302,.20],[-1310,113,555,159,.11]]
+];
+const landscapeCache=new Map();
+export function cityLandscape(city){
+  if(landscapeCache.has(city))return landscapeCache.get(city);
+  const types=['urban','forest','fields',city%3===0?'heath':'forest'];
+  const used=[];
+  const regions=regionalLandmarks[city].flatMap(([x,y,w,h,angle],i)=>{
+    const type=types[i],c=Math.cos(angle),s=Math.sin(angle);
+    const at=(u,v)=>[x+u*w*c-v*h*s,y+u*w*s+v*h*c];
+    const phase=city*.78+i*1.57;
+    const ring=Array.from({length:44},(_,k)=>{
+      const p=k*Math.PI/22;
+      const shape=1+.14*Math.sin(3*p+phase)+.055*Math.cos(5*p-phase)+.06*Math.sin(2*p-phase);
+      const flatten=type==='fields'?.77:1, d=type==='urban'?1.04:1;
+      return at(Math.cos(p)*shape*d,Math.sin(p)*shape*flatten);
+    });
+    const bounds=boundsOf(ring);
+    if(used.some(previous=>overlap(previous,bounds,18)))return [];
+    used.push(bounds);
+    const strokes=[],marks=[];
+    if(type==='urban'){
+      // Group streets into connected strips, leaving space for local artwork.
+      for(let j=-2;j<=2;j++){
+        const a=j*.245,b=.74-Math.abs(j)*.065;
+        strokes.push([at(-b,a+.07),at(-.31,a+.02),at(.16,a-.045),at(b,a+.045)]);
+      }
+      for(const u of [-.49,-.19,.15,.46])strokes.push([at(u-.18,-.62),at(u-.06,-.18),at(u+.01,.19),at(u+.20,.60)]);
+      for(let row=-2;row<=2;row++)for(let col=-3;col<=3;col++){
+        if((row*13+col*7+city)%6===0)continue;
+        const u=col*.17+.035*row,v=row*.22+.09,du=.039+(city+col*col)%4*.006,dv=.031;
+        marks.push([[u-du,v-dv],[u+du,v-dv],[u+du,v+dv],[u-du,v+dv]].map(([a,b])=>at(a,b)));
+      }
+    }else if(type==='fields'){
+      for(const u of [-.47,-.22,.13,.43])strokes.push([at(u-.08,-.51),at(u+.01,-.14),at(u+.13,.45)]);
+      for(let j=-2;j<=2;j++){
+        const v=j*.168;
+        strokes.push([at(-.65,v-.08),at(-.21,v+.015),at(.29,v-.045),at(.58,v+.01)]);
+      }
+    }else{
+      for(let j=0;j<3;j++){
+        const left=-.6+j*.52, t=.16*Math.sin(phase+j);
+        strokes.push([at(left-.18,-.41+t),at(left-.09,-.18+t),at(left+.09,.03+t),at(left+.19,.39+t)]);
+      }
+      // A few organically spaced groups of tree crowns, not a dot grid.
+      const groves=[[-.42,-.22],[.30,-.20],[-.07,.24],[.48,.24]];
+      for(let j=0;j<(type==='heath'?18:52);j++){
+        const [u,v]=groves[j%4],p=j*2.399963+phase,d=.20*Math.sqrt((j+.5)/(type==='heath'?18:52));
+        const [px,py]=at(u+Math.cos(p)*d,v+Math.sin(p)*d);
+        marks.push([px,py,3.8+j%5*1.25]);
+      }
+    }
+    return [{type,ring,bounds,strokes,marks}];
+  });
+  landscapeCache.set(city,regions);return regions;
+}
+
 // A stable, viewport-driven regional layer. The authored city sits inside
 // it, rather than at its edge. No procedural features feed the simulation.
 export const REGION_TILE=520;
@@ -158,7 +236,7 @@ export function regionalTerrain(city,tx,ty){
   const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
     [0,splitY,splitX,1],[splitX,splitY,1,1]];
   cityDistricts(city);
-  const downtown=districtBounds.get(city);
+  const downtown=districtBounds.get(city),largeRegions=cityLandscape(city);
   for(const [j,[l,t,r,b]] of slots.entries()){
     const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
     if(!large&&j!==0&&rnd(i+4)<.44)continue;
@@ -180,7 +258,8 @@ export function regionalTerrain(city,tx,ty){
     const bounds=boundsOf(ring);
     const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
     if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||
-       downtown.some(box=>overlap(box,bounds,16)))continue;
+       downtown.some(box=>overlap(box,bounds,16))||
+       largeRegions.some(region=>overlap(region.bounds,bounds,14)))continue;
     const detail=[];
     if(town){
       for(let row=-1;row<=1;row++)for(let col=-2;col<=2;col++){
