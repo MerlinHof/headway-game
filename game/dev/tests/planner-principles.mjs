@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import {Network,geometry,atDistance,dist,edgeKey,laneGap,maxRailWidth} from '../../src/network.mjs';
+import {Network,geometry,atDistance,dist,edgeKey,laneGap,maxRailWidth,bendCost} from '../../src/network.mjs';
 const water=[];
 const fixture=(arr)=>arr.map(([x,y,activity],id)=>({x,y,id,activity,queue:[]}));
 const plan=(stops,routes,style)=>geometry({water,spread:1},stops,routes,style);
 const route={id:0,ids:[0,1],loop:false};
-const quiet=fixture([[0,0],[360,200],[45,100,.5]]);
-const busy=fixture([[0,0],[360,200],[45,100,1.4]]);
+const quiet=fixture([[0,0],[360,200],[75,-55,1.4],[285,255,.5]]);
+const busy=fixture([[0,0],[360,200],[75,-55,.5],[285,255,1.4]]);
 const q=plan(quiet,[route]),b=plan(busy,[route]);
 assert.notEqual(q.choices.get(0).get('0:1'),b.choices.get(0).get('0:1'),'alignment responds to stable demand');
 const qPath=q.lines.get(0).get('0:1'),bPath=b.lines.get(0).get('0:1');
-const near=path=>Math.min(...Array.from({length:48},(_,i)=>dist(atDistance(path,path.length*i/47),busy[2])));
+const near=path=>Math.min(...Array.from({length:48},(_,i)=>dist(atDistance(path,path.length*i/47),busy[3])));
 assert(near(bPath)<near(qPath),'busier catchment gets the closer feasible corridor');
 assert(bPath.length<qPath.length*1.07,'demand cannot justify a long diversion');
 assert(!b.lines.get(0).has('0:2'),'passing near a potential catchment never inserts a stop');
@@ -49,3 +49,17 @@ for(let i=1;i<paths.length;i++){
   assert(Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))<=Math.PI/4+.01);
 }
 assert.equal(revised.conflicts.size,0);
+
+// Screenshot: a straight west approach, an axial-diagonal leg, and a
+// southeast continuation. The middle leg should have one elbow, not two.
+assert(bendCost(1)<2*bendCost(1)&&2*bendCost(1)<bendCost(2));
+const screenshot=fixture([[-130,0],[0,0],[210,83],[310,183]]);
+const savedMiddle=new Map([[0,new Map([['1:2',0]])]]);
+for(const ids of [[0,1,2,3],[3,2,1,0]]){
+  const scene=geometry({water,spread:1},screenshot,[{id:0,ids}], 'smooth', savedMiddle);
+  const line=scene.lines.get(0),a=line.get('0:1'),leg=line.get('1:2'),b=line.get('2:3');
+  assert.equal(scene.choices.get(0).get('1:2'),2);
+  assert(Math.abs(leg.departure-a.approach)<.001);
+  assert(Math.abs(leg.approach-b.departure)<.001);
+  assert.equal(scene.conflicts.size,0);
+}

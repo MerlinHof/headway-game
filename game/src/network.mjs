@@ -390,6 +390,10 @@ function demandCredit(points,catchments,direct){
   // block of track. This reward never offsets a long deviation.
   return Math.min(7,7*coverage/direct);
 }
+// One shared objective for bends inside a leg and across stations.
+export function bendCost(turn){
+  return turn<.06?0:1.6+1.65*turn*turn;
+}
 function turnCost(a,b){
   const turn=angleBetween(a.exit,b.entry)/(Math.PI/4);
   // A tidy arrival is a preference, not a reason to run wide for a
@@ -407,10 +411,7 @@ function turnCost(a,b){
   // extra rail just to straighten a station throat.
   const short=Number.isFinite(throat)?Math.max(0,18-throat):0;
   const collar=turn>.1?short*.12:0;
-  // Charge once per distinct bend, whether it's in a leg or at the
-  // station. A 90° join costs more than two separated 45° bends.
-  const bend=turn>.1?.95:0;
-  return bend+turn*(.80+stationWeight*.30)+turn*turn*1.35+collar-compact;
+  return bendCost(turn)+turn*stationWeight*.30+collar-compact;
 }
 function chooseRoute(candidates,loop){
   let winner;
@@ -569,7 +570,7 @@ function trackShapeCost(points){
     const delta=heading(b,c)-heading(a,b);
     const signed=Math.atan2(Math.sin(delta),Math.cos(delta))/(Math.PI/4);
     const turn=Math.abs(signed),stub=Math.min(dist(a,b),dist(b,c));
-    cost+=.95+turn*turn*1.5+Math.max(0,32-stub)*turn*.34;
+    cost+=bendCost(turn)+Math.max(0,20-stub)*turn*.24;
     // A rapid reversal reads as a kink, even with fillets on both corners.
     if(lastTurn*signed<0){
       const run=dist(a,b);
@@ -739,6 +740,8 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
         const direct=dist(start,end);
+        const dxAxis=Math.abs(end.x-start.x),dyAxis=Math.abs(end.y-start.y);
+        const shortest=Math.max(dxAxis,dyAxis)+(Math.SQRT2-1)*Math.min(dxAxis,dyAxis);
         pressure??=stations.map(p=>({...p,weight:corridorDemand(city,p)}));
         const nearby=pressure.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<140);
         const catchments=nearby.filter(p=>project(p,start,end).gap<115);
@@ -839,9 +842,15 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
           const path=pathOf(pts,style==='smooth'),spans=waterSpans(city,path);
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
-          const cost=used*420+collision*75+submersion*.022+(path.length-direct)*.29+
-            trackShapeCost(pts)+Math.max(...pts.map(p=>project(p,start,end).gap))*.24-
-            demandCredit(pts,catchments,direct)+(index===0?0:.18);
+          // A midpoint dogleg and a single elbow can have identical
+          // octilinear length. Distance from the diagonal chord is not
+          // a detour in that case, and fillets must not reward extra bends.
+          const polylineLength=pts.slice(1).reduce((sum,p,i)=>sum+dist(p,pts[i]),0);
+          const excess=Math.max(0,polylineLength-shortest);
+          const deviation=Math.max(...pts.map(p=>project(p,start,end).gap));
+          const cost=used*420+collision*75+submersion*.022+excess*.29+
+            trackShapeCost(pts)+Math.min(excess,deviation)*.14-
+            demandCredit(pts,catchments,direct);
           return [{pts,cost,index,used}];
         }));
         if(cached.size>=512)cached.delete(cached.keys().next().value);
@@ -861,7 +870,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
         const path={...pathOf(directed,style==='smooth'),from:a,to:b};
         path.bounds=pathBounds(path);
         const sharing=classic||group.ids.length>1?{crossings:0,corridor:0}:corridorCost(path,rendered,stations);
-        const stability=old!=null&&old!==option.index?1.4:0;
+        const stability=old!=null&&old!==option.index?.65:0;
         const baseCost=option.cost+stability-sharing.corridor+(preferDry.has(key)?option.used*10000:0);
         return {...option,path,baseCost,cost:baseCost+sharing.crossings,pts:directed,
           entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1)),
