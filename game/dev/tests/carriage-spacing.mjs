@@ -149,3 +149,29 @@ for(const city of [0,6,7]){
   t.reversed=false;
   assert.equal(n.coachAt(t,0),null);
 }
+
+const {vehiclePresentation}=await import('../../src/map.mjs');
+for(const cars of [0,1,2,3]){
+  const t={cars,reversed:true};
+  const start=vehiclePresentation(t,cars,false,0);
+  const middle=vehiclePresentation(t,cars,false,.5);
+  const end=vehiclePresentation(t,cars,false,1);
+  assert.equal(start.right,1);
+  assert.equal(middle.right,.5);
+  assert.equal(end.right,0);
+  const lead=vehiclePresentation(t,0,false,.5);
+  assert.equal(lead.left,.5);
+  if(cars){
+    assert(start.length>middle.length&&middle.length>end.length,'the previous locomotive shrinks continuously into a carriage');
+    assert(lead.length>vehicleBody(1).length&&lead.length<vehicleBody(0).length);
+  }else assert.deepEqual(middle.corners,[3,3,3,3],'a solo locomotive morphs both ends without rotating');
+}
+const fakeView={settings:{motion:false},trainPresentation:MapView.prototype.trainPresentation};
+const t={cars:2,reversed:false};
+fakeView.trainPresentation(t,0);
+t.reversed=true;
+assert.equal(fakeView.trainPresentation(t,10)[0].left,0);
+assert(fakeView.trainAnimationUntil>=330);
+assert.equal(fakeView.trainPresentation(t,170)[0].left,.5);
+fakeView.settings.motion=true;
+assert.equal(fakeView.trainPresentation(t,175)[0].left,1,'Reduce motion snaps to the final styling');

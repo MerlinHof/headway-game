@@ -1050,11 +1050,11 @@ function loop(now){
       view.cam.x+=(p.x-view.cam.x)*dt*1.7;view.cam.y+=(p.y-view.cam.y)*dt*1.7;
     }
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||view.retiredPaint?.size>0||
-      now-view.themeStart<230||screen==='failure';
+      now-view.themeStart<230||Boolean(view.trainAnimationUntil)||screen==='failure';
     // Active frames already redraw; avoid serializing the entire fleet first.
     const stamp=activeDraw?null:[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
       selected,hoverLine,selectedTrain,keyboardStop,armed,gesture,n.geo,settings.access,settings.motion,game?.s.paused,
-      n.s.trains.map(t=>t.id+':'+t.distance+':'+t.cars+':'+t.dir+':'+t.pending?.line+':'+t.carMove?.coach).join(',')];
+      n.s.trains.map(t=>t.id+':'+t.distance+':'+t.cars+':'+t.dir+':'+t.reversed+':'+t.pending?.line+':'+t.carMove?.coach).join(',')];
     if(!stamp||!view.drawStamp||stamp.some((value,i)=>value!==view.drawStamp[i])){
       view.draw(n,playing||attract?alpha:1,screen==='game'?mapOptions():{noQueues:false});
       view.drawStamp=stamp;

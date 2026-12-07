@@ -165,11 +165,16 @@ function regionalPaths(city,x,y){
   }
   return layers;
 }
-const FRONT_RIGHT=[2,4,4,2], FRONT_LEFT=[4,2,2,4];
-function vehicleCorners(train,index){
-  // Direction follows the leading end, not the physical locomotive.
-  // Keep the body orientation and all seats stable when reversing.
-  return index===0?(train.reversed?FRONT_LEFT:FRONT_RIGHT):2;
+const reversalMs=320;
+export function vehiclePresentation(train,index,previous=Boolean(train.reversed),fraction=1){
+  const reversed=Boolean(train.reversed);
+  const oldIndex=previous===reversed?index:train.cars-index;
+  const t=clamp(fraction,0,1),ease=t*t*(3-2*t);
+  const old=vehicleBody(oldIndex),next=vehicleBody(index);
+  const left=(oldIndex===0&&previous?1-ease:0)+(index===0&&reversed?ease:0);
+  const right=(oldIndex===0&&!previous?1-ease:0)+(index===0&&!reversed?ease:0);
+  return {length:mix(old.length,next.length,ease),height:mix(old.height,next.height,ease),
+    corners:left||right?[2+2*left,2+2*right,2+2*right,2+2*left]:2,left,right};
 }
 const paintedTracks=new WeakMap();
 function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
@@ -449,7 +454,19 @@ export class MapView {
     ctx.beginPath();ctx.moveTo(-5,0);ctx.lineTo(5,0);ctx.moveTo(1,-4);ctx.lineTo(5,0);ctx.lineTo(1,4);ctx.stroke();
     ctx.restore();
   }
-  trainShadows(t,poses,size){
+  trainPresentation(train,now){
+    const transitions=this.trainTransitions??=new WeakMap();
+    const reversed=Boolean(train.reversed);
+    let change=transitions.get(train);
+    if(!change||change.reversed!==reversed){
+      change={reversed,previous:change?.reversed??reversed,start:now};
+      transitions.set(train,change);
+    }
+    const progress=this.settings.motion||change.previous===reversed?1:clamp((now-change.start)/reversalMs,0,1);
+    if(progress<1)this.trainAnimationUntil=Math.max(this.trainAnimationUntil??0,change.start+reversalMs);
+    return Array.from({length:train.cars+1},(_,i)=>vehiclePresentation(train,i,change.previous,progress));
+  }
+  trainShadows(t,poses,size,presentation){
     const ctx=this.ctx;
     ctx.save();
     // Light comes from the top left. The shadow offset stays in map space
@@ -459,9 +476,9 @@ export class MapView {
       ctx.fillStyle='rgba(15,24,27,'+alpha+')';
       ctx.beginPath();
       for(const [i,p] of poses.entries()){
-        const {length,height}=vehicleBody(i);
+        const {length,height,corners}=presentation?.[i]??vehiclePresentation(t,i);
         ctx.save();ctx.translate(p.x+dx*size,p.y+dy*size);ctx.rotate(physicalVehicleAngle(t,p.angle));ctx.scale(size,size);
-        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,vehicleCorners(t,i));
+        ctx.roundRect(-length/2-padding,-height/2-padding,length+2*padding,height+2*padding,corners);
         ctx.restore();
       }
       ctx.fill();
@@ -484,12 +501,12 @@ export class MapView {
     this.landTexture=this.ctx.createPattern(tile,'repeat');
     return this.landTexture;
   }
-  formation(n,t,poses,palette,land,z,dt,onboard){
+  formation(n,t,poses,palette,land,z,dt,onboard,presentation){
     const ctx=this.ctx,bodyScale=vehicleScale(z);
     const stroke=palette[t.line],foreground=lineInk(stroke);
     for(let i=t.cars;i>=0;i--){
       const p=poses[i];
-      const physical=physicalVehicleIndex(t,i),{length,height}=vehicleBody(i);
+      const physical=physicalVehicleIndex(t,i),{length,height,corners,left,right}=presentation?.[i]??vehiclePresentation(t,i);
       const coach=n.coachAt(t,i),angle=physicalVehicleAngle(t,p.angle);
       const c=Math.cos(angle),s=Math.sin(angle),{x,y}=p;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(bodyScale,bodyScale);
@@ -500,8 +517,14 @@ export class MapView {
       shading.addColorStop(.47,stroke);
       shading.addColorStop(1,blend(stroke,'#172227',.18));
       ctx.fillStyle=this.settings.access?stroke:shading;ctx.strokeStyle=land;ctx.lineWidth=1.25;
-      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,vehicleCorners(t,i));ctx.fill();ctx.stroke();
-      if(i===0){ctx.fillStyle=foreground;const mark=length/2-4.3;ctx.fillRect(t.reversed?-mark-1.45:mark,-3.8,1.45,7.6);}
+      ctx.beginPath();ctx.roundRect(-length/2,-height/2,length,height,corners);ctx.fill();ctx.stroke();
+      const opacity=ctx.globalAlpha;
+      ctx.fillStyle=foreground;
+      for(const [side,strength] of [[-1,left],[1,right]])if(strength>0){
+        const mark=length/2-3.575;
+        ctx.globalAlpha=opacity*strength;
+        ctx.fillRect(side*mark-.725,-3.8*strength,1.45,7.6*strength);
+      }
       ctx.restore();
       const from=physical===0?0:n.city.seats+(physical-1)*n.city.carSeats;
       const limit=physical===0?n.city.seats:n.city.carSeats,cols=Math.ceil(limit/2);
@@ -839,15 +862,16 @@ export class MapView {
     }
     const onboard=[];
     const stockSize=vehicleScale(z);
+    this.trainAnimationUntil=0;
     const liveTrains=n.s.trains.map(t=>{
       const path=n.trainPath(t);
       if(!path)return null;
       const d=mix(t.prev,t.distance,alpha),reverses=n.reversesNext(t),next=n.pathAfter(t);
-      return {t,poses:visualFormation(t,path,d,reverses,next,z)};
+      return {t,poses:visualFormation(t,path,d,reverses,next,z),presentation:this.trainPresentation(t,now)};
     }).filter(Boolean).sort((a,b)=>a.t.id-b.t.id);
-    if(!this.settings.access&&z>.23)for(const {t,poses} of liveTrains)this.trainShadows(t,poses,stockSize);
-    for(const {t,poses} of liveTrains){
-      this.formation(n,t,poses,palette,land,z,renderDt,onboard);
+    if(!this.settings.access&&z>.23)for(const {t,poses,presentation} of liveTrains)this.trainShadows(t,poses,stockSize,presentation);
+    for(const {t,poses,presentation} of liveTrains){
+      this.formation(n,t,poses,palette,land,z,renderDt,onboard,presentation);
       if(t.pending&&!t.pending.storage)this.ghostFormation(n,t.pending,t.cars,palette[t.pending.line],stockSize,.32);
     }
     this.seatPositions=new Map(onboard.map(p=>[p.id,p]));
