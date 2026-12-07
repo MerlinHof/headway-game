@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {Network,DAY,STEP} from '../../src/network.mjs';
 import {CITY_DAY,cityHour} from '../../src/daylight.mjs';
-import {DEMAND_TUNING,ridershipAt,ridershipAtHour,stationMarket} from '../../src/commute.mjs';
+import {DEMAND_TUNING,ridershipAt,ridershipAtHour,stationMarket,neighborhoodDensity} from '../../src/commute.mjs';
 
 const near=(a,b,tolerance=1e-8)=>Math.abs(a-b)<=tolerance;
 assert(near(cityHour(0),8)&&near(cityHour(CITY_DAY),8),'clock and commute cycle agree');
@@ -45,7 +45,8 @@ const initial=resumed.s.stations[0].demand;
 const twin=new Network(0,'Creative',17,JSON.parse(JSON.stringify(original.s)));
 assert.equal(initial,original.s.stations[0].demand);
 resumed.tick(STEP);twin.tick(STEP);
-const markets=resumed.s.stations.map(p=>stationMarket(p,Math.floor(resumed.s.time),resumed.city.spread));
+const density=neighborhoodDensity(resumed.s.stations);
+const markets=resumed.s.stations.map((p,i)=>stationMarket(p,Math.floor(resumed.s.time),resumed.city.spread,resumed.dayLength,density[i]));
 const expected=STEP*DEMAND_TUNING*ridershipAt(resumed.s.time)*resumed.city.demand*3*markets[0].origin/
   markets.reduce((sum,p)=>sum+p.origin,0)/resumed.s.stations[0].activity;
 assert(near(initial-resumed.s.stations[0].demand,expected),'saved countdown advances at the new local rate');

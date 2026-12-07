@@ -37,7 +37,7 @@ Headway has **ten hand-designed cities**, from Bracken Ferry’s tidal estuary t
 
 **Map redesign:** Previous active cities are cleared on first load because their tracks and stations belonged to different geography. Settings and profile records are kept.
 
-Demand grows with the number of stations rather than with the age of the run. New stops build up gradually. Short trips are more common, and the commuting flow leans toward downtown in the morning and back out in the evening. Morning and evening bring a rush; nights are quieter. Those patterns follow the city clock regardless of your choice of Day, Night, or system appearance. **1×, 2×, and 4×** speed up the whole simulation together, not just the trains.
+Demand grows with the number of stations rather than the age of the run. Dense neighborhoods generate more riders, and new stops build up gradually. Circle destinations are generally the most common, followed by triangles and squares. Landmark shapes are rare and spawn only once each in new cities. Short trips are more common, and the commuting flow leans toward downtown in the morning and back out in the evening. Morning and evening bring a rush; nights are quieter. Those patterns follow the city clock regardless of your choice of Day, Night, or system appearance. **1×, 2×, and 4×** speed up the whole simulation together, not just the trains.
 Auto-placed stations slightly favor roomier spots, but close pairs still happen. Standard-mode balance is checked against the most crowded station, not an average across the map. You receive exactly one locomotive at the end of each service day, never for station growth. New games use 154-second days at 1× (10% longer). Demand per station falls as service areas overlap; sustained overload at any one station still ends the run. To replay the Standard-mode calibration, run `node game/dev/calibrate-survival.mjs 0 1 7` (city index, demand multiplier, days).
 
 On a phone, use **Settings → Game audio → Test sound** if you don’t hear music or effects. Check your media volume and Silent mode.
@@ -83,7 +83,7 @@ The map shows completed and failed journeys and the success rate. Journeys in pr
 | **Edit a route** | Pull track to insert a stop; pull a nearby segment sideways to bypass a stop. Follow your draft back over a stop to undo it. Option-click or right-click a stop to remove it from the route. |
 | **Cross or go around** | Headway automatically follows a viable dry route. A bridge uses a permit only when the planner cannot find a dry connection. |
 | **Move trains or carriages** | Drag to the receiving route or train. Drop onto the highlighted infrastructure dock to return equipment. |
-| **Pan and zoom** | Scroll or pinch to zoom. Middle-drag, Shift-drag, or use two fingers to pan. Press <kbd>0</kbd> to reset the view. |
+| **Pan and zoom** | Scroll or pinch to zoom. Drag empty map space with a mouse or one finger to pan, or use two fingers on touch. The zoom-out limit grows with your city. Press <kbd>0</kbd> to fit the city. |
 | **Fullscreen** | Use the top-right button on the main menu or the display control in Settings, where supported by your browser. |
 | **Control time** | Use the on-screen buttons, <kbd>Space</kbd> to pause, or <kbd>1</kbd>, <kbd>2</kbd>, <kbd>4</kbd> to change speed. <kbd>Esc</kbd> opens the pause menu. |
 | **Read the statistics** | Click total journeys to see average waits, intermediate stops, and time stopped along completed trips. |

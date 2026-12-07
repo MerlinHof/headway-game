@@ -287,36 +287,63 @@ function ridershipAt(time,dayLength){
 const DEMAND_TUNING=1.24;
 function networkDemand(stops){
   const population=Math.max(3,stops)/3;
-  return population**.68;
+  // A modest size-dependent lift, capped before it can outgrow the fleet.
+  // This is total demand; a station's share depends on its local market.
+  return population**.68*(1+.34*(1-Math.exp(-Math.max(0,stops-3)/26)));
 }
 
 function employment(p,spread){
   const radius=Math.hypot(p.x/1.17,p.y/(.83*spread));
   return Math.exp(-radius/270);
 }
-function stationMarket(p,time,spread,dayLength){
+// Smooth neighborhood density is calculated only when the city adds a stop.
+function neighborhoodDensity(stations){
+  return stations.map(p=>{
+    let density=0;
+    for(const q of stations){
+      if(p===q)continue;
+      const d=Math.hypot(p.x-q.x,p.y-q.y);
+      if(d<320)density+=(1-d/320)**2;
+    }
+    return 1-Math.exp(-density*.64);
+  });
+}
+function stationMarket(p,time,spread,dayLength,density=0){
   const center=employment(p,spread);
   const h=cityHour(time,dayLength);
   const wave=(peak,width)=>Math.exp(-((h-peak)**2)/(2*width**2));
   const commute=wave(8,1.8)-wave(17.6,2.1);
-  // Downtown generates all-day trips; morning departures skew residential,
-  // then reverse for the evening commute. Activity is fixed per neighborhood.
+  // Downtown generates all-day trips; morning departures lean residential,
+  // then reverse for the evening commute. New stops still ramp up gradually.
   const young=p.born===0?1:.22+.78*smooth(Math.max(0,Math.min(1,(time-p.born)/45)));
-  return {origin:p.activity*(.85+.30*center-.36*commute*(center-.32))*young,
-    attraction:(.88+.48*center+.72*commute*(center-.32))*(.55+.45*young)};
+  const activity=p.activity??1,local=1+.38*density;
+  return {origin:activity*local*(.58+.88*center-.50*commute*(center-.34))*young,
+    attraction:(.78+.65*center+.73*commute*(center-.32))*(.55+.45*young)};
 }
 
 function tripDestination(origin,stations,markets){
   return stations.flatMap((p,i)=>{
     if(p.shape===origin.shape)return [];
     const radius=Math.hypot(p.x-origin.x,p.y-origin.y);
-    // Local trips are more common, but every distinct destination shape
-    // remains possible. Aggregate by sampling a station and using its shape.
-    const distanceWeight=.075+.925*Math.exp(-radius/250);
-    return [[p.shape,markets[i].attraction*distanceWeight]];
+    // Each established common stop contributes to its shape's odds. Sparse
+    // landmarks draw trips from the whole city, but fewer per station.
+    const distanceWeight=p.shape>=3?.15+.24*Math.exp(-radius/360):.17+.83*Math.exp(-radius/250);
+    const commonPreference=p.shape===0?1.65:p.shape===1?1.13:1;
+    return [[p.shape,markets[i].attraction*distanceWeight*commonPreference]];
   });
 }
-return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination};
+
+function naturalStationShape(roll,pick,stations){
+  if(stations.length>=6&&(roll>.78||stations.length>=24)){
+    const count=Math.min(5,1+Math.floor((stations.length-6)/2));
+    const landmarks=Array.from({length:count},(_,i)=>i+3)
+      .filter(shape=>!stations.some(p=>p.shape===shape));
+    if(landmarks.length)return landmarks[Math.floor(pick()*landmarks.length)];
+  }
+  const ordinary=stations.length<6?roll:roll>.78?(roll-.78)/.22:roll/.78;
+  return ordinary<.48?0:ordinary<.78?1:2;
+}
+return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape};
 })();
 
 // network.mjs
@@ -324,13 +351,13 @@ __headwayModules["network.mjs"] = (() => {
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
-const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination} = __headwayModules["commute.mjs"];
+const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape} = __headwayModules["commute.mjs"];
 const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=192;
-const RULES_VERSION=18;
+const RULES_VERSION=19;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -1284,7 +1311,7 @@ class Network {
     return base*(this.dayLength/140)*(1+growth*(.28+growth*.045));
   }
   spawn(){
-    const s=this.s,count=s.stations.length,rare=count>5;
+    const s=this.s,count=s.stations.length;
     if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
@@ -1323,7 +1350,7 @@ class Network {
         const tightness=clamp((1.14-relativeGap)/.14,0,1);
         if(tightness>0&&this.rand()<mix(.55,.35,room)*tightness)continue;
       }
-      const roll=this.rand(),shape=rare&&roll>.78?3+Math.floor(this.rand()*Math.min(5,1+Math.floor((s.stations.length-6)/2))):roll<.48?0:roll<.74?1:2;
+      const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations);
       this.addStation(origin.x,origin.y,shape,s.time,site);
       this.events.push({type:'station',station:s.stations.length-1,shape});
       break;
@@ -2209,7 +2236,10 @@ class Network {
     // into the next interval. Refresh the market once per simulation second.
     if(!this.demandMarket||Math.floor(s.time)!==this.demandMarket.second||
       s.stations.length!==this.demandMarket.stops.length){
-      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread,this.dayLength));
+      if(this.densityStops!==s.stations||this.density?.length!==s.stations.length){
+        this.densityStops=s.stations;this.density=neighborhoodDensity(s.stations);
+      }
+      const stops=s.stations.map((p,i)=>stationMarket(p,Math.floor(s.time),this.city.spread,this.dayLength,this.density[i]));
       this.demandMarket={stops,second:Math.floor(s.time),weight:stops.reduce((sum,p)=>sum+p.origin,0)};
     }
     const market=this.demandMarket;
@@ -2662,12 +2692,26 @@ function cameraZoomMin(width,height){
   // Numerical/readability floor, not a crop to the authored map boundaries.
   return Math.max(.06,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
 }
+// Reserve a little space around the symbols and fit to the limiting axis.
+// The zoom-out stop always leaves 50% more room than fit, at every aspect ratio.
+function cityCameraFit(points,width,height,top=0,bottom=0){
+  let left=Infinity,right=-Infinity,north=Infinity,south=-Infinity;
+  for(const p of points){
+    left=Math.min(left,p.x);right=Math.max(right,p.x);
+    north=Math.min(north,p.y);south=Math.max(south,p.y);
+  }
+  if(!points.length)left=right=north=south=0;
+  const usable=Math.max(1,height-top-bottom-12);
+  const x=(left+right)/2,y=(north+south)/2;
+  const z=Math.min(1.55,Math.max(1,width-24)/Math.max(382,right-left+124),Math.max(1,usable-16)/Math.max(220,south-north+74));
+  return {x,y,z,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
+}
 function withinChart(p,city,padding=0){
   const b=chartBounds(city);
   return p.x>=b.left+padding&&p.x<=b.right-padding&&p.y>=b.top+padding&&p.y<=b.bottom-padding;
 }
-function constrainCamera(cam,width,height,_anchor,bounds){
-  const z=Math.max(cameraZoomMin(width,height),cam.z);
+function constrainCamera(cam,width,height,_anchor,bounds,minimum=cameraZoomMin(width,height)){
+  const z=Math.max(minimum,cam.z);
   return {x:Math.max(bounds.left,Math.min(bounds.right,cam.x)),
     y:Math.max(bounds.top,Math.min(bounds.bottom,cam.y)),z};
 }
@@ -2717,14 +2761,14 @@ function displayWater(city){
   }));
   waterDisplayCache.set(city.water,polys);return polys;
 }
-return {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT};
+return {chartBounds, cameraZoomMin, cityCameraFit, constrainCamera, displayWater, detailedWater, WATER_EXTENT};
 })();
 
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
 const {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance, maxRailWidth} = __headwayModules["network.mjs"];
-const {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
+const {chartBounds, cameraZoomMin, cityCameraFit, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
 const polygon=(sides,rotation=-Math.PI/2)=>Array.from({length:sides},(_,i)=>{
@@ -2953,7 +2997,7 @@ class MapView {
     return {x:(p.x-this.cam.x)*this.cam.z+this.w*this.anchor[0],y:(p.y-this.cam.y)*this.cam.z+this.h*this.anchor[1]};
   }
   constrain(cam=this.cam){
-    return constrainCamera(cam,this.w,this.h,this.anchor,this.bounds);
+    return constrainCamera(cam,this.w,this.h,this.anchor,this.bounds,this.minZoom);
   }
   pan(dx,dy){
     this.cam=this.constrain({...this.cam,x:this.cam.x-dx/this.cam.z,y:this.cam.y-dy/this.cam.z});
@@ -2961,7 +3005,7 @@ class MapView {
   }
   zoomAt(x,y,factor){
     const pinned=this.world(x,y);
-    const min=cameraZoomMin(this.w,this.h),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
+    const min=this.minZoom??cameraZoomMin(this.w,this.h),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
     this.cam=this.constrain({x:pinned.x-(x-this.w*this.anchor[0])/z,y:pinned.y-(y-this.h*this.anchor[1])/z,z});
     this.manual=true;this.wasManual=true;
   }
@@ -2975,20 +3019,25 @@ class MapView {
     const dock=kind==='game'&&document.getElementById('bottom');
     const top=hud?.getBoundingClientRect?.().height??0,bottom=dock?.getBoundingClientRect?.().height??0;
     const usable=Math.max(this.h*.51,this.h-top-bottom-12);
-    this.anchor=wide?[.71,.51]:kind==='home'?[.54,.66]:[.5,kind==='game'&&top>0?(top+usable/2)/this.h:.48];
+    const fit=kind==='game'?cityCameraFit(points,this.w,this.h,top,bottom):null;
+    this.minZoom=fit?.minimum;
+    this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.54,.66]:[.5,.48]);
     if(kind==='game'&&(this.manual||drag)&&!instant){
       this.cam=this.constrain();
       return;
     }
     const maxW=Math.max(410,Math.max(...xs)-Math.min(...xs)+162);
     const maxH=Math.max(235,Math.max(...ys)-Math.min(...ys)+90);
-    const z=clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
-    const mapping=[n,kind,this.w,this.h,points.length];
+    const z=fit?.z??clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),
+      cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
+    const mapping=[n,kind,this.w,this.h,points.length,top,bottom];
     const change=!this.mapping||mapping.some((value,i)=>value!==this.mapping[i]);
     if(change||instant||this.wasManual){
       const extents=points.map(p=>this.screen(p));
-      const outside=extents.some(p=>p.x<39||p.x>this.w-86||p.y<top+25||p.y>this.h-bottom-42);
-      if(kind!=='game'||instant||outside||!this.target||this.wasManual)this.target=this.constrain({x,y,z});
+      const outside=extents.some(p=>p.x<27||p.x>this.w-27||p.y<top+25||p.y>this.h-bottom-29);
+      const layoutChanged=change&&mapping.some((value,i)=>i!==4&&value!==this.mapping?.[i]);
+      if(kind!=='game'||instant||outside||layoutChanged||!this.target||this.wasManual)
+        this.target=this.constrain({x:fit?.x??x,y:fit?.y??y,z});
       this.mapping=mapping;this.wasManual=false;
     }
     const factor=instant||this.settings.motion?1:1-Math.exp(-dt*1.65);
@@ -3986,6 +4035,7 @@ const EN={
   confirmReplace:'Replace the current saved service?',noCross:'No crossing permits available',noSlots:'No route slots available',
   selfCross:'This line would cross itself. Try a different stop order.',
   chooseStop:'Choose a different stop',permanent:'Established track is permanent in Extreme',tryDrop:'Drop the item on a compatible target.',
+  uniqueStation:'This landmark already has a station.',
   land:'Place stations on land, away from other stops.',resetDone:'Tutorial reset.',saved:'Map exported.',fsFail:'Fullscreen is unavailable.',
   today:'Today',thisDay:'This service day',statistics:'Network performance',dailyAverage:'Deliveries per city day',
   waiting:'Waiting now',onboard:'Onboard now',weekAbandoned:'Abandoned this week',avgWaitOverall:'Average wait overall',avgWaitMeasured:'Average wait (tracked riders)',avgWaitDay:'Average wait today (arrivals)',
@@ -4027,6 +4077,7 @@ const DE={
   confirmReplace:'Den aktuellen Spielstand ersetzen?',noCross:'Keine Querungsgenehmigung verfügbar',noSlots:'Kein Linienplatz verfügbar',
   selfCross:'Diese Linie würde sich selbst kreuzen. Versuche eine andere Reihenfolge der Haltestellen.',
   chooseStop:'Wähle eine andere Station',permanent:'Bestehende Gleise sind im Extremmodus dauerhaft',tryDrop:'Wähle ein geeignetes Ziel.',
+  uniqueStation:'Dieses Wahrzeichen hat bereits eine Station.',
   land:'Setze Stationen auf Land und mit Abstand zu anderen Stationen.',resetDone:'Einführung zurückgesetzt.',saved:'Netzplan exportiert.',fsFail:'Vollbild ist nicht verfügbar.',
   today:'Heute',thisDay:'Dieser Betriebstag',statistics:'Netzleistung',dailyAverage:'Ankünfte pro Stadttag',
   waiting:'Wartende',onboard:'An Bord',weekAbandoned:'Diese Woche aufgegeben',avgWaitOverall:'Ø Wartezeit insgesamt',avgWaitMeasured:'Ø Wartezeit (erfasste Fahrgäste)',avgWaitDay:'Ø Wartezeit heute (Ankünfte)',
@@ -4681,6 +4732,7 @@ function applyStock(kind,p,g=null,hit=targetFor(kind,p,g)){
   armed=null;save();
 }
 function placeStation(p){
+  if(shapePick>=3&&game.s.stations.some(stop=>stop.shape===shapePick)){reject('uniqueStation');return;}
   if(!game.stationLocation(p)){reject('land');return;}
   game.addStation(Math.round(p.x),Math.round(p.y),shapePick);
   game.events.push({type:'station',station:game.s.stations.length-1,shape:shapePick});
@@ -4697,6 +4749,14 @@ function beginPinch(){
   const mid=pinchMeasure();
   cameraGesture={kind:'pinch',previous:mid};
 }
+function beginPan(event,empty=false){
+  event.preventDefault();
+  const touch=event.pointerType==='touch';
+  cameraGesture={kind:'pan',pointer:event.pointerId,x:event.clientX,y:event.clientY,
+    threshold:empty?(touch?8:4):0,moved:false,clearOnTap:empty};
+  if(!touch)canvas.focus({preventScroll:true});
+  canvas.setPointerCapture(event.pointerId);
+}
 canvas.addEventListener('pointerdown',event=>{
   if(screen!=='game')return;
   if(event.pointerType==='touch'){
@@ -4708,9 +4768,7 @@ canvas.addEventListener('pointerdown',event=>{
   }
   if(gesture||cameraGesture)return;
   if(event.button===1||event.button===0&&event.shiftKey){
-    event.preventDefault();
-    cameraGesture={kind:'pan',pointer:event.pointerId,x:event.clientX,y:event.clientY};
-    canvas.setPointerCapture(event.pointerId);return;
+    beginPan(event);return;
   }
   if(event.button!==0)return;
   if(event.pointerType==='mouse')sound.activate();
@@ -4739,10 +4797,7 @@ canvas.addEventListener('pointerdown',event=>{
     const route=game.route(track.line);
     attachGesture(event,{kind:'insert',id:route.id,original:route,fromId:track.from,toId:track.to,
       at:null,anchor:track.point,ids:route.ids.slice(),loop:route.loop,touch},canvas);
-  }else{
-    selected=null;selectedTrain=null;
-    if(!touch)canvas.focus({preventScroll:true});
-  }
+  }else beginPan(event,true);
 });
 canvas.addEventListener('contextmenu',event=>{
   if(screen!=='game')return;
@@ -4766,8 +4821,10 @@ function dragMove(event){
     return;
   }
   if(cameraGesture?.kind==='pan'&&event.pointerId===cameraGesture.pointer){
-    view.pan(event.clientX-cameraGesture.x,event.clientY-cameraGesture.y);
-    cameraGesture.x=event.clientX;cameraGesture.y=event.clientY;
+    const pan=cameraGesture,dx=event.clientX-pan.x,dy=event.clientY-pan.y;
+    if((!dx&&!dy)||(!pan.moved&&Math.hypot(dx,dy)<=pan.threshold))return;
+    view.pan(dx,dy);
+    pan.moved=true;pan.x=event.clientX;pan.y=event.clientY;
     return;
   }
   const g=gesture;
@@ -4836,9 +4893,14 @@ function dragEnd(event){
   touches.delete(event.pointerId);
   if(cameraGesture?.kind==='pinch'){
     if(!touches.size)cameraGesture=null;
+    else if(touches.size>=2)cameraGesture.previous=pinchMeasure();
     return;
   }
   if(cameraGesture?.pointer===event.pointerId){
+    if(event.type==='pointerup'){
+      dragMove(event);
+      if(!cameraGesture.moved&&cameraGesture.clearOnTap){selected=null;selectedTrain=null;}
+    }
     cameraGesture=null;return;
   }
   const g=gesture;
@@ -4880,7 +4942,7 @@ window.addEventListener('pointermove',dragMove);
 window.addEventListener('pointerup',dragEnd);
 window.addEventListener('pointercancel',dragEnd);
 window.addEventListener('lostpointercapture',event=>{
-  if(gesture?.pointer===event.pointerId)cancelDrag();
+  if(gesture?.pointer===event.pointerId||cameraGesture?.pointer===event.pointerId)cancelDrag();
 });
 window.addEventListener('resize',()=>cancelDrag());
 window.addEventListener('blur',()=>{simulationClock.reset(performance.now());cancelDrag();});

@@ -9,12 +9,26 @@ export function cameraZoomMin(width,height){
   // Numerical/readability floor, not a crop to the authored map boundaries.
   return Math.max(.06,width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
 }
+// Reserve a little space around the symbols and fit to the limiting axis.
+// The zoom-out stop always leaves 50% more room than fit, at every aspect ratio.
+export function cityCameraFit(points,width,height,top=0,bottom=0){
+  let left=Infinity,right=-Infinity,north=Infinity,south=-Infinity;
+  for(const p of points){
+    left=Math.min(left,p.x);right=Math.max(right,p.x);
+    north=Math.min(north,p.y);south=Math.max(south,p.y);
+  }
+  if(!points.length)left=right=north=south=0;
+  const usable=Math.max(1,height-top-bottom-12);
+  const x=(left+right)/2,y=(north+south)/2;
+  const z=Math.min(1.55,Math.max(1,width-24)/Math.max(382,right-left+124),Math.max(1,usable-16)/Math.max(220,south-north+74));
+  return {x,y,z,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
+}
 export function withinChart(p,city,padding=0){
   const b=chartBounds(city);
   return p.x>=b.left+padding&&p.x<=b.right-padding&&p.y>=b.top+padding&&p.y<=b.bottom-padding;
 }
-export function constrainCamera(cam,width,height,_anchor,bounds){
-  const z=Math.max(cameraZoomMin(width,height),cam.z);
+export function constrainCamera(cam,width,height,_anchor,bounds,minimum=cameraZoomMin(width,height)){
+  const z=Math.max(minimum,cam.z);
   return {x:Math.max(bounds.left,Math.min(bounds.right,cam.x)),
     y:Math.max(bounds.top,Math.min(bounds.bottom,cam.y)),z};
 }

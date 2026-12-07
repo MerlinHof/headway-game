@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {MapView} from '../../src/map.mjs';
 import {CITIES,wet} from '../../src/network.mjs';
-import {cameraZoomMin,chartBounds,constrainCamera,withinChart,displayWater,detailedWater} from '../../src/camera.mjs';
+import {cameraZoomMin,cityCameraFit,chartBounds,constrainCamera,withinChart,displayWater,detailedWater} from '../../src/camera.mjs';
 
 const near=(a,b)=>Math.abs(a-b)<1e-8;
 for(const city of CITIES){
@@ -47,3 +47,27 @@ view.zoomAt(303,205,1.3);
 const pinned=view.world(303,205);
 assert(near(old.x,pinned.x)&&near(old.y,pinned.y));
 console.log('PASS large-city fit, continuous river and coastal water, unchanged playable banks and cursor-centered zoom.');
+
+const small=[{x:-90,y:-30},{x:0,y:55},{x:105,y:5}];
+const large=[...small,{x:-1210,y:650},{x:1450,y:-840}];
+for(const [w,h,top,bottom] of [[1440,900,60,90],[390,844,78,132],[320,1200,95,160],[800,390,63,100]]){
+  const fit=cityCameraFit(small,w,h,top,bottom);
+  const expanded=cityCameraFit(large,w,h,top,bottom);
+  assert(expanded.minimum<fit.minimum,'larger city permits more zoom-out');
+  for(const [stations,pose] of [[small,fit],[large,expanded]]){
+    assert(near(pose.z/pose.minimum,1.5),'fit and zoom-out cap scale together');
+    const chart=Object.assign(Object.create(MapView.prototype),{
+      w,h,bounds:chartBounds(CITIES[0]),anchor:pose.anchor,minZoom:pose.minimum,cam:pose
+    });
+    for(const station of stations){
+      const p=chart.screen(station);
+      assert(p.x>10&&p.x<w-10&&p.y>top+8&&p.y<h-bottom-8,'fit shows every station outside the controls');
+    }
+    chart.zoomAt(w/2,h*pose.anchor[1],.01);
+    assert(near(chart.cam.z,pose.minimum));
+    const at=chart.screen(stations[0]);
+    chart.pan(36,24);
+    const moved=chart.screen(stations[0]);
+    assert(near(moved.x-at.x,36)&&near(moved.y-at.y,24),'pan follows the pointer in screen space');
+  }
+}

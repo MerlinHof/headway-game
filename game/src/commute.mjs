@@ -34,32 +34,59 @@ export function ridershipAt(time,dayLength){
 export const DEMAND_TUNING=1.24;
 export function networkDemand(stops){
   const population=Math.max(3,stops)/3;
-  return population**.68;
+  // A modest size-dependent lift, capped before it can outgrow the fleet.
+  // This is total demand; a station's share depends on its local market.
+  return population**.68*(1+.34*(1-Math.exp(-Math.max(0,stops-3)/26)));
 }
 
 function employment(p,spread){
   const radius=Math.hypot(p.x/1.17,p.y/(.83*spread));
   return Math.exp(-radius/270);
 }
-export function stationMarket(p,time,spread,dayLength){
+// Smooth neighborhood density is calculated only when the city adds a stop.
+export function neighborhoodDensity(stations){
+  return stations.map(p=>{
+    let density=0;
+    for(const q of stations){
+      if(p===q)continue;
+      const d=Math.hypot(p.x-q.x,p.y-q.y);
+      if(d<320)density+=(1-d/320)**2;
+    }
+    return 1-Math.exp(-density*.64);
+  });
+}
+export function stationMarket(p,time,spread,dayLength,density=0){
   const center=employment(p,spread);
   const h=cityHour(time,dayLength);
   const wave=(peak,width)=>Math.exp(-((h-peak)**2)/(2*width**2));
   const commute=wave(8,1.8)-wave(17.6,2.1);
-  // Downtown generates all-day trips; morning departures skew residential,
-  // then reverse for the evening commute. Activity is fixed per neighborhood.
+  // Downtown generates all-day trips; morning departures lean residential,
+  // then reverse for the evening commute. New stops still ramp up gradually.
   const young=p.born===0?1:.22+.78*smooth(Math.max(0,Math.min(1,(time-p.born)/45)));
-  return {origin:p.activity*(.85+.30*center-.36*commute*(center-.32))*young,
-    attraction:(.88+.48*center+.72*commute*(center-.32))*(.55+.45*young)};
+  const activity=p.activity??1,local=1+.38*density;
+  return {origin:activity*local*(.58+.88*center-.50*commute*(center-.34))*young,
+    attraction:(.78+.65*center+.73*commute*(center-.32))*(.55+.45*young)};
 }
 
 export function tripDestination(origin,stations,markets){
   return stations.flatMap((p,i)=>{
     if(p.shape===origin.shape)return [];
     const radius=Math.hypot(p.x-origin.x,p.y-origin.y);
-    // Local trips are more common, but every distinct destination shape
-    // remains possible. Aggregate by sampling a station and using its shape.
-    const distanceWeight=.075+.925*Math.exp(-radius/250);
-    return [[p.shape,markets[i].attraction*distanceWeight]];
+    // Each established common stop contributes to its shape's odds. Sparse
+    // landmarks draw trips from the whole city, but fewer per station.
+    const distanceWeight=p.shape>=3?.15+.24*Math.exp(-radius/360):.17+.83*Math.exp(-radius/250);
+    const commonPreference=p.shape===0?1.65:p.shape===1?1.13:1;
+    return [[p.shape,markets[i].attraction*distanceWeight*commonPreference]];
   });
+}
+
+export function naturalStationShape(roll,pick,stations){
+  if(stations.length>=6&&(roll>.78||stations.length>=24)){
+    const count=Math.min(5,1+Math.floor((stations.length-6)/2));
+    const landmarks=Array.from({length:count},(_,i)=>i+3)
+      .filter(shape=>!stations.some(p=>p.shape===shape));
+    if(landmarks.length)return landmarks[Math.floor(pick()*landmarks.length)];
+  }
+  const ordinary=stations.length<6?roll:roll>.78?(roll-.78)/.22:roll/.78;
+  return ordinary<.48?0:ordinary<.78?1:2;
 }

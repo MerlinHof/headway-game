@@ -1,14 +1,14 @@
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
 import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
-import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination} from './commute.mjs';
+import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination,neighborhoodDensity,naturalStationShape} from './commute.mjs';
 import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','gem'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=192;
-export const RULES_VERSION=18;
+export const RULES_VERSION=19;
 export const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -962,7 +962,7 @@ export class Network {
     return base*(this.dayLength/140)*(1+growth*(.28+growth*.045));
   }
   spawn(){
-    const s=this.s,count=s.stations.length,rare=count>5;
+    const s=this.s,count=s.stations.length;
     if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
@@ -1001,7 +1001,7 @@ export class Network {
         const tightness=clamp((1.14-relativeGap)/.14,0,1);
         if(tightness>0&&this.rand()<mix(.55,.35,room)*tightness)continue;
       }
-      const roll=this.rand(),shape=rare&&roll>.78?3+Math.floor(this.rand()*Math.min(5,1+Math.floor((s.stations.length-6)/2))):roll<.48?0:roll<.74?1:2;
+      const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations);
       this.addStation(origin.x,origin.y,shape,s.time,site);
       this.events.push({type:'station',station:s.stations.length-1,shape});
       break;
@@ -1887,7 +1887,10 @@ export class Network {
     // into the next interval. Refresh the market once per simulation second.
     if(!this.demandMarket||Math.floor(s.time)!==this.demandMarket.second||
       s.stations.length!==this.demandMarket.stops.length){
-      const stops=s.stations.map(p=>stationMarket(p,Math.floor(s.time),this.city.spread,this.dayLength));
+      if(this.densityStops!==s.stations||this.density?.length!==s.stations.length){
+        this.densityStops=s.stations;this.density=neighborhoodDensity(s.stations);
+      }
+      const stops=s.stations.map((p,i)=>stationMarket(p,Math.floor(s.time),this.city.spread,this.dayLength,this.density[i]));
       this.demandMarket={stops,second:Math.floor(s.time),weight:stops.reduce((sum,p)=>sum+p.origin,0)};
     }
     const market=this.demandMarket;

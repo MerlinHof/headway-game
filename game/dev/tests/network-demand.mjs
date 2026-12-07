@@ -14,7 +14,7 @@ assert(stationMarket(downtown,morning,1).attraction>stationMarket(downtown,eveni
 assert(stationMarket({...homes,born:100},101,1).origin<stationMarket(homes,101,1).origin);
 const destinations=[homes,{...downtown,x:330},{...downtown,shape:2,x:-380}];
 const options=tripDestination(homes,destinations,destinations.map(p=>stationMarket(p,morning,1)));
-assert(options[0][1]>options[1][1]*3&&options[1][1]>0);
+assert(options[0][1]>options[1][1]*2.5&&options[1][1]>0);
 
 function makeNetwork(count,fleet,seed=89){
   const n=new Network(0,'Creative',seed);

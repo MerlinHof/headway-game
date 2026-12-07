@@ -1,6 +1,6 @@
 import {atlasBackdrop,cityLandscape,cityDistricts,regionalTerrain,regionTileBounds,reliefLandforms,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance,maxRailWidth} from './network.mjs';
-import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
+import {chartBounds,cameraZoomMin,cityCameraFit,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
@@ -230,7 +230,7 @@ export class MapView {
     return {x:(p.x-this.cam.x)*this.cam.z+this.w*this.anchor[0],y:(p.y-this.cam.y)*this.cam.z+this.h*this.anchor[1]};
   }
   constrain(cam=this.cam){
-    return constrainCamera(cam,this.w,this.h,this.anchor,this.bounds);
+    return constrainCamera(cam,this.w,this.h,this.anchor,this.bounds,this.minZoom);
   }
   pan(dx,dy){
     this.cam=this.constrain({...this.cam,x:this.cam.x-dx/this.cam.z,y:this.cam.y-dy/this.cam.z});
@@ -238,7 +238,7 @@ export class MapView {
   }
   zoomAt(x,y,factor){
     const pinned=this.world(x,y);
-    const min=cameraZoomMin(this.w,this.h),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
+    const min=this.minZoom??cameraZoomMin(this.w,this.h),z=clamp(this.cam.z*factor,min,Math.max(min,4.2));
     this.cam=this.constrain({x:pinned.x-(x-this.w*this.anchor[0])/z,y:pinned.y-(y-this.h*this.anchor[1])/z,z});
     this.manual=true;this.wasManual=true;
   }
@@ -252,20 +252,25 @@ export class MapView {
     const dock=kind==='game'&&document.getElementById('bottom');
     const top=hud?.getBoundingClientRect?.().height??0,bottom=dock?.getBoundingClientRect?.().height??0;
     const usable=Math.max(this.h*.51,this.h-top-bottom-12);
-    this.anchor=wide?[.71,.51]:kind==='home'?[.54,.66]:[.5,kind==='game'&&top>0?(top+usable/2)/this.h:.48];
+    const fit=kind==='game'?cityCameraFit(points,this.w,this.h,top,bottom):null;
+    this.minZoom=fit?.minimum;
+    this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.54,.66]:[.5,.48]);
     if(kind==='game'&&(this.manual||drag)&&!instant){
       this.cam=this.constrain();
       return;
     }
     const maxW=Math.max(410,Math.max(...xs)-Math.min(...xs)+162);
     const maxH=Math.max(235,Math.max(...ys)-Math.min(...ys)+90);
-    const z=clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
-    const mapping=[n,kind,this.w,this.h,points.length];
+    const z=fit?.z??clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),
+      cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
+    const mapping=[n,kind,this.w,this.h,points.length,top,bottom];
     const change=!this.mapping||mapping.some((value,i)=>value!==this.mapping[i]);
     if(change||instant||this.wasManual){
       const extents=points.map(p=>this.screen(p));
-      const outside=extents.some(p=>p.x<39||p.x>this.w-86||p.y<top+25||p.y>this.h-bottom-42);
-      if(kind!=='game'||instant||outside||!this.target||this.wasManual)this.target=this.constrain({x,y,z});
+      const outside=extents.some(p=>p.x<27||p.x>this.w-27||p.y<top+25||p.y>this.h-bottom-29);
+      const layoutChanged=change&&mapping.some((value,i)=>i!==4&&value!==this.mapping?.[i]);
+      if(kind!=='game'||instant||outside||layoutChanged||!this.target||this.wasManual)
+        this.target=this.constrain({x:fit?.x??x,y:fit?.y??y,z});
       this.mapping=mapping;this.wasManual=false;
     }
     const factor=instant||this.settings.motion?1:1-Math.exp(-dt*1.65);
