@@ -330,7 +330,7 @@ const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=192;
-const RULES_VERSION=17;
+const RULES_VERSION=18;
 const BALANCE=Object.freeze({
   demand:1, patience:1, firstSpawn:31, seats:1, grace:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
@@ -673,6 +673,30 @@ const edges=r=>r.ids.slice(1).map((id,i)=>[r.ids[i],id]).concat(r.loop?[[r.ids.a
 const edgeKey=(a,b)=>a+':'+b;
 function heading(a,b){return Math.atan2(b.y-a.y,b.x-a.x);}
 const angleBetween=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
+function corridorDemand(city,p){
+  const radius=Math.hypot(p.x/1.17,p.y/(.83*(city.spread??1)));
+  const center=Math.exp(-radius/270);
+  return clamp((p.activity??1)*(.78+.46*center),.45,1.8);
+}
+function demandCredit(points,catchments,direct){
+  if(!catchments.length||direct<45)return 0;
+  let coverage=0;
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i],length=dist(a,b),steps=Math.max(1,Math.ceil(length/32));
+    for(let k=0;k<steps;k++){
+      const t=(k+.5)/steps,x=mix(a.x,b.x,t),y=mix(a.y,b.y,t);
+      let value=0;
+      for(const stop of catchments){
+        const d=Math.hypot(x-stop.x,y-stop.y);
+        if(d>22&&d<105)value=Math.max(value,stop.weight*Math.max(0,1-Math.abs(d-52)/53));
+      }
+      coverage+=value*length/steps;
+    }
+  }
+  // Favor comparable alignments in an active corridor, not an extra
+  // block of track. This reward never offsets a long deviation.
+  return Math.min(7,7*coverage/direct);
+}
 function turnCost(a,b){
   const turn=angleBetween(a.exit,b.entry)/(Math.PI/4);
   // A tidy arrival is a preference, not a reason to run wide for a
@@ -684,7 +708,13 @@ function turnCost(a,b){
     const gap=dist(p,q);
     if(gap>=9&&gap<=40&&Math.abs(Math.cos(p.angle-q.angle))>.965)compact=5.1;
   }
-  return turn*.95+turn*turn*.28-compact;
+  const throat=Math.min(a.exitRun,b.entryRun);
+  const stationWeight=Math.max(a.toWeight,b.fromWeight);
+  // Favor straight station approaches, but do not spend a block of
+  // extra rail just to straighten a station throat.
+  const short=Number.isFinite(throat)?Math.max(0,18-throat):0;
+  const collar=turn>.1?short*.12:0;
+  return turn*(1.1+stationWeight*.35)+turn*turn*.34+collar-compact;
 }
 function chooseRoute(candidates,loop){
   let winner;
@@ -778,7 +808,8 @@ function corridorCost(path,others,stations){
   }
   return {crossings:cost,corridor:shared*Math.min(2.2,path.length*.018)};
 }
-const laneGap=11.8;
+const laneGap=8.2;
+const maxRailWidth=laneGap-.7;
 function parallelPath(path,others){
   const omit=pair(path.from,path.to);
   const neighbors=others.filter(other=>pair(other.from,other.to)!==omit&&
@@ -805,14 +836,14 @@ function parallelPath(path,others){
     }
     return {p,sin,cos,occupied};
   });
-  if(!projections.some(q=>q.occupied.some(n=>Math.abs(n)<9.2)))return path;
+  if(!projections.some(q=>q.occupied.some(n=>Math.abs(n)<maxRailWidth)))return path;
   const orientation=path.from<path.to?1:-1;
   // Select a single lane for the shared run, so a curved or partly coincident track never swaps sides.
   const options=[1,-1,2,-2,3,-3,4,-4].map(n=>n*orientation*laneGap);
-  const active=projections.filter(q=>q.occupied.some(n=>Math.abs(n)<9.2));
-  const cost=shift=>active.reduce((sum,q)=>sum+q.occupied.filter(n=>Math.abs(n-shift)<9.2).length,0);
+  const active=projections.filter(q=>q.occupied.some(n=>Math.abs(n)<maxRailWidth));
+  const cost=shift=>active.reduce((sum,q)=>sum+q.occupied.filter(n=>Math.abs(n-shift)<maxRailWidth).length,0);
   const lane=options.reduce((best,value)=>cost(value)<cost(best)?value:best,options[0]);
-  const overlaps=marks.filter((_,i)=>projections[i].occupied.some(n=>Math.abs(n)<9.2));
+  const overlaps=marks.filter((_,i)=>projections[i].occupied.some(n=>Math.abs(n)<maxRailWidth));
   const points=marks.map((s,i)=>{
     const {p,sin,cos}=projections[i];
     const nearby=Math.min(...overlaps.map(distance=>Math.abs(distance-s)));
@@ -820,7 +851,7 @@ function parallelPath(path,others){
     const smoothed=weight*weight*(3-2*weight)*lane;
     return point(p.x-sin*smoothed,p.y+cos*smoothed);
   });
-  return {...measuredPath(points),from:path.from,to:path.to};
+  return {...measuredPath(points),from:path.from,to:path.to,approach:path.approach,departure:path.departure};
 }
 const pathBounds=path=>[
   Math.min(...path.points.map(p=>p.x)),Math.max(...path.points.map(p=>p.x)),
@@ -909,7 +940,8 @@ function buildTrack(plan,legs,loop,smooth){
     const core=pts.slice();
     if(entry)core[0]=entry.in.at(-1);
     if(exit)core[core.length-1]=exit.out[0];
-    const path={...measuredPath([...(entry?.in.slice(0,-1)??[]),...pathOf(cleanTrack(core),smooth).points,...(exit?.out.slice(1)??[])]),from,to};
+    const path={...measuredPath([...(entry?.in.slice(0,-1)??[]),...pathOf(cleanTrack(core),smooth).points,...(exit?.out.slice(1)??[])]),from,to,
+      approach:plan[i].exit,departure:plan[i].entry};
     path.bounds=pathBounds(path);
     return path;
   });
@@ -963,6 +995,10 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
   const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map();
   const classic=style==='classic',separated=!classic;
   const conflicts=new Set();
+  const memberships=new Map();
+  for(const route of routes)for(const id of route.ids)memberships.set(id,(memberships.get(id)??0)+1);
+  const stopWeight=id=>stations[id].hub||(memberships.get(id)??0)>1?1.8:.7;
+  const pressure=stations.map(p=>({...p,weight:corridorDemand(city,p)}));
   const choices=new Map(), rendered=[], alignment=new Map();
   for(const route of routes)for(const [key,water] of Object.entries(route.alignment??{})){
     alignment.set(key,water);
@@ -993,7 +1029,9 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
       const key=pair(a,b),group=groups.get(key);
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
-        const nearby=stations.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<95);
+        const direct=dist(start,end);
+        const nearby=pressure.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<140);
+        const catchments=nearby.filter(p=>project(p,start,end).gap<115);
         const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<12)?1:0),0);
         const variants=[.5,0,1].map(bend=>schematic(start,end,bend));
         if(!classic){
@@ -1087,13 +1125,13 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
           const path=pathOf(pts,style==='smooth'),spans=waterSpans(city,path);
           const used=spans.length, collision=blocking(pts);
           const submersion=spans.reduce((sum,[from,to])=>sum+to-from,0);
-          const cost=classic?used*420+Number(collision)*75+(index===0?0:1):
-            used*420+collision*75+submersion*.022+(path.length-dist(start,end))*.22+
-            trackShapeCost(pts)+Math.max(...pts.map(p=>project(p,start,end).gap))*.26+(index===0?0:.15);
+          const cost=used*420+collision*75+submersion*.022+(path.length-direct)*.29+
+            trackShapeCost(pts)+Math.max(...pts.map(p=>project(p,start,end).gap))*.24-
+            demandCredit(pts,catchments,direct)+(index===0?0:.18);
           return [{pts,cost,index,used}];
         }));
       }
-      const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*(separated?laneGap:8.5);
+      const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*laneGap;
       const old=previous?.get(route.id)?.get(key);
       let eligible=canonical.get(key).filter(o=>!shared.has(key)||o.index===shared.get(key));
       const requested=alignment.get(key);
@@ -1109,12 +1147,15 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         const sharing=classic||group.ids.length>1?{crossings:0,corridor:0}:corridorCost(path,rendered,stations);
         const stability=old!=null&&old!==option.index?3.5:0;
         const baseCost=option.cost+stability-sharing.corridor+(preferDry.has(key)?option.used*10000:0);
-        return {...option,path,baseCost,cost:baseCost+sharing.crossings,pts:directed,entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1))};
+        return {...option,path,baseCost,cost:baseCost+sharing.crossings,pts:directed,
+          entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1)),
+          entryRun:dist(directed[0],directed[1]),exitRun:dist(directed.at(-2),directed.at(-1)),
+          fromWeight:stopWeight(a),toWeight:stopWeight(b)};
       });
     });
     if(!legs.length){lines.set(route.id,paths);continue;}
     const smooth=style==='smooth';
-    let planned=classic?candidates.map(options=>options.slice().sort((a,b)=>a.cost-b.cost)[0]):chooseRoute(candidates,route.loop);
+    let planned=chooseRoute(candidates,route.loop);
     const track=uncrossTrack(planned,candidates,legs,route.loop,smooth,classic?[]:rendered,stations,city,preferDry);
     planned=track.plan;
     const usedChoices=new Map();
@@ -1147,7 +1188,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
       total+=permits;
       rendered.push(path);
       paths.set(edgeKey(a,b),path);
-      paths.set(edgeKey(b,a),{points:path.points.slice().reverse(),lengths:path.lengths.slice().reverse().map(d=>path.length-d),length:path.length,from:b,to:a});
+      paths.set(edgeKey(b,a),{points:path.points.slice().reverse(),lengths:path.lengths.slice().reverse().map(d=>path.length-d),length:path.length,from:b,to:a,approach:path.departure+Math.PI,departure:path.approach+Math.PI});
     }
     lines.set(route.id,paths);
   }
@@ -1844,6 +1885,8 @@ class Network {
       for(let leg=0;leg<route.ids.length*2&&eta<90;leg++){
         const [to,nextDir]=nextStop(route,at,dir);
         const key=onLine(route.id,at,nextDir);
+        const bendDelay=this.stationBendDelay(route,paths,at,dir);
+        eta+=bendDelay;
         add(key,eta+Math.max(0,fullness-.55-leg*.1)*7);
         eta+=paths.get(edgeKey(at,to)).length/(this.city.speed*.90)+this.city.dwell*.75;
         at=to;dir=nextDir;
@@ -1865,7 +1908,8 @@ class Network {
         (!t.retiring||this.geo.lines.get(r.id)?.has(edgeKey(t.from,t.to))));
       if(!trains.length)continue;
       const paths=this.geo.lines.get(r.id);
-      const size=edges(r).reduce((sum,[a,b])=>sum+paths.get(edgeKey(a,b)).length,0);
+      const size=edges(r).reduce((sum,[a,b])=>sum+paths.get(edgeKey(a,b)).length,0)+
+        r.ids.reduce((sum,id)=>sum+this.city.speed*this.stationBendDelay(r,paths,id,1),0);
       const wait=clamp(size/(this.city.speed*trains.length)*(r.loop?.55:.85),1.4,16);
       const schedule=this.departures(r,trains,paths);
       for(const id of r.ids)for(const dir of [-1,1]){
@@ -1875,7 +1919,8 @@ class Network {
         const directionWait=estimated===undefined?wait*1.35:mix(wait,Math.min(estimated,wait*2.15),.62);
         edge(id,node,directionWait+crowded);
         edge(node,id,this.s.stations[id].hub?.85:1.55);
-        edge(node,onLine(r.id,to,nextDir),paths.get(edgeKey(id,to)).length/(this.city.speed*.82)+this.city.dwell);
+        edge(node,onLine(r.id,to,nextDir),paths.get(edgeKey(id,to)).length/(this.city.speed*.82)+this.city.dwell+
+          this.stationBendDelay(r,paths,id,dir));
       }
     }
     this.cost=SHAPES.map((_,shape)=>{
@@ -1894,14 +1939,34 @@ class Network {
     });
   }
   ride(t,p,station){
-    const path=this.geo.lines.get(t.line)?.get(edgeKey(station.id,t.to));
+    const paths=this.geo.lines.get(t.line),path=paths?.get(edgeKey(station.id,t.to));
     if(!path)return Infinity;
     const best=this.cost[p.shape];
     const next=this.s.stations[t.to];
     const transfer=next.shape===p.shape?0:next.hub?.85:1.55;
     const tail=Math.min((best.get(t.to)??Infinity)+transfer,best.get(onLine(t.line,t.to,t.dir))??Infinity);
-    return path.length/(this.city.speed*.82)+this.city.dwell+tail;
+    return path.length/(this.city.speed*.82)+this.city.dwell+tail+
+      this.stationBendDelay(this.route(t.line),paths,station.id,t.dir);
   }
+  sharpStationBend(incoming,outgoing){
+    if(!incoming||!outgoing||(incoming.from!=null&&incoming.from===outgoing.to))return false;
+    // Read the approach before rounding and the departure after it. Older
+    // saved/retiring paths only have sampled geometry, so look past the fillet.
+    const a=incoming.approach??atDistance(incoming,incoming.length-Math.min(32,incoming.length*.36)).angle;
+    const b=outgoing.departure??atDistance(outgoing,Math.min(32,outgoing.length*.36)).angle;
+    return angleBetween(a,b)>Math.PI/2+.025;
+  }
+  stationBendDelay(route,paths,stop,dir){
+    if(!route||!paths)return 0;
+    const i=route.ids.indexOf(stop);
+    if(i<0||!route.loop&&(i===0||i===route.ids.length-1))return 0;
+    const count=route.ids.length,prev=route.ids[(i-dir+count)%count],next=route.ids[(i+dir+count)%count];
+    if(!this.sharpStationBend(paths.get(edgeKey(prev,stop)),paths.get(edgeKey(stop,next))))return 0;
+    // Braking at 130 and accelerating at 100 each lose half their transition
+    // time relative to rolling through at line speed, plus the safety hold.
+    return this.bendHold()+this.city.speed*(1/260+1/200);
+  }
+  bendHold(){return .4;}
   returnsToStation(train,rider,station){
     const next=this.nextByShape[rider.shape];
     let node=onLine(train.line,train.to,train.dir);
@@ -2071,7 +2136,7 @@ class Network {
   }
   arrive(t,path){
     const station=this.s.stations[t.to],route=this.route(t.line),previous=t.from;
-    const stopping=t.stopPlan!==false, speed=t.velocity;
+    const technical=t.stopPlan==='bend',stopping=t.stopPlan!==false,speed=t.velocity;
     if(route&&!route.ids.includes(station.id)&&this.startRecovery(t,path))return;
     t.stopPlan=null;
     t.incomingSpacing=vehiclePose(t,path,path.length,0,this.reversesNext(t)).spacing;
@@ -2089,6 +2154,16 @@ class Network {
     t.distance=future?0:path.length;t.prev=t.distance;t.velocity=stopping?0:speed;
     if(!stopping&&future){
       t.passStops=(t.passStops??0)+1;
+      return;
+    }
+    if(technical&&future){
+      // Stop without pretending to exchange passengers. Through riders do
+      // still experience the hold and count it as an intermediate stop.
+      t.dwell=this.bendHold();
+      for(const rider of t.people)if(rider.intermediate){
+        rider.intermediate.stops++;
+        rider.intermediate.seconds+=t.dwell;
+      }
       return;
     }
     this.startExchange(t,station,future,true);
@@ -2182,7 +2257,9 @@ class Network {
         }
       }else{
         const brakingDistance=t.velocity*t.velocity/260+2;
-        if(t.stopPlan==null&&remaining<=brakingDistance)t.stopPlan=this.needsStop(t);
+        if(t.stopPlan==null&&remaining<=brakingDistance){
+          t.stopPlan=this.needsStop(t)||(this.sharpStationBend(path,this.pathAfter(t))?'bend':false);
+        }
         let speed=t.stopPlan?Math.max(6,Math.sqrt(Math.max(0,remaining)*260)):this.city.speed;
         if(!t.stopPlan&&remaining<75){
           const onward=this.pathAfter(t);
@@ -2251,7 +2328,7 @@ class Network {
     this.s.reward=null;this.events.push({type:'confirm'});return true;
   }
 }
-return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance};
+return {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance, maxRailWidth};
 })();
 
 // terrain.mjs
@@ -2646,7 +2723,7 @@ return {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
 const {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
-const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
+const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance, maxRailWidth} = __headwayModules["network.mjs"];
 const {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
@@ -3361,15 +3438,15 @@ class MapView {
           const changed=preview&&(!old||old.points.length!==path.points.length||
             old.points.some((p,i)=>dist(p,path.points[i])>.01));
           ctx.globalAlpha=changed?(preview.invalid?.42:.73):options.focus!=null&&!focus?.68:1;
-          const width=trackStrokeWidth(size,focus),color=changed&&preview.invalid?warn:palette[r.id];
+          const width=Math.min(maxRailWidth,trackStrokeWidth(size,focus)),color=changed&&preview.invalid?warn:palette[r.id];
           if(underwater){
             ctx.lineCap='butt';
             ctx.setLineDash([6*size,4*size]);
             this.stroke(path,changed&&preview.invalid?warn:wetPalette[r.id],width);
             ctx.setLineDash([]);
           }else{
-            this.stroke(path,land,width+1.35*size);
-            this.stroke(path,color,width+(placement?.55*size*(1-(now-placement.start)/230):0));
+            this.stroke(path,land,Math.min(maxRailWidth+.55,width+1.35*size));
+            this.stroke(path,color,Math.min(maxRailWidth,width+(placement?.55*size*(1-(now-placement.start)/230):0)));
           }
           if(this.settings.access&&!underwater){
             ctx.setLineDash([1.5*size,(4+r.id*2)*size]);

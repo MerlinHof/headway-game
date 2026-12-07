@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {Network,geometry,atDistance,dist,edgeKey,laneGap,maxRailWidth} from '../../src/network.mjs';
+const water=[];
+const fixture=(arr)=>arr.map(([x,y,activity],id)=>({x,y,id,activity,queue:[]}));
+const plan=(stops,routes,style)=>geometry({water,spread:1},stops,routes,style);
+const route={id:0,ids:[0,1],loop:false};
+const quiet=fixture([[0,0],[360,200],[45,100,.5]]);
+const busy=fixture([[0,0],[360,200],[45,100,1.4]]);
+const q=plan(quiet,[route]),b=plan(busy,[route]);
+assert.notEqual(q.choices.get(0).get('0:1'),b.choices.get(0).get('0:1'),'alignment responds to stable demand');
+const qPath=q.lines.get(0).get('0:1'),bPath=b.lines.get(0).get('0:1');
+const near=path=>Math.min(...Array.from({length:48},(_,i)=>dist(atDistance(path,path.length*i/47),busy[2])));
+assert(near(bPath)<near(qPath),'busier catchment gets the closer feasible corridor');
+assert(bPath.length<qPath.length*1.07,'demand cannot justify a long diversion');
+assert(!b.lines.get(0).has('0:2'),'passing near a potential catchment never inserts a stop');
+const hub=fixture([[-180,0],[0,0],[170,110],[0,-110]]);
+const trunk={id:0,ids:[0,1,2],loop:false},cross={id:1,ids:[3,1],loop:false};
+const junction=plan(hub,[trunk,cross]);
+const incoming=junction.lines.get(0).get('0:1'),outgoing=junction.lines.get(0).get('1:2');
+const directionChange=Math.abs(Math.atan2(Math.sin(incoming.approach-outgoing.departure),Math.cos(incoming.approach-outgoing.departure)));
+assert(directionChange<.01,'where a short clean option exists, track runs straight through the interchange');
+for(const a of [incoming,outgoing,bPath])for(const heading of [a.departure,a.approach]){
+  const oct=heading/(Math.PI/4);
+  assert(Math.abs(oct-Math.round(oct))<1e-8,'station tangents follow the octilinear grid');
+}
+const reverse=junction.lines.get(0).get('1:0');
+assert(Math.abs(Math.cos(reverse.departure-incoming.approach)+1)<1e-8);
+const pair=plan(fixture([[0,0],[300,0]]),[route,{...route,id:1}]);
+const rails=[0,1].map(id=>atDistance(pair.lines.get(id).get('0:1'),130));
+assert(Math.abs(dist(...rails)-laneGap)<1e-8);
+assert(laneGap-maxRailWidth>0&&laneGap-6.6<2,'focused lines have at most a small gap at normal zoom');
+const game=new Network(0,'Creative',233,null,{},true);
+game.city.water=[];game.s.stations=hub;game.s.nextStation=hub.length;
+const staged=game.planEdit(0,trunk.ids,false);
+assert.equal(game.commitEdit(staged),'');
+assert.equal(game.geo.lines.get(0).get(edgeKey(0,1)),staged.geo.lines.get(0).get('0:1'));
+console.log('PASS demand-aware, bounded corridors; clean interchange tangents; compact rails; identical preview and commit.');

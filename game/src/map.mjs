@@ -1,5 +1,5 @@
 import {atlasBackdrop,cityLandscape,cityDistricts,regionalTerrain,regionTileBounds,reliefLandforms,sunlight} from './terrain.mjs';
-import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
+import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance,maxRailWidth} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
 const TAU=Math.PI*2;
@@ -715,15 +715,15 @@ export class MapView {
           const changed=preview&&(!old||old.points.length!==path.points.length||
             old.points.some((p,i)=>dist(p,path.points[i])>.01));
           ctx.globalAlpha=changed?(preview.invalid?.42:.73):options.focus!=null&&!focus?.68:1;
-          const width=trackStrokeWidth(size,focus),color=changed&&preview.invalid?warn:palette[r.id];
+          const width=Math.min(maxRailWidth,trackStrokeWidth(size,focus)),color=changed&&preview.invalid?warn:palette[r.id];
           if(underwater){
             ctx.lineCap='butt';
             ctx.setLineDash([6*size,4*size]);
             this.stroke(path,changed&&preview.invalid?warn:wetPalette[r.id],width);
             ctx.setLineDash([]);
           }else{
-            this.stroke(path,land,width+1.35*size);
-            this.stroke(path,color,width+(placement?.55*size*(1-(now-placement.start)/230):0));
+            this.stroke(path,land,Math.min(maxRailWidth+.55,width+1.35*size));
+            this.stroke(path,color,Math.min(maxRailWidth,width+(placement?.55*size*(1-(now-placement.start)/230):0)));
           }
           if(this.settings.access&&!underwater){
             ctx.setLineDash([1.5*size,(4+r.id*2)*size]);

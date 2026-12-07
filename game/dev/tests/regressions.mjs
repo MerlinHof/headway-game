@@ -52,7 +52,7 @@ const shared=geometry(land,stations,[
 ]);
 for(const leg of ['0:1','1:2']){
   const a=shared.lines.get(0).get(leg),b=shared.lines.get(1).get(leg),c=shared.lines.get(2).get(leg);
-  check([.22,.45,.65,.79].every(t=>separation(a,b,t)>9&&separation(b,c,t)>9),
+  check([.22,.45,.65,.79].every(t=>separation(a,b,t)>7.5&&separation(b,c,t)>7.5),
     'three lanes stay distinct on shared leg '+leg);
 }
 for(const style of ['smooth','angular','classic']){
@@ -65,7 +65,7 @@ const otherStops=[
   {id:0,x:-200,y:0},{id:1,x:50,y:0},{id:2,x:-60,y:4},{id:3,x:250,y:4}
 ];
 const partial=geometry(land,otherStops,[{id:0,ids:[0,1],loop:false},{id:1,ids:[2,3],loop:false}]);
-check(separation(partial.lines.get(0).get('0:1'),partial.lines.get(1).get('2:3'),.76)>9,
+check(separation(partial.lines.get(0).get('0:1'),partial.lines.get(1).get('2:3'),.76)>7.5,
   'coincident portions between different stations get separate lanes');
 function externalCrossings(a,b,shared){
   let count=0;
@@ -98,7 +98,7 @@ const fromSouth={id:0,ids:[2,0,1],loop:false},fromNorth={id:1,ids:[1,0,3],loop:f
 const fan=geometry(land,forks,[fromSouth,fromNorth]);
 const south=fan.lines.get(0).get('0:1'),north=fan.lines.get(1).get('0:1');
 check(atDistance(south,60).y>0&&atDistance(north,60).y<0&&
-  separation(south,north,.6)>9,'shared lane order follows the approach side, including reversed routes');
+  separation(south,north,.6)>7.5,'shared lane order follows the approach side, including reversed routes');
 
 const diagonal=fixture([[0,0],[105,96]]);
 const almostAligned={id:0,ids:[0,1],loop:false};

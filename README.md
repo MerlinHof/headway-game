@@ -25,7 +25,7 @@ No install, terminal, or internet connection is needed. Progress saves in the br
 
 ## How to play
 
-**Draw between stations.** Drag through stops to lay track. Extend either end, pull a track segment toward a stop to insert it, or join the ends to make a loop. A water crossing costs a permit.
+**Draw between stations.** Drag through stops to lay track. Extend either end, pull a track segment toward a stop to insert it, or join the ends to make a loop. A water crossing costs a permit. The preview and final route use the same plan. Headway favors short 45° alignments, shared corridors with tightly spaced tracks, and straight approaches through interchanges. When two routes are similarly direct, the planner favors the one nearer busier neighborhoods. It never adds a stop for you. At sharp turns through stations, trains brake to a full stop before continuing.
 
 **Read the shapes.** The symbol on each passenger tells you what kind of station they're trying to reach. They can transfer, but they won't wait forever. Give a transfer station enough trains in both directions.
 
