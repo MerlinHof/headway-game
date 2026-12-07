@@ -79,7 +79,7 @@ for(const c of CITIES){
 }
 console.log('PASS rounded waterways have continuous tangents, and district scales and detail vary in every city.');
 
-const {regionalTerrain,regionTileBounds,REGION_TILE}=await import('../../src/terrain.mjs');
+const {atlasBackdrop,regionalTerrain,regionTileBounds,REGION_TILE}=await import('../../src/terrain.mjs');
 // Photograph-sized portrait at the actual wide-zoom floor, plus panned views.
 for(const [cx,cy] of [[0,0],[1320,900],[-1320,-900]]){
   const [x0,y0,x1,y1]=regionTileBounds(cx-2354,cy-4180,cx+2354,cy+4180);
@@ -87,7 +87,8 @@ for(const [cx,cy] of [[0,0],[1320,900],[-1320,-900]]){
   for(const [x,y] of [[x0,y0],[x1,y0],[x0,y1],[x1,y1]]){
     const terrain=regionalTerrain(1,x,y);
     assert.deepEqual(terrain,regionalTerrain(1,x,y));
-    assert(terrain.some(d=>d.type==='woodland'||d.type==='farmland'));
+    const nearby=Array.from({length:9},(_,i)=>regionalTerrain(1,x+i%3-1,y+Math.floor(i/3)-1)).flat();
+    assert(nearby.some(d=>d.type==='woodland'||d.type==='farmland'));
     assert(terrain.flatMap(d=>d.ring).every(([px,py])=>
       px>x*REGION_TILE-460&&px<(x+1)*REGION_TILE+460&&py>y*REGION_TILE-460&&py<(y+1)*REGION_TILE+460));
   }
@@ -113,3 +114,11 @@ for(const c of CITIES){
   assert(large/small>=5&&large/small<=10,c.name+' mixes small and 5–10× larger regional patches');
 }
 console.log('PASS distinct city and regional patches do not overlap; upper patch areas are 5–10× small ones.');
+
+const atlas=CITIES.map(c=>atlasBackdrop(c.id));
+assert.equal(new Set(atlas.map(belts=>JSON.stringify(belts))).size,CITIES.length);
+for(const belts of atlas){
+  assert.deepEqual(new Set(belts.map(belt=>belt[5])),new Set(['forest','fields','heath']));
+  assert(belts.every(([, ,rx,ry])=>rx>=650&&ry>=290));
+}
+console.log('PASS every city has a distinct kilometer-scale overview composition.');

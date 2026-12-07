@@ -221,6 +221,27 @@ const unit=(x,y,n)=>{
   let v=Math.imul(x^0x12f3a5b7,0x27d4eb2d)^Math.imul(y,0x165667b1)^Math.imul(n,0x9e3779b9);
   v=Math.imul(v^(v>>>15),0x85ebca6b);return ((v^(v>>>13))>>>0)/4294967296;
 };
+// A distinct backdrop for each atlas sheet. These soft landforms read even
+// when individual fields and blocks become too small to see.
+const atlasBelts=[
+  [[-1060,-420,1150,480,.32,'forest'],[970,540,1210,510,.20,'fields'],[200,-770,880,380,-.25,'heath']],
+  [[780,-830,1330,420,-.63,'forest'],[-990,710,978,625,.15,'fields'],[-1080,-350,760,370,-.46,'heath']],
+  [[-920,-730,1340,480,.54,'heath'],[810,650,1040,580,-.44,'fields'],[1190,-530,975,425,.32,'forest']],
+  [[-1260,-260,1130,625,.16,'forest'],[1060,640,1110,580,-.41,'fields'],[350,-970,675,330,.18,'heath']],
+  [[-660,-650,1150,552,-.65,'heath'],[1040,670,1260,420,.15,'fields'],[-1240,670,770,350,-.25,'forest']],
+  [[-1160,-820,1390,380,.24,'forest'],[1110,-430,975,450,-.59,'heath'],[280,780,1195,477,.37,'fields']],
+  [[-940,-850,1290,430,-.31,'forest'],[990,455,1390,530,.41,'fields'],[-960,810,869,415,.15,'heath']],
+  [[1070,-800,1190,520,.52,'forest'],[-1040,460,1130,520,.22,'fields'],[960,755,815,320,-.38,'heath']],
+  [[-1330,-180,1120,626,-.79,'forest'],[790,670,1240,430,-.16,'fields'],[1140,-620,837,426,.36,'heath']],
+  [[-1280,-660,1360,485,.12,'forest'],[1030,-570,1080,655,-.48,'fields'],[-750,735,985,295,.32,'heath']]
+];
+export function atlasBackdrop(city){return atlasBelts[city];}
+const smooth=t=>t*t*(3-2*t);
+function regionalField(city,x,y,scale,salt){
+  const u=x/scale,v=y/scale,i=Math.floor(u),j=Math.floor(v),a=smooth(u-i),b=smooth(v-j);
+  const n=(dx,dy)=>unit(i+dx,j+dy,salt+city*997);
+  return (1-b)*((1-a)*n(0,0)+a*n(1,0))+b*((1-a)*n(0,1)+a*n(1,1));
+}
 export function regionTileBounds(left,top,right,bottom){
   const guard=460;
   return [left-guard,top-guard,right+guard,bottom+guard].map(n=>Math.floor(n/REGION_TILE));
@@ -230,13 +251,17 @@ export function regionalTerrain(city,tx,ty){
   // Hierarchical parcels allocate disjoint land before choosing the shapes.
   // Reserve some entire parcels for a large woodland/field; other parcels
   // are divided unevenly into separate small or medium plots.
-  const large=rnd(192)<.24;
+  const density=regionalField(city,(tx+.5)*REGION_TILE,(ty+.5)*REGION_TILE,1350,149);
+  // Broad quiet areas between developed basins are intentional.
+  if(density<.26||(density<.40&&rnd(196)<.58))return out;
+  const large=rnd(192)<.15+density*.22;
   const tileX=tx*REGION_TILE,tileY=ty*REGION_TILE;
   const splitX=.42+rnd(193)*.16,splitY=.42+rnd(194)*.16;
   const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
     [0,splitY,splitX,1],[splitX,splitY,1,1]];
   cityDistricts(city);
   const downtown=districtBounds.get(city),largeRegions=cityLandscape(city);
+  const fieldBearing=atlasBelts[city].find(([, , , , ,type])=>type==='fields')[4];
   for(const [j,[l,t,r,b]] of slots.entries()){
     const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
     if(!large&&j!==0&&rnd(i+4)<.44)continue;
@@ -244,17 +269,24 @@ export function regionalTerrain(city,tx,ty){
     const y=tileY+(t+b)*REGION_TILE/2+(rnd(i+2)-.5)*parcelH*.14;
     const radius=Math.hypot(x,y), town=!large&&radius<2100&&rnd(i+3)<Math.max(.16,.88-radius/2550);
     if(radius<250)continue;
-    const type=town?'settlement':rnd(i+5)<.44?'farmland':'woodland';
+    const cover=regionalField(city,x,y,1000,212)*.72+rnd(i+5)*.28;
+    const type=town?'settlement':cover<.47?'farmland':'woodland';
     // The usual small patch has ~78 world-unit half-width. Large parcels
     // use 180–218 units (roughly 5–8x the land area at equal aspect ratio).
     const w=large?180+rnd(i+6)*38:Math.min(78+rnd(i+6)*25,Math.min(parcelW,parcelH)*.42);
-    const h=(.46+rnd(i+7)*.30)*w, angle=rnd(i+8)*Math.PI*2;
+    const h=(.40+rnd(i+7)*.53)*w;
+    const angle=type==='farmland'?fieldBearing+(rnd(i+8)-.5)*.83:rnd(i+8)*Math.PI*2;
     const c=Math.cos(angle),s=Math.sin(angle);
     const at=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
-    const ring=Array.from({length:18},(_,k)=>{
-      const p=k*Math.PI/9,g=1+.14*Math.sin(p*3+rnd(i+9)*5)+.07*Math.cos(p*5);
-      return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
-    });
+    const ring=type==='farmland'?[
+      [-.93,-.62],[-.37,-.91],[.09,-.78],[.90,-.88],[1,-.28],[.77,-.19],
+      [.70,.70],[.08,.88],[-.40,.73],[-.90,.87]
+    ].map(([u,v],k)=>at((u+(rnd(i+93+k)-.5)*.15)*w,(v+(rnd(i+113+k)-.5)*.15)*h)):
+      Array.from({length:28},(_,k)=>{
+        const p=k*Math.PI/14,phase=rnd(i+9)*Math.PI*2;
+        const g=1+.12*Math.cos(p*2-phase)+(.10+.13*rnd(i+78))*Math.sin(p*3+phase)+.055*Math.cos(p*5-phase);
+        return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
+      });
     const bounds=boundsOf(ring);
     const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
     if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||

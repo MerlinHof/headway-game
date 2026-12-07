@@ -392,8 +392,27 @@ function colors(city,light,safe){
   const palette=palettes[Number(light)+Number(safe)*2];
   return Array.from({length:7},(_,i)=>palette[(i+city.palette)%7]);
 }
-function wet(city,x,y){
-  return city.water.some(poly=>{
+// Coastlines are immutable for a city. Cull disjoint polygons and bank
+// segments before solving intersections, especially on large saved networks.
+const bankIndex=new WeakMap();
+function banks(water){
+  let index=bankIndex.get(water);
+  if(!index){
+    index=water.map(poly=>{
+      const segments=poly.map(([x,y],i)=>{
+        const [ex,ey]=poly[(i+1)%poly.length];
+        return {x,y,px:ex-x,py:ey-y,l:Math.min(x,ex),r:Math.max(x,ex),t:Math.min(y,ey),b:Math.max(y,ey)};
+      });
+      return {poly,segments,l:Math.min(...segments.map(s=>s.l)),r:Math.max(...segments.map(s=>s.r)),
+        t:Math.min(...segments.map(s=>s.t)),b:Math.max(...segments.map(s=>s.b))};
+    });
+    bankIndex.set(water,index);
+  }
+  return index;
+}
+function insideBanks(index,x,y){
+  return index.some(({poly,l,r,t,b})=>{
+    if(x<l||x>r||y<t||y>b)return false;
     let inside=false;
     for(let i=0,j=poly.length-1;i<poly.length;j=i++){
       const [ax,ay]=poly[i],[bx,by]=poly[j];
@@ -402,24 +421,31 @@ function wet(city,x,y){
     return inside;
   });
 }
+function wet(city,x,y){return insideBanks(banks(city.water),x,y);}
 const waterCache=new WeakMap();
 function waterSpans(city,path){
-  if(waterCache.has(path))return waterCache.get(path);
-  const pts=path.points,spans=[];
+  const cached=waterCache.get(path);
+  if(cached)return cached;
+  const pts=path.points,spans=[],index=banks(city.water);
   let open=null;
   for(let n=1;n<pts.length;n++){
     const a=pts[n-1],b=pts[n],dx=b.x-a.x,dy=b.y-a.y, intervals=[0,1];
-    for(const poly of city.water)for(let i=0;i<poly.length;i++){
-      const [x,y]=poly[i],[ex,ey]=poly[(i+1)%poly.length],px=ex-x,py=ey-y,det=dx*py-dy*px;
-      if(Math.abs(det)<1e-8)continue;
-      const t=((x-a.x)*py-(y-a.y)*px)/det,u=((x-a.x)*dy-(y-a.y)*dx)/det;
-      if(t>0&&t<1&&u>=0&&u<=1)intervals.push(t);
+    const l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);
+    for(const bank of index){
+      if(r<bank.l||l>bank.r||bottom<bank.t||t>bank.b)continue;
+      for(const edge of bank.segments){
+        if(r<edge.l||l>edge.r||bottom<edge.t||t>edge.b)continue;
+        const {x,y,px,py}=edge,det=dx*py-dy*px;
+        if(Math.abs(det)<1e-8)continue;
+        const at=((x-a.x)*py-(y-a.y)*px)/det,u=((x-a.x)*dy-(y-a.y)*dx)/det;
+        if(at>0&&at<1&&u>=0&&u<=1)intervals.push(at);
+      }
     }
     intervals.sort((x,y)=>x-y);
     for(let i=1;i<intervals.length;i++){
       if(intervals[i]-intervals[i-1]<1e-8)continue;
       const [from,to]=[intervals[i-1],intervals[i]], t=(from+to)/2;
-      if(wet(city,a.x+dx*t,a.y+dy*t)){
+      if(insideBanks(index,a.x+dx*t,a.y+dy*t)){
         if(!open){
           open=[mix(path.lengths[n-1],path.lengths[n],from),0];
           spans.push(open);
@@ -1429,9 +1455,19 @@ class Network {
     }
     return best;
   }
+  planEdit(id,ids,loop=false){
+    return {id,ids:ids.slice(),loop,base:this.geo,...this.validate(id,ids,loop)};
+  }
   edit(id,ids,loop=false,alignment=null){
-    const next=this.validate(id,ids,loop,alignment);
+    return this.commitEdit({id,ids,loop,base:this.geo,...this.validate(id,ids,loop,alignment)});
+  }
+  commitEdit(next){
+    const {id,ids,base}=next;
     if(next.error)return next.error;
+    if(base!==this.geo||id>=this.s.stock.lines||this.linePending(id))return 'Choose a different stop';
+    // Moving trains can change the number of permits reserved on old track.
+    // Recheck availability without replanning or changing the visible route.
+    if(this.s.stock.cross-next.geo.total-this.permitReservation(next.geo)<0)return 'No crossing permits available';
     const old=this.route(id);
     for(const train of this.s.trains){
       if(train.line===id&&old&&ids.length>=2){
@@ -2443,6 +2479,27 @@ const unit=(x,y,n)=>{
   let v=Math.imul(x^0x12f3a5b7,0x27d4eb2d)^Math.imul(y,0x165667b1)^Math.imul(n,0x9e3779b9);
   v=Math.imul(v^(v>>>15),0x85ebca6b);return ((v^(v>>>13))>>>0)/4294967296;
 };
+// A distinct backdrop for each atlas sheet. These soft landforms read even
+// when individual fields and blocks become too small to see.
+const atlasBelts=[
+  [[-1060,-420,1150,480,.32,'forest'],[970,540,1210,510,.20,'fields'],[200,-770,880,380,-.25,'heath']],
+  [[780,-830,1330,420,-.63,'forest'],[-990,710,978,625,.15,'fields'],[-1080,-350,760,370,-.46,'heath']],
+  [[-920,-730,1340,480,.54,'heath'],[810,650,1040,580,-.44,'fields'],[1190,-530,975,425,.32,'forest']],
+  [[-1260,-260,1130,625,.16,'forest'],[1060,640,1110,580,-.41,'fields'],[350,-970,675,330,.18,'heath']],
+  [[-660,-650,1150,552,-.65,'heath'],[1040,670,1260,420,.15,'fields'],[-1240,670,770,350,-.25,'forest']],
+  [[-1160,-820,1390,380,.24,'forest'],[1110,-430,975,450,-.59,'heath'],[280,780,1195,477,.37,'fields']],
+  [[-940,-850,1290,430,-.31,'forest'],[990,455,1390,530,.41,'fields'],[-960,810,869,415,.15,'heath']],
+  [[1070,-800,1190,520,.52,'forest'],[-1040,460,1130,520,.22,'fields'],[960,755,815,320,-.38,'heath']],
+  [[-1330,-180,1120,626,-.79,'forest'],[790,670,1240,430,-.16,'fields'],[1140,-620,837,426,.36,'heath']],
+  [[-1280,-660,1360,485,.12,'forest'],[1030,-570,1080,655,-.48,'fields'],[-750,735,985,295,.32,'heath']]
+];
+function atlasBackdrop(city){return atlasBelts[city];}
+const smooth=t=>t*t*(3-2*t);
+function regionalField(city,x,y,scale,salt){
+  const u=x/scale,v=y/scale,i=Math.floor(u),j=Math.floor(v),a=smooth(u-i),b=smooth(v-j);
+  const n=(dx,dy)=>unit(i+dx,j+dy,salt+city*997);
+  return (1-b)*((1-a)*n(0,0)+a*n(1,0))+b*((1-a)*n(0,1)+a*n(1,1));
+}
 function regionTileBounds(left,top,right,bottom){
   const guard=460;
   return [left-guard,top-guard,right+guard,bottom+guard].map(n=>Math.floor(n/REGION_TILE));
@@ -2452,13 +2509,17 @@ function regionalTerrain(city,tx,ty){
   // Hierarchical parcels allocate disjoint land before choosing the shapes.
   // Reserve some entire parcels for a large woodland/field; other parcels
   // are divided unevenly into separate small or medium plots.
-  const large=rnd(192)<.24;
+  const density=regionalField(city,(tx+.5)*REGION_TILE,(ty+.5)*REGION_TILE,1350,149);
+  // Broad quiet areas between developed basins are intentional.
+  if(density<.26||(density<.40&&rnd(196)<.58))return out;
+  const large=rnd(192)<.15+density*.22;
   const tileX=tx*REGION_TILE,tileY=ty*REGION_TILE;
   const splitX=.42+rnd(193)*.16,splitY=.42+rnd(194)*.16;
   const slots=large?[[0,0,1,1]]:[[0,0,splitX,splitY],[splitX,0,1,splitY],
     [0,splitY,splitX,1],[splitX,splitY,1,1]];
   cityDistricts(city);
   const downtown=districtBounds.get(city),largeRegions=cityLandscape(city);
+  const fieldBearing=atlasBelts[city].find(([, , , , ,type])=>type==='fields')[4];
   for(const [j,[l,t,r,b]] of slots.entries()){
     const i=j*21, parcelW=(r-l)*REGION_TILE,parcelH=(b-t)*REGION_TILE;
     if(!large&&j!==0&&rnd(i+4)<.44)continue;
@@ -2466,17 +2527,24 @@ function regionalTerrain(city,tx,ty){
     const y=tileY+(t+b)*REGION_TILE/2+(rnd(i+2)-.5)*parcelH*.14;
     const radius=Math.hypot(x,y), town=!large&&radius<2100&&rnd(i+3)<Math.max(.16,.88-radius/2550);
     if(radius<250)continue;
-    const type=town?'settlement':rnd(i+5)<.44?'farmland':'woodland';
+    const cover=regionalField(city,x,y,1000,212)*.72+rnd(i+5)*.28;
+    const type=town?'settlement':cover<.47?'farmland':'woodland';
     // The usual small patch has ~78 world-unit half-width. Large parcels
     // use 180–218 units (roughly 5–8x the land area at equal aspect ratio).
     const w=large?180+rnd(i+6)*38:Math.min(78+rnd(i+6)*25,Math.min(parcelW,parcelH)*.42);
-    const h=(.46+rnd(i+7)*.30)*w, angle=rnd(i+8)*Math.PI*2;
+    const h=(.40+rnd(i+7)*.53)*w;
+    const angle=type==='farmland'?fieldBearing+(rnd(i+8)-.5)*.83:rnd(i+8)*Math.PI*2;
     const c=Math.cos(angle),s=Math.sin(angle);
     const at=(u,v)=>[x+u*c-v*s,y+u*s+v*c];
-    const ring=Array.from({length:18},(_,k)=>{
-      const p=k*Math.PI/9,g=1+.14*Math.sin(p*3+rnd(i+9)*5)+.07*Math.cos(p*5);
-      return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
-    });
+    const ring=type==='farmland'?[
+      [-.93,-.62],[-.37,-.91],[.09,-.78],[.90,-.88],[1,-.28],[.77,-.19],
+      [.70,.70],[.08,.88],[-.40,.73],[-.90,.87]
+    ].map(([u,v],k)=>at((u+(rnd(i+93+k)-.5)*.15)*w,(v+(rnd(i+113+k)-.5)*.15)*h)):
+      Array.from({length:28},(_,k)=>{
+        const p=k*Math.PI/14,phase=rnd(i+9)*Math.PI*2;
+        const g=1+.12*Math.cos(p*2-phase)+(.10+.13*rnd(i+78))*Math.sin(p*3+phase)+.055*Math.cos(p*5-phase);
+        return at(Math.cos(p)*w*g,Math.sin(p)*h*g);
+      });
     const bounds=boundsOf(ring);
     const parcel=[tileX+l*REGION_TILE,tileY+t*REGION_TILE,tileX+r*REGION_TILE,tileY+b*REGION_TILE];
     if(bounds[0]<parcel[0]+8||bounds[1]<parcel[1]+8||bounds[2]>parcel[2]-8||bounds[3]>parcel[3]-8||
@@ -2501,7 +2569,7 @@ function regionalTerrain(city,tx,ty){
   }
   return out;
 }
-return {cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight};
+return {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight};
 })();
 
 // camera.mjs
@@ -2577,7 +2645,7 @@ return {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater
 
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
-const {cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
+const {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance} = __headwayModules["network.mjs"];
 const {chartBounds, cameraZoomMin, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
 const TAU=Math.PI*2;
@@ -2865,14 +2933,14 @@ class MapView {
     }
     return hits.map(hit=>hit.p);
   }
-  endpointGeometry(n){
+  endpointGeometry(n,routes=n.s.routes,lines=n.geo.lines){
     const result=[];
     const width=vehicleScale(this.cam.z);
-    for(const route of n.s.routes){
+    for(const route of routes){
       if(route.loop)continue;
       const ends=[[route.ids[0],route.ids[1]],[route.ids.at(-1),route.ids.at(-2)]];
       for(const [stop,neighbor] of ends){
-        const path=n.geo.lines.get(route.id)?.get(edgeKey(stop,neighbor));
+        const path=lines.get(route.id)?.get(edgeKey(stop,neighbor));
         if(!path)continue;
         const p=atDistance(path,0);
         result.push({stop,line:route.id,x:p.x-Math.cos(p.angle)*22*width,y:p.y-Math.sin(p.angle)*22*width,angle:p.angle});
@@ -3133,9 +3201,22 @@ class MapView {
     if(!this.settings.access){
       // Softly tinted contour bands suggest uplands without obscuring tracks.
       ctx.save();ctx.clip(this.artworkLand,'evenodd');
-      ctx.save();ctx.clip(this.landscapeMask,'evenodd');
+      // Broad, soft belts break up the parcel pattern at atlas zoom. Keep
+      // their fill beneath all map features and fade it fully at the edges.
       const currentLandscape=landscapePaint[light?'light':'dark'];
       const previousLandscape=landscapePaint[(this.fromLight??light)?'light':'dark'];
+      const leftEdge=this.cam.x-w*this.anchor[0]/z,topEdge=this.cam.y-h*this.anchor[1]/z;
+      for(const [x,y,rx,ry,angle,type] of atlasBackdrop(n.city.id)){
+        if(x+rx<leftEdge||x-rx>leftEdge+w/z||y+rx<topEdge||y-rx>topEdge+h/z)continue;
+        const color=blend(previousLandscape[type],currentLandscape[type],tint);
+        ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(rx,ry);
+        const wash=ctx.createRadialGradient(0,0,0,0,0,1);
+        wash.addColorStop(0,color);wash.addColorStop(.38,color);
+        wash.addColorStop(1,color+'00');
+        ctx.globalAlpha=type==='forest'?.17:.125;ctx.fillStyle=wash;ctx.fillRect(-1,-1,2,2);
+        ctx.restore();
+      }
+      ctx.save();ctx.clip(this.landscapeMask,'evenodd');
       for(const {type,area,lines,details} of this.landscape){
         const color=blend(previousLandscape[type],currentLandscape[type],tint);
         ctx.fillStyle=color;ctx.globalAlpha=type==='urban'?.12:type==='forest'?.20:.155;ctx.fill(area);
@@ -3174,7 +3255,7 @@ class MapView {
       const old=regionalPaint[(this.fromLight??light)?'light':'dark'];
       for(let i=0;i<regionColors.length;i++){
         const color=blend(old[i],regionColors[i],tint);
-        ctx.globalAlpha=[.105,.075,.105][i];ctx.fillStyle=color;ctx.fill(this.regionFrame.region[i]);
+        ctx.globalAlpha=[.105,.075,.105][i]*(.45+.55*clamp((z-.12)/.40,0,1));ctx.fillStyle=color;ctx.fill(this.regionFrame.region[i]);
         if(hasDetail){
           ctx.globalAlpha=clamp((z-.25)/.45,0,1)*.14;ctx.strokeStyle=color;ctx.lineWidth=1.6;
           if(i===1)ctx.stroke(this.regionFrame.texture[i]);else ctx.fill(this.regionFrame.texture[i]);
@@ -3265,10 +3346,8 @@ class MapView {
       ctx.globalAlpha=.39*opacity;this.stroke(path,palette[state.line],5.7*size);
     }
     ctx.globalAlpha=1;
-    const preview=options.preview, active=n.geo.lines, routes=n.s.routes;
+    const preview=options.preview,lines=preview?.lines??n.geo.lines,routes=preview?.routes??n.s.routes;
     this.placements=this.placements.filter(e=>now-e.start<230);
-    const proposal=preview?.routes.find(r=>r.id===preview.line);
-    const proposedPaths=proposal&&preview.lines.get(proposal.id);
     const drawRoutes=underwater=>{
       ctx.save();
       ctx.clip(underwater?this.waterPath:this.landPath,underwater?'nonzero':'evenodd');
@@ -3276,18 +3355,21 @@ class MapView {
         const focus=options.focus===r.id||options.track?.line===r.id||preview?.line===r.id;
         const placement=this.placements.find(e=>e.line===r.id);
         for(const [a,b] of edges(r)){
-          const path=active.get(r.id)?.get(edgeKey(a,b));
-          if(!path || (proposal?.id===r.id&&proposedPaths.get(edgeKey(a,b))!==path))continue;
-          ctx.globalAlpha=options.focus!=null&&!focus?.68:1;
-          const width=trackStrokeWidth(size,focus);
+          const key=edgeKey(a,b),path=lines.get(r.id)?.get(key);
+          if(!path)continue;
+          const old=preview&&n.geo.lines.get(r.id)?.get(key);
+          const changed=preview&&(!old||old.points.length!==path.points.length||
+            old.points.some((p,i)=>dist(p,path.points[i])>.01));
+          ctx.globalAlpha=changed?(preview.invalid?.42:.73):options.focus!=null&&!focus?.68:1;
+          const width=trackStrokeWidth(size,focus),color=changed&&preview.invalid?warn:palette[r.id];
           if(underwater){
             ctx.lineCap='butt';
             ctx.setLineDash([6*size,4*size]);
-            this.stroke(path,wetPalette[r.id],width);
+            this.stroke(path,changed&&preview.invalid?warn:wetPalette[r.id],width);
             ctx.setLineDash([]);
           }else{
             this.stroke(path,land,width+1.35*size);
-            this.stroke(path,palette[r.id],width+(placement?.55*size*(1-(now-placement.start)/230):0));
+            this.stroke(path,color,width+(placement?.55*size*(1-(now-placement.start)/230):0));
           }
           if(this.settings.access&&!underwater){
             ctx.setLineDash([1.5*size,(4+r.id*2)*size]);
@@ -3299,15 +3381,7 @@ class MapView {
       ctx.restore();
     };
     drawRoutes(false);drawRoutes(true);
-    if(proposal){
-        ctx.globalAlpha=preview.invalid?.42:.73;
-        for(const [a,b] of edges(proposal)){
-          const path=preview.lines.get(proposal.id)?.get(edgeKey(a,b));
-          if(path&&path!==active.get(proposal.id)?.get(edgeKey(a,b)))this.stroke(path,preview.invalid?warn:palette[proposal.id],6*size);
-        }
-        ctx.setLineDash([]);ctx.globalAlpha=1;
-    }
-    if(!options.noQueues)for(const e of this.endpointGeometry(n)){
+    if(!options.noQueues)for(const e of this.endpointGeometry(n,routes,lines)){
       ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle);
       // Each end reads as a rounded T, joined to the track behind its stop.
       ctx.strokeStyle=land;ctx.lineWidth=5.2*size;
@@ -3938,7 +4012,21 @@ function departureDrag(anchor,stop,point,zoom,touch){
   const sideways=Math.abs(dx*Math.sin(anchor.angle)-dy*Math.cos(anchor.angle))*zoom;
   return sideways>=threshold&&Math.hypot(point.x-stop.x,point.y-stop.y)*zoom>=threshold;
 }
-return {departureDrag, routePress};
+
+// Resolve once per distinct snapped edit, never for individual pointer samples.
+// Release reuses the same immutable geometry; a newly snapped release can plan
+// synchronously if no animation frame has painted it yet.
+function draftPlan(game,gesture){
+  const draft=gesture.unhook??(gesture.changed?gesture:null);
+  if(!draft)return null;
+  const key=gesture.id+'/'+Number(draft.loop)+'/'+draft.ids.join('/');
+  const cached=gesture.planned;
+  if(cached?.game===game&&cached.base===game.geo&&cached.key===key)return cached.plan;
+  const plan=game.planEdit(gesture.id,draft.ids,draft.loop);
+  gesture.planned={game,base:game.geo,key,plan};
+  return plan;
+}
+return {departureDrag, routePress, draftPlan};
 })();
 
 // save.mjs
@@ -3972,7 +4060,7 @@ const {journeyOutcomes} = __headwayModules["service.mjs"];
 const {Sound} = __headwayModules["sound.mjs"];
 const {snapTrack, snapCoach, inInventory} = __headwayModules["drop.mjs"];
 const {EN, DE, icon, cityGerman} = __headwayModules["ui.mjs"];
-const {departureDrag, routePress} = __headwayModules["route-drag.mjs"];
+const {departureDrag, routePress, draftPlan} = __headwayModules["route-drag.mjs"];
 const {freshCitySeed} = __headwayModules["opening.mjs"];
 const {SAVE_KEY, SAVE_FORMAT, readSave} = __headwayModules["save.mjs"];
 const $=id=>document.getElementById(id);
@@ -4359,8 +4447,8 @@ function afterEdit(id,before){
   }else if(selected===id)selected=null;
   save();
 }
-function edit(id,ids,loop,extend=false){
-  const previous=game.geo.total,error=game.edit(id,ids,loop);
+function edit(id,ids,loop,extend=false,plan=null){
+  const previous=game.geo.total,error=plan?game.commitEdit(plan):game.edit(id,ids,loop);
   if(error){reject(error);return false;}
   if(extend)uiSound('extend');
   afterEdit(id,previous);return true;
@@ -4385,18 +4473,8 @@ function stationGesture(p,line=null){
   const terminal=r=>!r.loop&&(r.ids[0]===p.id||r.ids.at(-1)===p.id);
   const route=line!==null?n.route(line):explicitNew?null:n.s.routes.find(r=>r.id===selected&&terminal(r))??n.s.routes.find(terminal);
   const g={kind:'route',id:route?.id??(explicitNew?selected:n.freeLine()),from:p,at:p,ids:route?.ids.slice()??[p.id],
-    loop:false,original:route,side:route?.ids[0]===p.id?'start':'end',changed:false,preview:null,invalid:null,seen:p.id};
+    loop:false,original:route,side:route?.ids[0]===p.id?'start':'end',changed:false,invalid:null,seen:p.id};
   return g;
-}
-// Only the changed route is drawn while dragging. Full-network routing and
-// permit validation run exactly once, when the player commits the edit.
-function draftPreview(g,ids,loop,removing=null){
-  const route={id:g.id,ids,loop},known=game.geo.lines.get(g.id),paths=new Map();
-  for(const [a,b] of edges(route)){
-    const key=edgeKey(a,b);
-    paths.set(key,known?.get(key)??previewLink(game.s.stations[a],game.s.stations[b]));
-  }
-  return {line:g.id,routes:[route],lines:new Map([[g.id,paths]]),removing};
 }
 function updateDraft(g,p){
   if(!p||g.seen===p.id||g.at?.id===p.id)return;
@@ -4440,7 +4518,6 @@ function updateDraft(g,p){
     }
   }
   g.invalid=null;
-  g.preview=draftPreview(g,ids,loop,g.original?.ids.find(id=>!ids.includes(id)));
   if(rewind>=0)prior.length=rewind;
   else prior.push({ids:g.ids,loop:g.loop,retract:g.retract,at:g.at});
   g.ids=ids;g.loop=loop;g.at=p;g.retract=retract;
@@ -4466,7 +4543,7 @@ function pullOffStop(g,p){
   if(!nearest||!departureDrag(nearest.anchor??g.anchor,nearest.stop,p,view.cam.z,g.touch))return null;
   if(g.unhook?.id===nearest.id)return g.unhook;
   const ids=g.original.ids.filter(id=>id!==nearest.id),loop=g.original.loop&&ids.length>=3;
-  return {id:nearest.id,ids,loop,preview:draftPreview(g,ids,loop,nearest.id)};
+  return {id:nearest.id,ids,loop};
 }
 function attachGesture(event,g,capture){
   gesture={...g,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,capture,samples:[]};
@@ -4673,8 +4750,7 @@ function dragMove(event){
       }
       g.hover=near.id;updateDraft(g,near);
     }else if(g.invalid){
-      g.invalid=null;g.remaining=null;
-      if(!g.changed)g.preview=null;
+      g.invalid=null;
     }
     if(g.kind==='insert')g.unhook=pullOffStop(g,p);
   }
@@ -4714,11 +4790,11 @@ function dragEnd(event){
     selectedTrain=g.train.id;selected=g.train.line;
   }else if(g.unhook){
     const {ids,loop}=g.unhook;
-    edit(g.id,ids,loop,true);
+    edit(g.id,ids,loop,true,draftPlan(game,g));
   }else if(g.invalid){
     reject(g.invalid);
   }else if(g.changed){
-    edit(g.id,g.ids,g.loop,!!g.original);
+    edit(g.id,g.ids,g.loop,!!g.original,draftPlan(game,g));
   }else if(g.kind==='insert'||g.original){
     selected=g.id;
   }
@@ -4745,17 +4821,22 @@ function stockTip(kind){
 function mapOptions(){
   const g=gesture;
   let hoverStation=keyboardStop,track=null,ghost=null,preview=null,resourceTarget=null;
-  if(g&&(g.kind==='insert'||g.kind==='route')&&g.moved){
-    preview=g.preview??null;hoverStation=preview?.removing??g.hover??keyboardStop;
-    const target=g.hover!=null?game.s.stations[g.hover]:dragPoint&&{x:dragPoint.x,y:dragPoint.y-(g.touch?9/view.cam.z:0)};
-    if(g.unhook){
-      preview=g.unhook.preview;
-      hoverStation=g.unhook.id;
-    }else if(target&&g.kind==='insert'&&!preview&&(g.hover==null||g.invalid)){
-      const a=g.at??game.s.stations[g.fromId],b=game.s.stations[g.toId];
-      ghost=previewLink(a,target,b);
-    }else if(target&&g.kind==='route'&&g.at&&!g.loop&&(g.hover==null||g.invalid||!preview)){
-      ghost=previewLink(g.at,target);
+  let invalid=g?.invalid;
+  if(g&&(g.kind==='insert'||g.kind==='route')&&(g.moved||g.keyboard)){
+    const plan=draftPlan(game,g);
+    g.remaining=plan?.remaining;
+    invalid??=plan?.error;
+    if(plan?.geo)preview={line:g.id,routes:plan.routes,lines:plan.geo.lines,invalid};
+    hoverStation=g.unhook?.id??g.hover??keyboardStop;
+    if(preview)preview.removing=g.unhook?.id??g.original?.ids.find(id=>!plan.ids.includes(id));
+    // The free end is just a cursor guide. Once snapped, draw only the actual plan.
+    if(g.hover==null&&!g.unhook&&dragPoint){
+      const target={x:dragPoint.x,y:dragPoint.y-(g.touch?9/view.cam.z:0)};
+      if(g.kind==='insert'&&!g.changed){
+        ghost=previewLink(g.at??game.s.stations[g.fromId],target,game.s.stations[g.toId]);
+      }else if(g.kind==='route'&&g.at&&!g.loop){
+        ghost=previewLink(g.at,target);
+      }
     }
   }
   if(g&&dragPoint&&g.moved&&['stock','train','coach'].includes(g.kind)){
@@ -4769,7 +4850,7 @@ function mapOptions(){
       selectedTrain,trainGhost:g.kind==='train'?g.train:null,
       dragAngle:g.samples.length>1?Math.atan2(g.samples.at(-1).y-g.samples[0].y,g.samples.at(-1).x-g.samples[0].x):0};
   }
-  return {focus:hoverLine??selected,hoverStation,track,ghost,ghostLine:g?.id,preview,invalid:g?.invalid,selectedTrain,
+  return {focus:hoverLine??selected,hoverStation,track,ghost,ghostLine:g?.id,preview,invalid,selectedTrain,
     suggested:armed==='loco'&&selected!==null?game.serviceGap(selected):null};
 }
 function pauseMenu(){
@@ -4934,7 +5015,7 @@ document.addEventListener('keydown',event=>{
     if(armed)applyStock(armed,p);
     else if(gesture?.keyboard){
       const g=gesture;gesture=null;
-      if(g.invalid)reject(g.invalid);else if(g.changed)edit(g.id,g.ids,g.loop,!!g.original);
+      if(g.invalid)reject(g.invalid);else if(g.changed)edit(g.id,g.ids,g.loop,!!g.original,draftPlan(game,g));
     }else{
       const g=stationGesture(p);
       if(g.id==null)reject('noSlots');else gesture={...g,keyboard:true,hover:p.id};
@@ -4990,7 +5071,7 @@ function loop(now){
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||view.retiredPaint?.size>0||
       now-view.themeStart<230||screen==='failure';
     const stamp=[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
-      selected,hoverLine,selectedTrain,keyboardStop,armed,n.geo,settings.access,settings.motion,game?.s.paused,
+      selected,hoverLine,selectedTrain,keyboardStop,armed,gesture,n.geo,settings.access,settings.motion,game?.s.paused,
       n.s.trains.map(t=>t.id+':'+t.distance+':'+t.cars+':'+t.dir+':'+t.pending?.line+':'+t.carMove?.coach).join(',')];
     if(activeDraw||!view.drawStamp||stamp.some((value,i)=>value!==view.drawStamp[i])){
       view.draw(n,playing||attract?alpha:1,screen==='game'?mapOptions():{noQueues:n===demo});

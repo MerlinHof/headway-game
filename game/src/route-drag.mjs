@@ -25,3 +25,17 @@ export function departureDrag(anchor,stop,point,zoom,touch){
   const sideways=Math.abs(dx*Math.sin(anchor.angle)-dy*Math.cos(anchor.angle))*zoom;
   return sideways>=threshold&&Math.hypot(point.x-stop.x,point.y-stop.y)*zoom>=threshold;
 }
+
+// Resolve once per distinct snapped edit, never for individual pointer samples.
+// Release reuses the same immutable geometry; a newly snapped release can plan
+// synchronously if no animation frame has painted it yet.
+export function draftPlan(game,gesture){
+  const draft=gesture.unhook??(gesture.changed?gesture:null);
+  if(!draft)return null;
+  const key=gesture.id+'/'+Number(draft.loop)+'/'+draft.ids.join('/');
+  const cached=gesture.planned;
+  if(cached?.game===game&&cached.base===game.geo&&cached.key===key)return cached.plan;
+  const plan=game.planEdit(gesture.id,draft.ids,draft.loop);
+  gesture.planned={game,base:game.geo,key,plan};
+  return plan;
+}

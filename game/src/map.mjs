@@ -1,4 +1,4 @@
-import {cityLandscape,cityDistricts,regionalTerrain,regionTileBounds,reliefLandforms,sunlight} from './terrain.mjs';
+import {atlasBackdrop,cityLandscape,cityDistricts,regionalTerrain,regionTileBounds,reliefLandforms,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance} from './network.mjs';
 import {chartBounds,cameraZoomMin,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
 
@@ -287,14 +287,14 @@ export class MapView {
     }
     return hits.map(hit=>hit.p);
   }
-  endpointGeometry(n){
+  endpointGeometry(n,routes=n.s.routes,lines=n.geo.lines){
     const result=[];
     const width=vehicleScale(this.cam.z);
-    for(const route of n.s.routes){
+    for(const route of routes){
       if(route.loop)continue;
       const ends=[[route.ids[0],route.ids[1]],[route.ids.at(-1),route.ids.at(-2)]];
       for(const [stop,neighbor] of ends){
-        const path=n.geo.lines.get(route.id)?.get(edgeKey(stop,neighbor));
+        const path=lines.get(route.id)?.get(edgeKey(stop,neighbor));
         if(!path)continue;
         const p=atDistance(path,0);
         result.push({stop,line:route.id,x:p.x-Math.cos(p.angle)*22*width,y:p.y-Math.sin(p.angle)*22*width,angle:p.angle});
@@ -555,9 +555,22 @@ export class MapView {
     if(!this.settings.access){
       // Softly tinted contour bands suggest uplands without obscuring tracks.
       ctx.save();ctx.clip(this.artworkLand,'evenodd');
-      ctx.save();ctx.clip(this.landscapeMask,'evenodd');
+      // Broad, soft belts break up the parcel pattern at atlas zoom. Keep
+      // their fill beneath all map features and fade it fully at the edges.
       const currentLandscape=landscapePaint[light?'light':'dark'];
       const previousLandscape=landscapePaint[(this.fromLight??light)?'light':'dark'];
+      const leftEdge=this.cam.x-w*this.anchor[0]/z,topEdge=this.cam.y-h*this.anchor[1]/z;
+      for(const [x,y,rx,ry,angle,type] of atlasBackdrop(n.city.id)){
+        if(x+rx<leftEdge||x-rx>leftEdge+w/z||y+rx<topEdge||y-rx>topEdge+h/z)continue;
+        const color=blend(previousLandscape[type],currentLandscape[type],tint);
+        ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(rx,ry);
+        const wash=ctx.createRadialGradient(0,0,0,0,0,1);
+        wash.addColorStop(0,color);wash.addColorStop(.38,color);
+        wash.addColorStop(1,color+'00');
+        ctx.globalAlpha=type==='forest'?.17:.125;ctx.fillStyle=wash;ctx.fillRect(-1,-1,2,2);
+        ctx.restore();
+      }
+      ctx.save();ctx.clip(this.landscapeMask,'evenodd');
       for(const {type,area,lines,details} of this.landscape){
         const color=blend(previousLandscape[type],currentLandscape[type],tint);
         ctx.fillStyle=color;ctx.globalAlpha=type==='urban'?.12:type==='forest'?.20:.155;ctx.fill(area);
@@ -596,7 +609,7 @@ export class MapView {
       const old=regionalPaint[(this.fromLight??light)?'light':'dark'];
       for(let i=0;i<regionColors.length;i++){
         const color=blend(old[i],regionColors[i],tint);
-        ctx.globalAlpha=[.105,.075,.105][i];ctx.fillStyle=color;ctx.fill(this.regionFrame.region[i]);
+        ctx.globalAlpha=[.105,.075,.105][i]*(.45+.55*clamp((z-.12)/.40,0,1));ctx.fillStyle=color;ctx.fill(this.regionFrame.region[i]);
         if(hasDetail){
           ctx.globalAlpha=clamp((z-.25)/.45,0,1)*.14;ctx.strokeStyle=color;ctx.lineWidth=1.6;
           if(i===1)ctx.stroke(this.regionFrame.texture[i]);else ctx.fill(this.regionFrame.texture[i]);
@@ -687,10 +700,8 @@ export class MapView {
       ctx.globalAlpha=.39*opacity;this.stroke(path,palette[state.line],5.7*size);
     }
     ctx.globalAlpha=1;
-    const preview=options.preview, active=n.geo.lines, routes=n.s.routes;
+    const preview=options.preview,lines=preview?.lines??n.geo.lines,routes=preview?.routes??n.s.routes;
     this.placements=this.placements.filter(e=>now-e.start<230);
-    const proposal=preview?.routes.find(r=>r.id===preview.line);
-    const proposedPaths=proposal&&preview.lines.get(proposal.id);
     const drawRoutes=underwater=>{
       ctx.save();
       ctx.clip(underwater?this.waterPath:this.landPath,underwater?'nonzero':'evenodd');
@@ -698,18 +709,21 @@ export class MapView {
         const focus=options.focus===r.id||options.track?.line===r.id||preview?.line===r.id;
         const placement=this.placements.find(e=>e.line===r.id);
         for(const [a,b] of edges(r)){
-          const path=active.get(r.id)?.get(edgeKey(a,b));
-          if(!path || (proposal?.id===r.id&&proposedPaths.get(edgeKey(a,b))!==path))continue;
-          ctx.globalAlpha=options.focus!=null&&!focus?.68:1;
-          const width=trackStrokeWidth(size,focus);
+          const key=edgeKey(a,b),path=lines.get(r.id)?.get(key);
+          if(!path)continue;
+          const old=preview&&n.geo.lines.get(r.id)?.get(key);
+          const changed=preview&&(!old||old.points.length!==path.points.length||
+            old.points.some((p,i)=>dist(p,path.points[i])>.01));
+          ctx.globalAlpha=changed?(preview.invalid?.42:.73):options.focus!=null&&!focus?.68:1;
+          const width=trackStrokeWidth(size,focus),color=changed&&preview.invalid?warn:palette[r.id];
           if(underwater){
             ctx.lineCap='butt';
             ctx.setLineDash([6*size,4*size]);
-            this.stroke(path,wetPalette[r.id],width);
+            this.stroke(path,changed&&preview.invalid?warn:wetPalette[r.id],width);
             ctx.setLineDash([]);
           }else{
             this.stroke(path,land,width+1.35*size);
-            this.stroke(path,palette[r.id],width+(placement?.55*size*(1-(now-placement.start)/230):0));
+            this.stroke(path,color,width+(placement?.55*size*(1-(now-placement.start)/230):0));
           }
           if(this.settings.access&&!underwater){
             ctx.setLineDash([1.5*size,(4+r.id*2)*size]);
@@ -721,15 +735,7 @@ export class MapView {
       ctx.restore();
     };
     drawRoutes(false);drawRoutes(true);
-    if(proposal){
-        ctx.globalAlpha=preview.invalid?.42:.73;
-        for(const [a,b] of edges(proposal)){
-          const path=preview.lines.get(proposal.id)?.get(edgeKey(a,b));
-          if(path&&path!==active.get(proposal.id)?.get(edgeKey(a,b)))this.stroke(path,preview.invalid?warn:palette[proposal.id],6*size);
-        }
-        ctx.setLineDash([]);ctx.globalAlpha=1;
-    }
-    if(!options.noQueues)for(const e of this.endpointGeometry(n)){
+    if(!options.noQueues)for(const e of this.endpointGeometry(n,routes,lines)){
       ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle);
       // Each end reads as a rounded T, joined to the track behind its stop.
       ctx.strokeStyle=land;ctx.lineWidth=5.2*size;

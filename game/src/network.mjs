@@ -70,8 +70,27 @@ export function colors(city,light,safe){
   const palette=palettes[Number(light)+Number(safe)*2];
   return Array.from({length:7},(_,i)=>palette[(i+city.palette)%7]);
 }
-export function wet(city,x,y){
-  return city.water.some(poly=>{
+// Coastlines are immutable for a city. Cull disjoint polygons and bank
+// segments before solving intersections, especially on large saved networks.
+const bankIndex=new WeakMap();
+function banks(water){
+  let index=bankIndex.get(water);
+  if(!index){
+    index=water.map(poly=>{
+      const segments=poly.map(([x,y],i)=>{
+        const [ex,ey]=poly[(i+1)%poly.length];
+        return {x,y,px:ex-x,py:ey-y,l:Math.min(x,ex),r:Math.max(x,ex),t:Math.min(y,ey),b:Math.max(y,ey)};
+      });
+      return {poly,segments,l:Math.min(...segments.map(s=>s.l)),r:Math.max(...segments.map(s=>s.r)),
+        t:Math.min(...segments.map(s=>s.t)),b:Math.max(...segments.map(s=>s.b))};
+    });
+    bankIndex.set(water,index);
+  }
+  return index;
+}
+function insideBanks(index,x,y){
+  return index.some(({poly,l,r,t,b})=>{
+    if(x<l||x>r||y<t||y>b)return false;
     let inside=false;
     for(let i=0,j=poly.length-1;i<poly.length;j=i++){
       const [ax,ay]=poly[i],[bx,by]=poly[j];
@@ -80,24 +99,31 @@ export function wet(city,x,y){
     return inside;
   });
 }
+export function wet(city,x,y){return insideBanks(banks(city.water),x,y);}
 const waterCache=new WeakMap();
 function waterSpans(city,path){
-  if(waterCache.has(path))return waterCache.get(path);
-  const pts=path.points,spans=[];
+  const cached=waterCache.get(path);
+  if(cached)return cached;
+  const pts=path.points,spans=[],index=banks(city.water);
   let open=null;
   for(let n=1;n<pts.length;n++){
     const a=pts[n-1],b=pts[n],dx=b.x-a.x,dy=b.y-a.y, intervals=[0,1];
-    for(const poly of city.water)for(let i=0;i<poly.length;i++){
-      const [x,y]=poly[i],[ex,ey]=poly[(i+1)%poly.length],px=ex-x,py=ey-y,det=dx*py-dy*px;
-      if(Math.abs(det)<1e-8)continue;
-      const t=((x-a.x)*py-(y-a.y)*px)/det,u=((x-a.x)*dy-(y-a.y)*dx)/det;
-      if(t>0&&t<1&&u>=0&&u<=1)intervals.push(t);
+    const l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);
+    for(const bank of index){
+      if(r<bank.l||l>bank.r||bottom<bank.t||t>bank.b)continue;
+      for(const edge of bank.segments){
+        if(r<edge.l||l>edge.r||bottom<edge.t||t>edge.b)continue;
+        const {x,y,px,py}=edge,det=dx*py-dy*px;
+        if(Math.abs(det)<1e-8)continue;
+        const at=((x-a.x)*py-(y-a.y)*px)/det,u=((x-a.x)*dy-(y-a.y)*dx)/det;
+        if(at>0&&at<1&&u>=0&&u<=1)intervals.push(at);
+      }
     }
     intervals.sort((x,y)=>x-y);
     for(let i=1;i<intervals.length;i++){
       if(intervals[i]-intervals[i-1]<1e-8)continue;
       const [from,to]=[intervals[i-1],intervals[i]], t=(from+to)/2;
-      if(wet(city,a.x+dx*t,a.y+dy*t)){
+      if(insideBanks(index,a.x+dx*t,a.y+dy*t)){
         if(!open){
           open=[mix(path.lengths[n-1],path.lengths[n],from),0];
           spans.push(open);
@@ -1107,9 +1133,19 @@ export class Network {
     }
     return best;
   }
+  planEdit(id,ids,loop=false){
+    return {id,ids:ids.slice(),loop,base:this.geo,...this.validate(id,ids,loop)};
+  }
   edit(id,ids,loop=false,alignment=null){
-    const next=this.validate(id,ids,loop,alignment);
+    return this.commitEdit({id,ids,loop,base:this.geo,...this.validate(id,ids,loop,alignment)});
+  }
+  commitEdit(next){
+    const {id,ids,base}=next;
     if(next.error)return next.error;
+    if(base!==this.geo||id>=this.s.stock.lines||this.linePending(id))return 'Choose a different stop';
+    // Moving trains can change the number of permits reserved on old track.
+    // Recheck availability without replanning or changing the visible route.
+    if(this.s.stock.cross-next.geo.total-this.permitReservation(next.geo)<0)return 'No crossing permits available';
     const old=this.route(id);
     for(const train of this.s.trains){
       if(train.line===id&&old&&ids.length>=2){
