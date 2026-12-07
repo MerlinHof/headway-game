@@ -1,6 +1,7 @@
 import {atlasBackdrop,cityLandscape,cityDistricts,regionalTerrain,regionTileBounds,reliefLandforms,sunlight} from './terrain.mjs';
 import {atDistance,clamp,colors,dist,edgeKey,edges,mix,pathOf,project,schematic,visualFormation,physicalVehicleAngle,physicalVehicleIndex,vehicleBody,vehicleBodyScale,visualCouplerDistance,maxRailWidth} from './network.mjs';
 import {chartBounds,cameraZoomMin,cityCameraFit,constrainCamera,displayWater,detailedWater,WATER_EXTENT} from './camera.mjs';
+import {connectedRoutes} from './route-topology.mjs';
 
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
@@ -158,8 +159,8 @@ function regionalPaths(city,x,y){
   }
   return layers;
 }
-function polyline(ctx,points){
-  ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
+const paintedTracks=new WeakMap();
+function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
   for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);
 }
 // Equal width made the square's long perimeter and corners dominate.
@@ -245,22 +246,28 @@ export class MapView {
   frame(n,dt,drag=false,kind='game',instant=false){
     this.resize();
     this.bounds=chartBounds(n.city);
-    const points=n.s.stations,xs=points.map(p=>p.x),ys=points.map(p=>p.y);
-    const x=(Math.min(...xs)+Math.max(...xs)+32)/2,y=(Math.min(...ys)+Math.max(...ys)+12)/2;
+    const points=n.s.stations;
     const wide=kind==='home'&&this.w>680;
     const hud=kind==='game'&&document.getElementById('hud');
     const dock=kind==='game'&&document.getElementById('bottom');
     const top=hud?.getBoundingClientRect?.().height??0,bottom=dock?.getBoundingClientRect?.().height??0;
     const usable=Math.max(this.h*.51,this.h-top-bottom-12);
-    const fit=kind==='game'?cityCameraFit(points,this.w,this.h,top,bottom):null;
+    const inputs=this.fitInputs;
+    if(!inputs||inputs.points!==points||inputs.count!==points.length||inputs.kind!==kind||
+       inputs.width!==this.w||inputs.height!==this.h||inputs.top!==top||inputs.bottom!==bottom){
+      this.fitInputs={points,count:points.length,kind,width:this.w,height:this.h,top,bottom,
+        bounds:cityCameraFit(points,this.w,this.h,top,bottom)};
+    }
+    const bounds=this.fitInputs.bounds,fit=kind==='game'?bounds:null;
+    const {x,y}=bounds;
     this.minZoom=fit?.minimum;
     this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.54,.66]:[.5,.48]);
     if(kind==='game'&&(this.manual||drag)&&!instant){
       this.cam=this.constrain();
       return;
     }
-    const maxW=Math.max(410,Math.max(...xs)-Math.min(...xs)+162);
-    const maxH=Math.max(235,Math.max(...ys)-Math.min(...ys)+90);
+    const maxW=Math.max(410,bounds.spanX+162);
+    const maxH=Math.max(235,bounds.spanY+90);
     const z=fit?.z??clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),
       cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
     const mapping=[n,kind,this.w,this.h,points.length,top,bottom];
@@ -270,7 +277,7 @@ export class MapView {
       const outside=extents.some(p=>p.x<27||p.x>this.w-27||p.y<top+25||p.y>this.h-bottom-29);
       const layoutChanged=change&&mapping.some((value,i)=>i!==4&&value!==this.mapping?.[i]);
       if(kind!=='game'||instant||outside||layoutChanged||!this.target||this.wasManual)
-        this.target=this.constrain({x:fit?.x??x,y:fit?.y??y,z});
+        this.target=this.constrain({x:fit?.x??x+16,y:fit?.y??y+6,z});
       this.mapping=mapping;this.wasManual=false;
     }
     const factor=instant||this.settings.motion?1:1-Math.exp(-dt*1.65);
@@ -402,7 +409,9 @@ export class MapView {
   }
   stroke(path,color,width){
     const ctx=this.ctx;
-    polyline(ctx,path.points);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+    let shape=paintedTracks.get(path);
+    if(!shape){shape=new Path2D();polyline(shape,path.points);paintedTracks.set(path,shape);}
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke(shape);
   }
   ghostVehicle(p,color,size,opacity){
     const ctx=this.ctx,{length,height}=vehicleBody(0);
@@ -498,8 +507,9 @@ export class MapView {
     const light=document.documentElement.dataset.theme==='light';
     const oldPalette=colors(n.city,this.fromLight??light,this.settings.access);
     const palette=colors(n.city,light,this.settings.access).map((color,i)=>blend(oldPalette[i],color,tint));
+    const waterLight=luminance(water);
     const wetPalette=palette.map(color=>{
-      const a=luminance(color),b=luminance(water);
+      const a=luminance(color),b=waterLight;
       return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)<1.9?blend(color,b>.35?'#252525':'#F5F5F2',.21):color;
     });
     const size=vehicleScale(z), renderDt=clamp((now-(this.lastDraw??now))/1000,0,.1);
@@ -706,6 +716,10 @@ export class MapView {
     }
     ctx.globalAlpha=1;
     const preview=options.preview,lines=preview?.lines??n.geo.lines,routes=preview?.routes??n.s.routes;
+    if(this.membershipInput!==routes){
+      this.membershipInput=routes;
+      this.membership=preview?connectedRoutes(routes):n.geo.memberships??connectedRoutes(routes);
+    }
     this.placements=this.placements.filter(e=>now-e.start<230);
     const drawRoutes=underwater=>{
       ctx.save();
@@ -774,7 +788,7 @@ export class MapView {
       const shapeRadius=r*growth*adjust;
       if(p.hub)glyph(ctx,p.shape,p.x,p.y,(r+4*size)*growth*adjust,land,ink,1.15*size);
       glyph(ctx,p.shape,p.x,p.y,shapeRadius,land,ink,2.75*size);
-      const connected=routes.filter(route=>route.ids.includes(p.id));
+      const connected=this.membership.get(p.id)??[];
       for(const [i,dot] of stationMarkers(p,p.shape,shapeRadius,size,connected.length).entries()){
         ctx.fillStyle=palette[connected[i].id];ctx.beginPath();
         ctx.arc(dot.x,dot.y,dot.radius,0,TAU);ctx.fill();
@@ -797,14 +811,14 @@ export class MapView {
     const moving=new Set(flows.map(f=>f.passenger));
     this.seatPositions=new Map(onboard.map(p=>[p.id,p]));
     for(const seat of onboard)if(!moving.has(seat.id))glyph(ctx,seat.shape,seat.x,seat.y,seat.radius,seat.color);
-    const queued=new Set();
+    const queued=new Set(),queueEase=this.settings.motion?1:1-Math.exp(-renderDt*22);
     if(!options.noQueues)for(const p of n.s.stations){
       const side=this.queueSide(n,p),r=this.stationRadius(n,p,size);
       for(let j=0;j<Math.min(p.queue.length,queueVisible);j++){
         const rider=p.queue[j],at=queuePosition(p,j,r,size,side),old=this.queueSlots.get(rider.id);
         const previous=old?.station===p.id&&dist(old,at)<27*size?old:at;
         queued.add(rider.id);
-        const speed=this.settings.motion?1:1-Math.exp(-renderDt*22);
+        const speed=queueEase;
         const place={x:mix(previous.x,at.x,speed),y:mix(previous.y,at.y,speed)};
         this.queueSlots.set(rider.id,{...place,station:p.id});
         const age=n.s.time-rider.born-(rider.id%17)*.011;

@@ -1,3 +1,6 @@
+import {curveSpeedLimit} from './track-speed.mjs';
+import {Heap} from './priority-queue.mjs';
+import {routeTopology,nextStop,direction,connectedRoutes} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
 import {openingLayout} from './opening.mjs';
 import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,calendar,recordWeek} from './service.mjs';
@@ -8,7 +11,7 @@ export const SHAPES=['circle','triangle','square','diamond','star','cross','pent
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const STATION_LIMIT=192;
-export const RULES_VERSION=20;
+export const RULES_VERSION=21;
 export const LOCOS_PER_LINE=5;
 export const MAX_LINES=7;
 export const BALANCE=Object.freeze({
@@ -229,7 +232,16 @@ export function atDistance(path,d){
   if(points.length<2)return {...points[0],angle:0};
   d=clamp(d,0,length);
   let i=1;
-  while(i<points.length-1&&lengths[i]<d)i++;
+  if(points.length<=12){
+    while(i<points.length-1&&lengths[i]<d)i++;
+  }else{
+    // First segment ending at or after d, including exact-vertex tangents.
+    let hi=points.length-1;
+    while(i<hi){
+      const mid=(i+hi)>>>1;
+      if(lengths[mid]<d)i=mid+1;else hi=mid;
+    }
+  }
   const a=points[i-1],b=points[i],f=(d-lengths[i-1])/(lengths[i]-lengths[i-1]||1);
   return {x:mix(a.x,b.x,f),y:mix(a.y,b.y,f),angle:Math.atan2(b.y-a.y,b.x-a.x)};
 }
@@ -307,10 +319,12 @@ export function visualFormation(train,path,logicalDistance,terminalApproach=fals
   const poses=[paintPose(train,path,onward,lead)];
   for(let i=1;i<=cars;i++){
     const ahead=poses[i-1],nominal=desired[i-1]*squeeze;
+    const before=vehicleBody(ghost?0:physicalVehicleIndex(train,i-1));
+    const after=vehicleBody(ghost?0:physicalVehicleIndex(train,i));
     // Curves change the two facing silhouettes. Find a bounded correction
     // along the actual track, not a cosmetic displacement off the rail.
     const spacingError=pose=>{
-      const axis=heading(ahead,pose),before=vehicleBody(ghost?0:physicalVehicleIndex(train,i-1)),after=vehicleBody(ghost?0:physicalVehicleIndex(train,i));
+      const axis=heading(ahead,pose);
       return dist(ahead,pose)-projectedHalfBody(before,ahead.angle,axis,scale)-
         projectedHalfBody(after,pose.angle,axis,scale)-gap;
     };
@@ -349,7 +363,7 @@ function projectPath(p,path){
   return best;
 }
 const pair=(a,b)=>Math.min(a,b)+':'+Math.max(a,b);
-export const edges=r=>r.ids.slice(1).map((id,i)=>[r.ids[i],id]).concat(r.loop?[[r.ids.at(-1),r.ids[0]]]:[]);
+export const edges=r=>routeTopology(r).legs;
 export const edgeKey=(a,b)=>a+':'+b;
 function heading(a,b){return Math.atan2(b.y-a.y,b.x-a.x);}
 const angleBetween=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
@@ -671,14 +685,25 @@ function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city
   }
   return best;
 }
+// Candidate centerlines depend on the map and station positions, not the
+// rest of the route. Reuse them across successive snapped drag previews.
+const candidateCache=new WeakMap();
+function candidateStore(city,stations,style){
+  let entry=candidateCache.get(city);
+  if(!entry||entry.stations!==stations||entry.count!==stations.length||entry.water!==city.water){
+    entry={stations,count:stations.length,water:city.water,styles:new Map()};
+    candidateCache.set(city,entry);
+  }
+  if(!entry.styles.has(style))entry.styles.set(style,new Map());
+  return entry.styles.get(style);
+}
 export function geometry(city,stations,routes,style='smooth',previous=null,preferDry=new Set()){
-  const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map();
+  const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map(),cached=candidateStore(city,stations,style);
   const classic=style==='classic',separated=!classic;
   const conflicts=new Set();
-  const memberships=new Map();
-  for(const route of routes)for(const id of route.ids)memberships.set(id,(memberships.get(id)??0)+1);
-  const stopWeight=id=>stations[id].hub||(memberships.get(id)??0)>1?1.8:.7;
-  const pressure=stations.map(p=>({...p,weight:corridorDemand(city,p)}));
+  const memberships=connectedRoutes(routes);
+  const stopWeight=id=>stations[id].hub||(memberships.get(id)?.length??0)>1?1.8:.7;
+  let pressure=null;
   const choices=new Map(), rendered=[], alignment=new Map();
   for(const route of routes)for(const [key,water] of Object.entries(route.alignment??{})){
     alignment.set(key,water);
@@ -707,9 +732,12 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
     const paths=new Map(),legs=edges(route);
     const candidates=legs.map(([a,b])=>{
       const key=pair(a,b),group=groups.get(key);
+      const cacheKey=key+'/'+(alignment.get(key)===true?'bridge':preferDry.has(key)||alignment.get(key)===false?'dry':'normal');
+      if(!canonical.has(key)&&cached.has(cacheKey))canonical.set(key,cached.get(cacheKey));
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
         const direct=dist(start,end);
+        pressure??=stations.map(p=>({...p,weight:corridorDemand(city,p)}));
         const nearby=pressure.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<140);
         const catchments=nearby.filter(p=>project(p,start,end).gap<115);
         const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<12)?1:0),0);
@@ -810,6 +838,8 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
             demandCredit(pts,catchments,direct)+(index===0?0:.18);
           return [{pts,cost,index,used}];
         }));
+        if(cached.size>=512)cached.delete(cached.keys().next().value);
+        cached.set(cacheKey,canonical.get(key));
       }
       const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*laneGap;
       const old=previous?.get(route.id)?.get(key);
@@ -872,44 +902,9 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
     }
     lines.set(route.id,paths);
   }
-  return {lines,total,choices,conflicts};
+  return {lines,total,choices,conflicts,memberships};
 }
 
-class Heap {
-  items=[];
-  push(item){
-    let i=this.items.length;
-    this.items.push(item);
-    while(i>0){
-      const p=(i-1)>>1;
-      if(this.items[p][0]<=item[0])break;
-      this.items[i]=this.items[p];i=p;
-    }
-    this.items[i]=item;
-  }
-  pop(){
-    const first=this.items[0],last=this.items.pop();
-    if(!this.items.length)return first;
-    let i=0;
-    while(i*2+1<this.items.length){
-      let child=i*2+1;
-      if(this.items[child+1]?.[0]<this.items[child][0])child++;
-      if(this.items[child][0]>=last[0])break;
-      this.items[i]=this.items[child];i=child;
-    }
-    this.items[i]=last;
-    return first;
-  }
-}
-function nextStop(route,id,dir){
-  const i=route.ids.indexOf(id);
-  if(i<0)return null;
-  let j=i+dir;
-  if(route.loop)j=(j+route.ids.length)%route.ids.length;
-  else if(j<0||j>=route.ids.length){dir=-dir;j=i+dir;}
-  return [route.ids[j],dir];
-}
-const direction=(r,a,b)=>r.ids[r.ids.indexOf(a)+1]===b||r.loop&&r.ids.at(-1)===a&&r.ids[0]===b?1:-1;
 const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
 
 const trackStyles=['smooth','angular','classic'];
@@ -1651,8 +1646,8 @@ export class Network {
   }
   stationBendDelay(route,paths,stop,dir){
     if(!route||!paths)return 0;
-    const i=route.ids.indexOf(stop);
-    if(i<0||!route.loop&&(i===0||i===route.ids.length-1))return 0;
+    const i=routeTopology(route).index.get(stop);
+    if(i===undefined||!route.loop&&(i===0||i===route.ids.length-1))return 0;
     const count=route.ids.length,prev=route.ids[(i-dir+count)%count],next=route.ids[(i+dir+count)%count];
     if(!this.sharpStationBend(paths.get(edgeKey(prev,stop)),paths.get(edgeKey(stop,next))))return 0;
     // Braking at 130 and accelerating at 100 each lose half their transition
@@ -1961,11 +1956,13 @@ export class Network {
           const onward=this.pathAfter(t);
           if(onward){
             const corner=angleBetween(atDistance(path,path.length-19).angle,atDistance(onward,19).angle);
-            const curveSpeed=this.city.speed*(1-.38*clamp((corner-.5)/1.3,0,1));
-            speed=Math.min(speed,Math.sqrt(curveSpeed*curveSpeed+185*remaining));
+            if(corner>=Math.PI/2-.025){
+              const curveSpeed=this.city.speed*.85;
+              speed=Math.min(speed,Math.sqrt(curveSpeed*curveSpeed+185*remaining));
+            }
           }
         }
-        t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed);
+        t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed,curveSpeedLimit(path,t.distance,this.city.speed));
       }
       const follow=separation.get(t.id);
       if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.speed,t.velocity-155*dt));

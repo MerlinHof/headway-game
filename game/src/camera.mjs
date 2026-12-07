@@ -21,7 +21,7 @@ export function cityCameraFit(points,width,height,top=0,bottom=0){
   const usable=Math.max(1,height-top-bottom-12);
   const x=(left+right)/2,y=(north+south)/2;
   const z=Math.min(1.55,Math.max(1,width-24)/Math.max(382,right-left+124),Math.max(1,usable-16)/Math.max(220,south-north+74));
-  return {x,y,z,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
+  return {x,y,z,spanX:right-left,spanY:south-north,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
 }
 export function withinChart(p,city,padding=0){
   const b=chartBounds(city);

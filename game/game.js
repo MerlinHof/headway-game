@@ -3,6 +3,121 @@
 "use strict";
 const __headwayModules = Object.create(null);
 
+// track-speed.mjs
+__headwayModules["track-speed.mjs"] = (() => {
+const quarterTurn=Math.PI/2;
+const windows=new WeakMap();
+
+// Recognize sharp elbows even when drawn as a rounded fillet. Compare
+// successive same-direction deflections; an S-bend doesn't add up to a corner.
+function sharpCurves(path){
+  if(windows.has(path))return windows.get(path);
+  const corners=[],{points,lengths}=path;
+  let run=null;
+  const flush=()=>{
+    if(run&&Math.abs(run.turn)>=quarterTurn-.055){
+      corners.push([Math.max(0,run.start-5),Math.min(path.length,run.end+5)]);
+    }
+    run=null;
+  };
+  for(let i=1;i<points.length-1;i++){
+    const a=points[i-1],p=points[i],b=points[i+1];
+    const delta=Math.atan2(b.y-p.y,b.x-p.x)-Math.atan2(p.y-a.y,p.x-a.x);
+    const turn=Math.atan2(Math.sin(delta),Math.cos(delta));
+    if(Math.abs(turn)<.005)continue;
+    const at=lengths[i];
+    if(run&&(at-run.end>13||Math.sign(turn)!==Math.sign(run.turn)))flush();
+    if(run){run.turn+=turn;run.end=at;}else run={start:at,end:at,turn};
+  }
+  flush();windows.set(path,corners);return corners;
+}
+function curveSpeedLimit(path,distance,cruise){
+  const reduced=cruise*.85;
+  for(const [start,end] of sharpCurves(path)){
+    if(distance>end)continue;
+    const braking=2*108*Math.max(0,start-distance);
+    return Math.min(cruise,Math.sqrt(reduced*reduced+braking));
+  }
+  return cruise;
+}
+return {curveSpeedLimit};
+})();
+
+// priority-queue.mjs
+__headwayModules["priority-queue.mjs"] = (() => {
+class Heap {
+  items=[];
+  push(item){
+    let i=this.items.length;
+    this.items.push(item);
+    while(i>0){
+      const p=(i-1)>>1;
+      if(this.items[p][0]<=item[0])break;
+      this.items[i]=this.items[p];i=p;
+    }
+    this.items[i]=item;
+  }
+  pop(){
+    const first=this.items[0],last=this.items.pop();
+    if(!this.items.length)return first;
+    let i=0;
+    while(i*2+1<this.items.length){
+      let child=i*2+1;
+      if(this.items[child+1]?.[0]<this.items[child][0])child++;
+      if(this.items[child][0]>=last[0])break;
+      this.items[i]=this.items[child];i=child;
+    }
+    this.items[i]=last;
+    return first;
+  }
+}
+return {Heap};
+})();
+
+// route-topology.mjs
+__headwayModules["route-topology.mjs"] = (() => {
+// A planned route's stop list is replaced, never edited in place.
+const cache=new WeakMap();
+function routeTopology(route){
+  const {ids,loop}=route;
+  const previous=cache.get(route);
+  if(previous?.ids===ids&&previous.loop===loop)return previous;
+  const index=new Map(),steps=new Map(),legs=[];
+  for(const [i,stop] of ids.entries()){
+    index.set(stop,i);
+    if(i>0)legs.push([ids[i-1],stop]);
+    const step=dir=>{
+      let j=i+dir;
+      if(loop)j=(j+ids.length)%ids.length;
+      else if(j<0||j>=ids.length){dir=-dir;j=i+dir;}
+      return [ids[j],dir];
+    };
+    steps.set(stop,[step(-1),step(1)]);
+  }
+  if(loop)legs.push([ids.at(-1),ids[0]]);
+  const result={ids,loop,index,steps,legs};
+  cache.set(route,result);
+  return result;
+}
+function nextStop(route,id,dir){
+  return routeTopology(route).steps.get(id)?.[dir>0?1:0]??null;
+}
+function direction(route,a,b){
+  const {ids,loop,index}=routeTopology(route);
+  return ids[(index.get(a)??-1)+1]===b||loop&&ids.at(-1)===a&&ids[0]===b?1:-1;
+}
+
+function connectedRoutes(routes){
+  const membership=new Map();
+  for(const route of routes)for(const id of route.ids){
+    if(!membership.has(id))membership.set(id,[]);
+    membership.get(id).push(route);
+  }
+  return membership;
+}
+return {routeTopology, nextStop, direction, connectedRoutes};
+})();
+
 // geography.mjs
 __headwayModules["geography.mjs"] = (() => {
 // Each chart starts from a hand-drawn spine and keeps its open water connected
@@ -348,6 +463,9 @@ return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestinatio
 
 // network.mjs
 __headwayModules["network.mjs"] = (() => {
+const {curveSpeedLimit} = __headwayModules["track-speed.mjs"];
+const {Heap} = __headwayModules["priority-queue.mjs"];
+const {routeTopology, nextStop, direction, connectedRoutes} = __headwayModules["route-topology.mjs"];
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
@@ -357,7 +475,7 @@ const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
 const STATION_LIMIT=192;
-const RULES_VERSION=20;
+const RULES_VERSION=21;
 const LOCOS_PER_LINE=5;
 const MAX_LINES=7;
 const BALANCE=Object.freeze({
@@ -578,7 +696,16 @@ function atDistance(path,d){
   if(points.length<2)return {...points[0],angle:0};
   d=clamp(d,0,length);
   let i=1;
-  while(i<points.length-1&&lengths[i]<d)i++;
+  if(points.length<=12){
+    while(i<points.length-1&&lengths[i]<d)i++;
+  }else{
+    // First segment ending at or after d, including exact-vertex tangents.
+    let hi=points.length-1;
+    while(i<hi){
+      const mid=(i+hi)>>>1;
+      if(lengths[mid]<d)i=mid+1;else hi=mid;
+    }
+  }
   const a=points[i-1],b=points[i],f=(d-lengths[i-1])/(lengths[i]-lengths[i-1]||1);
   return {x:mix(a.x,b.x,f),y:mix(a.y,b.y,f),angle:Math.atan2(b.y-a.y,b.x-a.x)};
 }
@@ -656,10 +783,12 @@ function visualFormation(train,path,logicalDistance,terminalApproach=false,nextP
   const poses=[paintPose(train,path,onward,lead)];
   for(let i=1;i<=cars;i++){
     const ahead=poses[i-1],nominal=desired[i-1]*squeeze;
+    const before=vehicleBody(ghost?0:physicalVehicleIndex(train,i-1));
+    const after=vehicleBody(ghost?0:physicalVehicleIndex(train,i));
     // Curves change the two facing silhouettes. Find a bounded correction
     // along the actual track, not a cosmetic displacement off the rail.
     const spacingError=pose=>{
-      const axis=heading(ahead,pose),before=vehicleBody(ghost?0:physicalVehicleIndex(train,i-1)),after=vehicleBody(ghost?0:physicalVehicleIndex(train,i));
+      const axis=heading(ahead,pose);
       return dist(ahead,pose)-projectedHalfBody(before,ahead.angle,axis,scale)-
         projectedHalfBody(after,pose.angle,axis,scale)-gap;
     };
@@ -698,7 +827,7 @@ function projectPath(p,path){
   return best;
 }
 const pair=(a,b)=>Math.min(a,b)+':'+Math.max(a,b);
-const edges=r=>r.ids.slice(1).map((id,i)=>[r.ids[i],id]).concat(r.loop?[[r.ids.at(-1),r.ids[0]]]:[]);
+const edges=r=>routeTopology(r).legs;
 const edgeKey=(a,b)=>a+':'+b;
 function heading(a,b){return Math.atan2(b.y-a.y,b.x-a.x);}
 const angleBetween=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
@@ -1020,14 +1149,25 @@ function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city
   }
   return best;
 }
+// Candidate centerlines depend on the map and station positions, not the
+// rest of the route. Reuse them across successive snapped drag previews.
+const candidateCache=new WeakMap();
+function candidateStore(city,stations,style){
+  let entry=candidateCache.get(city);
+  if(!entry||entry.stations!==stations||entry.count!==stations.length||entry.water!==city.water){
+    entry={stations,count:stations.length,water:city.water,styles:new Map()};
+    candidateCache.set(city,entry);
+  }
+  if(!entry.styles.has(style))entry.styles.set(style,new Map());
+  return entry.styles.get(style);
+}
 function geometry(city,stations,routes,style='smooth',previous=null,preferDry=new Set()){
-  const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map();
+  const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map(),cached=candidateStore(city,stations,style);
   const classic=style==='classic',separated=!classic;
   const conflicts=new Set();
-  const memberships=new Map();
-  for(const route of routes)for(const id of route.ids)memberships.set(id,(memberships.get(id)??0)+1);
-  const stopWeight=id=>stations[id].hub||(memberships.get(id)??0)>1?1.8:.7;
-  const pressure=stations.map(p=>({...p,weight:corridorDemand(city,p)}));
+  const memberships=connectedRoutes(routes);
+  const stopWeight=id=>stations[id].hub||(memberships.get(id)?.length??0)>1?1.8:.7;
+  let pressure=null;
   const choices=new Map(), rendered=[], alignment=new Map();
   for(const route of routes)for(const [key,water] of Object.entries(route.alignment??{})){
     alignment.set(key,water);
@@ -1056,9 +1196,12 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
     const paths=new Map(),legs=edges(route);
     const candidates=legs.map(([a,b])=>{
       const key=pair(a,b),group=groups.get(key);
+      const cacheKey=key+'/'+(alignment.get(key)===true?'bridge':preferDry.has(key)||alignment.get(key)===false?'dry':'normal');
+      if(!canonical.has(key)&&cached.has(cacheKey))canonical.set(key,cached.get(cacheKey));
       if(!canonical.has(key)){
         const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
         const direct=dist(start,end);
+        pressure??=stations.map(p=>({...p,weight:corridorDemand(city,p)}));
         const nearby=pressure.filter(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<140);
         const catchments=nearby.filter(p=>project(p,start,end).gap<115);
         const blocking=pts=>nearby.reduce((score,p)=>score+(pts.slice(1).some((q,i)=>project(p,pts[i],q).gap<12)?1:0),0);
@@ -1159,6 +1302,8 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
             demandCredit(pts,catchments,direct)+(index===0?0:.18);
           return [{pts,cost,index,used}];
         }));
+        if(cached.size>=512)cached.delete(cached.keys().next().value);
+        cached.set(cacheKey,canonical.get(key));
       }
       const lane=(group.ids.indexOf(route.id)-(group.ids.length-1)/2)*laneGap;
       const old=previous?.get(route.id)?.get(key);
@@ -1221,44 +1366,9 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
     }
     lines.set(route.id,paths);
   }
-  return {lines,total,choices,conflicts};
+  return {lines,total,choices,conflicts,memberships};
 }
 
-class Heap {
-  items=[];
-  push(item){
-    let i=this.items.length;
-    this.items.push(item);
-    while(i>0){
-      const p=(i-1)>>1;
-      if(this.items[p][0]<=item[0])break;
-      this.items[i]=this.items[p];i=p;
-    }
-    this.items[i]=item;
-  }
-  pop(){
-    const first=this.items[0],last=this.items.pop();
-    if(!this.items.length)return first;
-    let i=0;
-    while(i*2+1<this.items.length){
-      let child=i*2+1;
-      if(this.items[child+1]?.[0]<this.items[child][0])child++;
-      if(this.items[child][0]>=last[0])break;
-      this.items[i]=this.items[child];i=child;
-    }
-    this.items[i]=last;
-    return first;
-  }
-}
-function nextStop(route,id,dir){
-  const i=route.ids.indexOf(id);
-  if(i<0)return null;
-  let j=i+dir;
-  if(route.loop)j=(j+route.ids.length)%route.ids.length;
-  else if(j<0||j>=route.ids.length){dir=-dir;j=i+dir;}
-  return [route.ids[j],dir];
-}
-const direction=(r,a,b)=>r.ids[r.ids.indexOf(a)+1]===b||r.loop&&r.ids.at(-1)===a&&r.ids[0]===b?1:-1;
 const onLine=(line,stop,dir)=>line+'/'+stop+'/'+dir;
 
 const trackStyles=['smooth','angular','classic'];
@@ -2000,8 +2110,8 @@ class Network {
   }
   stationBendDelay(route,paths,stop,dir){
     if(!route||!paths)return 0;
-    const i=route.ids.indexOf(stop);
-    if(i<0||!route.loop&&(i===0||i===route.ids.length-1))return 0;
+    const i=routeTopology(route).index.get(stop);
+    if(i===undefined||!route.loop&&(i===0||i===route.ids.length-1))return 0;
     const count=route.ids.length,prev=route.ids[(i-dir+count)%count],next=route.ids[(i+dir+count)%count];
     if(!this.sharpStationBend(paths.get(edgeKey(prev,stop)),paths.get(edgeKey(stop,next))))return 0;
     // Braking at 130 and accelerating at 100 each lose half their transition
@@ -2310,11 +2420,13 @@ class Network {
           const onward=this.pathAfter(t);
           if(onward){
             const corner=angleBetween(atDistance(path,path.length-19).angle,atDistance(onward,19).angle);
-            const curveSpeed=this.city.speed*(1-.38*clamp((corner-.5)/1.3,0,1));
-            speed=Math.min(speed,Math.sqrt(curveSpeed*curveSpeed+185*remaining));
+            if(corner>=Math.PI/2-.025){
+              const curveSpeed=this.city.speed*.85;
+              speed=Math.min(speed,Math.sqrt(curveSpeed*curveSpeed+185*remaining));
+            }
           }
         }
-        t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed);
+        t.velocity=Math.min(this.city.speed,t.velocity+100*dt,speed,curveSpeedLimit(path,t.distance,this.city.speed));
       }
       const follow=separation.get(t.id);
       if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.speed,t.velocity-155*dt));
@@ -2722,7 +2834,7 @@ function cityCameraFit(points,width,height,top=0,bottom=0){
   const usable=Math.max(1,height-top-bottom-12);
   const x=(left+right)/2,y=(north+south)/2;
   const z=Math.min(1.55,Math.max(1,width-24)/Math.max(382,right-left+124),Math.max(1,usable-16)/Math.max(220,south-north+74));
-  return {x,y,z,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
+  return {x,y,z,spanX:right-left,spanY:south-north,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
 }
 function withinChart(p,city,padding=0){
   const b=chartBounds(city);
@@ -2787,6 +2899,7 @@ __headwayModules["map.mjs"] = (() => {
 const {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
 const {atDistance, clamp, colors, dist, edgeKey, edges, mix, pathOf, project, schematic, visualFormation, physicalVehicleAngle, physicalVehicleIndex, vehicleBody, vehicleBodyScale, visualCouplerDistance, maxRailWidth} = __headwayModules["network.mjs"];
 const {chartBounds, cameraZoomMin, cityCameraFit, constrainCamera, displayWater, detailedWater, WATER_EXTENT} = __headwayModules["camera.mjs"];
+const {connectedRoutes} = __headwayModules["route-topology.mjs"];
 const TAU=Math.PI*2;
 const vehicleScale=vehicleBodyScale;
 const polygon=(sides,rotation=-Math.PI/2)=>Array.from({length:sides},(_,i)=>{
@@ -2943,8 +3056,8 @@ function regionalPaths(city,x,y){
   }
   return layers;
 }
-function polyline(ctx,points){
-  ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);
+const paintedTracks=new WeakMap();
+function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
   for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);
 }
 // Equal width made the square's long perimeter and corners dominate.
@@ -3030,22 +3143,28 @@ class MapView {
   frame(n,dt,drag=false,kind='game',instant=false){
     this.resize();
     this.bounds=chartBounds(n.city);
-    const points=n.s.stations,xs=points.map(p=>p.x),ys=points.map(p=>p.y);
-    const x=(Math.min(...xs)+Math.max(...xs)+32)/2,y=(Math.min(...ys)+Math.max(...ys)+12)/2;
+    const points=n.s.stations;
     const wide=kind==='home'&&this.w>680;
     const hud=kind==='game'&&document.getElementById('hud');
     const dock=kind==='game'&&document.getElementById('bottom');
     const top=hud?.getBoundingClientRect?.().height??0,bottom=dock?.getBoundingClientRect?.().height??0;
     const usable=Math.max(this.h*.51,this.h-top-bottom-12);
-    const fit=kind==='game'?cityCameraFit(points,this.w,this.h,top,bottom):null;
+    const inputs=this.fitInputs;
+    if(!inputs||inputs.points!==points||inputs.count!==points.length||inputs.kind!==kind||
+       inputs.width!==this.w||inputs.height!==this.h||inputs.top!==top||inputs.bottom!==bottom){
+      this.fitInputs={points,count:points.length,kind,width:this.w,height:this.h,top,bottom,
+        bounds:cityCameraFit(points,this.w,this.h,top,bottom)};
+    }
+    const bounds=this.fitInputs.bounds,fit=kind==='game'?bounds:null;
+    const {x,y}=bounds;
     this.minZoom=fit?.minimum;
     this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.54,.66]:[.5,.48]);
     if(kind==='game'&&(this.manual||drag)&&!instant){
       this.cam=this.constrain();
       return;
     }
-    const maxW=Math.max(410,Math.max(...xs)-Math.min(...xs)+162);
-    const maxH=Math.max(235,Math.max(...ys)-Math.min(...ys)+90);
+    const maxW=Math.max(410,bounds.spanX+162);
+    const maxH=Math.max(235,bounds.spanY+90);
     const z=fit?.z??clamp(Math.min(this.w*(wide?.52:.94)/maxW,usable*(kind==='home'?.7:1)/maxH),
       cameraZoomMin(this.w,this.h),kind==='preview'?1.1:1.55);
     const mapping=[n,kind,this.w,this.h,points.length,top,bottom];
@@ -3055,7 +3174,7 @@ class MapView {
       const outside=extents.some(p=>p.x<27||p.x>this.w-27||p.y<top+25||p.y>this.h-bottom-29);
       const layoutChanged=change&&mapping.some((value,i)=>i!==4&&value!==this.mapping?.[i]);
       if(kind!=='game'||instant||outside||layoutChanged||!this.target||this.wasManual)
-        this.target=this.constrain({x:fit?.x??x,y:fit?.y??y,z});
+        this.target=this.constrain({x:fit?.x??x+16,y:fit?.y??y+6,z});
       this.mapping=mapping;this.wasManual=false;
     }
     const factor=instant||this.settings.motion?1:1-Math.exp(-dt*1.65);
@@ -3187,7 +3306,9 @@ class MapView {
   }
   stroke(path,color,width){
     const ctx=this.ctx;
-    polyline(ctx,path.points);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+    let shape=paintedTracks.get(path);
+    if(!shape){shape=new Path2D();polyline(shape,path.points);paintedTracks.set(path,shape);}
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke(shape);
   }
   ghostVehicle(p,color,size,opacity){
     const ctx=this.ctx,{length,height}=vehicleBody(0);
@@ -3283,8 +3404,9 @@ class MapView {
     const light=document.documentElement.dataset.theme==='light';
     const oldPalette=colors(n.city,this.fromLight??light,this.settings.access);
     const palette=colors(n.city,light,this.settings.access).map((color,i)=>blend(oldPalette[i],color,tint));
+    const waterLight=luminance(water);
     const wetPalette=palette.map(color=>{
-      const a=luminance(color),b=luminance(water);
+      const a=luminance(color),b=waterLight;
       return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)<1.9?blend(color,b>.35?'#252525':'#F5F5F2',.21):color;
     });
     const size=vehicleScale(z), renderDt=clamp((now-(this.lastDraw??now))/1000,0,.1);
@@ -3491,6 +3613,10 @@ class MapView {
     }
     ctx.globalAlpha=1;
     const preview=options.preview,lines=preview?.lines??n.geo.lines,routes=preview?.routes??n.s.routes;
+    if(this.membershipInput!==routes){
+      this.membershipInput=routes;
+      this.membership=preview?connectedRoutes(routes):n.geo.memberships??connectedRoutes(routes);
+    }
     this.placements=this.placements.filter(e=>now-e.start<230);
     const drawRoutes=underwater=>{
       ctx.save();
@@ -3559,7 +3685,7 @@ class MapView {
       const shapeRadius=r*growth*adjust;
       if(p.hub)glyph(ctx,p.shape,p.x,p.y,(r+4*size)*growth*adjust,land,ink,1.15*size);
       glyph(ctx,p.shape,p.x,p.y,shapeRadius,land,ink,2.75*size);
-      const connected=routes.filter(route=>route.ids.includes(p.id));
+      const connected=this.membership.get(p.id)??[];
       for(const [i,dot] of stationMarkers(p,p.shape,shapeRadius,size,connected.length).entries()){
         ctx.fillStyle=palette[connected[i].id];ctx.beginPath();
         ctx.arc(dot.x,dot.y,dot.radius,0,TAU);ctx.fill();
@@ -3582,14 +3708,14 @@ class MapView {
     const moving=new Set(flows.map(f=>f.passenger));
     this.seatPositions=new Map(onboard.map(p=>[p.id,p]));
     for(const seat of onboard)if(!moving.has(seat.id))glyph(ctx,seat.shape,seat.x,seat.y,seat.radius,seat.color);
-    const queued=new Set();
+    const queued=new Set(),queueEase=this.settings.motion?1:1-Math.exp(-renderDt*22);
     if(!options.noQueues)for(const p of n.s.stations){
       const side=this.queueSide(n,p),r=this.stationRadius(n,p,size);
       for(let j=0;j<Math.min(p.queue.length,queueVisible);j++){
         const rider=p.queue[j],at=queuePosition(p,j,r,size,side),old=this.queueSlots.get(rider.id);
         const previous=old?.station===p.id&&dist(old,at)<27*size?old:at;
         queued.add(rider.id);
-        const speed=this.settings.motion?1:1-Math.exp(-renderDt*22);
+        const speed=queueEase;
         const place={x:mix(previous.x,at.x,speed),y:mix(previous.y,at.y,speed)};
         this.queueSlots.set(rider.id,{...place,station:p.id});
         const age=n.s.time-rider.born-(rider.id%17)*.011;
@@ -5235,10 +5361,11 @@ function loop(now){
     }
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.placements.length>0||view.retiredPaint?.size>0||
       now-view.themeStart<230||screen==='failure';
-    const stamp=[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
+    // Active frames already redraw; avoid serializing the entire fleet first.
+    const stamp=activeDraw?null:[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
       selected,hoverLine,selectedTrain,keyboardStop,armed,gesture,n.geo,settings.access,settings.motion,game?.s.paused,
       n.s.trains.map(t=>t.id+':'+t.distance+':'+t.cars+':'+t.dir+':'+t.pending?.line+':'+t.carMove?.coach).join(',')];
-    if(activeDraw||!view.drawStamp||stamp.some((value,i)=>value!==view.drawStamp[i])){
+    if(!stamp||!view.drawStamp||stamp.some((value,i)=>value!==view.drawStamp[i])){
       view.draw(n,playing||attract?alpha:1,screen==='game'?mapOptions():{noQueues:n===demo});
       view.drawStamp=stamp;
     }
