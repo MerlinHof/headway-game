@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {LAND_LIMITS} from '../../src/geography.mjs';
-import {Network,CITIES,STATION_LIMIT,dist,shoreClear,edgeKey,edges,project} from '../../src/network.mjs';
+import {Network,CITIES,dist,shoreClear,edgeKey,edges,project} from '../../src/network.mjs';
 
 const radius=(p,city)=>Math.hypot(p.x/1.17,p.y/(.83*city.spread));
 const nearest=(p,others)=>Math.min(...others.filter(q=>q!==p).map(q=>dist(p,q)));
@@ -94,13 +94,13 @@ assert(creative.s.stations.length===4);
 console.log('PASS seeded gameplay entry, route clearance, save/reload and Creative placement.');
 
 
-assert.equal(STATION_LIMIT,192);
+const largeNetwork=220;
 for(const city of CITIES){
   // Exercise authored coastlines, including the narrow Lantern Bay land
   // strip, with seeded normal delays instead of forced hourly expansion.
   for(let seed=1;seed<=4;seed++){
     const n=new Network(city.id,['Standard','Extreme','Daily','Endless'][seed-1],seed*7127);
-    for(let i=0;i<330&&n.s.stations.length<STATION_LIMIT;i++){
+    for(let i=0;i<330&&n.s.stations.length<largeNetwork;i++){
       n.s.time=n.s.spawnAt;
       const before=n.s.stations.length;
       n.spawn();
@@ -112,26 +112,22 @@ for(const city of CITIES){
       assert(p.x>=LAND_LIMITS.left+65&&p.x<=LAND_LIMITS.right-65&&p.y>=LAND_LIMITS.top+65&&p.y<=LAND_LIMITS.bottom-65,
         city.name+' late growth remains inside playable camera bounds');
     }
-    assert.equal(n.s.stations.length,STATION_LIMIT,city.name+' has room all the way to the large-network cap');
-    const before=n.s.rng;
-    n.spawn();
-    assert.equal(n.s.stations.length,STATION_LIMIT);
-    assert.equal(n.s.rng,before,'reaching the automatic cap should not consume new spawn randomness');
+    assert.equal(n.s.stations.length,largeNetwork,city.name+' still grows beyond the old cap');
   }
-  console.log(`PASS ${city.name}: all four modes can grow beyond 33 to ${STATION_LIMIT} playable stops.`);
+  console.log(`PASS ${city.name}: all four modes can grow beyond 33 to ${largeNetwork} playable stops.`);
 }
 
 const cadence=new Network(0,'Standard',38572);
 cadence.rand=()=>.5;
-const opening=cadence.city.spawn*(.76+.5*.63)*1.48*(cadence.dayLength/140);
+const opening=cadence.city.spawn*(.76+.5*.63)*1.32*(cadence.dayLength/140);
 assert.equal(cadence.spawnDelay(),opening,'opening cadence remains exact');
-cadence.s.stations.length=25;
-assert.equal(cadence.spawnDelay(),opening,'small network keeps the opening cadence');
-cadence.s.stations.length=60;
-const middle=cadence.spawnDelay();
-cadence.s.stations.length=120;
-const mature=cadence.spawnDelay();
-assert(middle>2*opening&&mature>5*opening&&mature>middle,'late expansion is spaced much further apart');
+let previousDelay=opening;
+for(const size of [4,10,25,60,120,192,220,500,1000,10000]){
+  cadence.s.stations.length=size;
+  const delay=cadence.spawnDelay();
+  assert(delay>previousDelay&&Number.isFinite(delay),'growth continues but every size increase slows it');
+  previousDelay=delay;
+}
 console.log('PASS day-relative opening cadence and gradual large-network slowdown.');
 
 const patient=new Network(0,'Standard',38572);
@@ -149,3 +145,20 @@ assert.equal(patient.edit(1,[0,link]),'');
 for(let i=0;i<32;i++)patient.tick(.1);
 assert.equal(patient.s.stations.length,5,'automatic growth resumes after a disconnected station is served');
 assert(patient.s.spawnAt>patient.s.time+10,'returning growth observes the slower cadence');
+
+
+// Simulate the authored chart becoming full without allocating thousands
+// of stations. The real placement search must find land on the frontier.
+const frontier=new Network(0,'Endless',11);
+while(frontier.s.stations.length<155){frontier.s.time+=40;frontier.spawn();}
+const original=frontier.stationSite.bind(frontier);
+frontier.stationSite=(p,spacing)=>p.x>LAND_LIMITS.left+65&&p.x<LAND_LIMITS.right-65&&
+  p.y>LAND_LIMITS.top+65&&p.y<LAND_LIMITS.bottom-65?null:original(p,spacing);
+for(let i=0;i<8&&frontier.s.stations.length===155;i++)frontier.spawn();
+assert.equal(frontier.s.stations.length,156,'a full original chart can grow into the surrounding map');
+const added=frontier.s.stations.at(-1);
+assert(shoreClear(frontier.city,added));
+const loaded=new Network(0,'Endless',0,JSON.parse(JSON.stringify(frontier.s)));
+assert(shoreClear(loaded.city,added),'frontier geography survives reload');
+assert.deepEqual(positions(loaded),positions(frontier));
+console.log('PASS fallback beyond the authored chart and save/reload.');

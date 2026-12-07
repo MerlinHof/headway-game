@@ -2,6 +2,7 @@ import {curveSpeedLimit,isQuarterTurn,stationCornerLimit} from './track-speed.mj
 import {Heap} from './priority-queue.mjs';
 import {routeTopology,nextStop,direction,connectedRoutes} from './route-topology.mjs';
 import {cityGeography,LAND_LIMITS,MAP_REVISION} from './geography.mjs';
+import {displayWater} from './camera.mjs';
 import {openingLayout} from './opening.mjs';
 import {LOCOS_PER_LINE as lineCapacity} from './fleet-limit.mjs';
 export const LOCOS_PER_LINE=lineCapacity;
@@ -12,7 +13,6 @@ import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
-export const STATION_LIMIT=192;
 export const RULES_VERSION=25;
 export const MAX_LINES=7;
 export const BALANCE=Object.freeze({
@@ -952,6 +952,8 @@ export class Network {
       const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.s.trains.length));
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
+    if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
+       p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
     this.dirty=true;
@@ -972,12 +974,13 @@ export class Network {
   }
   spawnDelay(){
     const base=this.city.spawn*(.76+this.rand()*.63);
-    const growth=Math.max(0,this.s.stations.length-25)/12;
-    return base*1.48*(this.dayLength/140)*(1+growth*(.28+growth*.045));
+    const growth=Math.max(0,this.s.stations.length-3);
+    // Mean arrival rate is 1/delay. It tends toward zero without ever
+    // reaching it, while the first few arrivals stay close together.
+    return base*1.32*(this.dayLength/140)*(1+.014*growth+(growth/55)**2.1);
   }
   spawn(){
     const s=this.s,count=s.stations.length;
-    if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
     const extra=growth?Math.min(1150,growth*7+Math.max(0,s.time-1250)*.20):0;
@@ -1018,8 +1021,49 @@ export class Network {
       const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations,site);
       this.addStation(origin.x,origin.y,shape,s.time,site);
       this.events.push({type:'station',station:s.stations.length-1,shape});
-      break;
+      return;
     }
+    // Never force an ordinary city to sprawl just because one local draw
+    // missed. Only a genuinely large, crowded network opens the hinterland.
+    if(count<150)return;
+    const search=(origin,site)=>{
+      const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations,site);
+      this.addStation(origin.x,origin.y,shape,s.time,site);
+      this.events.push({type:'station',station:s.stations.length-1,shape});
+      s.frontierMisses=0;
+    };
+    for(let i=0;i<80;i++){
+      const origin={x:mix(left+65,right-65,this.rand()),y:mix(top+65,bottom-65,this.rand())};
+      const site=this.stationSite(origin,spacing);
+      if(site&&within(site)){search(origin,site);return;}
+    }
+    this.extendGeography();
+    let x=0,y=0;
+    for(const p of s.stations){x=Math.max(x,Math.abs(p.x));y=Math.max(y,Math.abs(p.y));}
+    const misses=s.frontierMisses??0;
+    const margin=130+Math.min(800,misses*20);
+    const outerX=Math.max(-left,right,x+margin),outerY=Math.max(-top,bottom,y+margin);
+    const innerX=outerX-margin,innerY=outerY-margin;
+    // Sample the nearby frontier first. If it is all water or occupied,
+    // a low-probability wider draw has unbounded reach over repeated tries.
+    for(let i=0;i<80;i++){
+      const spread=i<72?1:1+Math.log1p(misses)*this.rand();
+      const xx=outerX*spread, yy=outerY*spread;
+      const side=Math.floor(this.rand()*4),u=this.rand(),v=this.rand();
+      const origin=side<2?{x:(side===0?-1:1)*mix(innerX,xx,u),y:mix(-yy,yy,v)}:
+        {x:mix(-xx,xx,v),y:(side===2?-1:1)*mix(innerY,yy,u)};
+      const site=this.stationSite(origin,spacing);
+      if(site){search(origin,site);return;}
+    }
+    s.frontierMisses=misses+1;
+  }
+  extendGeography(){
+    if(!this.city.waterSeams?.length)return;
+    const water=displayWater(this.city);
+    this.city={...this.city,water,waterSeams:[]};
+    this.s.frontierOpen=true;
+    // Keep an identical shoreline on the newly buildable side of the chart.
+    this.dirty=true;
   }
   stationSite(p,separation){
     const minGap=typeof separation==='function'?separation:()=>separation;
@@ -1942,7 +1986,7 @@ export class Network {
     const s=this.s;
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
-    if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){
+    if(s.mode!=='Creative'&&s.time>=s.spawnAt){
       // Check route membership (not passenger count or whether a train is
       // temporarily serving the line). Blocked growth never queues a burst.
       if(s.stations.length-this.geo.memberships.size>=2)s.spawnAt=s.time+3;

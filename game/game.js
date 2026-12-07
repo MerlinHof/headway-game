@@ -235,6 +235,125 @@ function cityGeography(id){
 return {cityGeography, LAND_LIMITS, MAP_REVISION};
 })();
 
+// camera.mjs
+__headwayModules["camera.mjs"] = (() => {
+const {LAND_LIMITS} = __headwayModules["geography.mjs"];
+// The camera center stays near the city, but its viewport may show the
+// surrounding land and water. This is separate from buildable geography.
+
+const regular=LAND_LIMITS;
+const WATER_EXTENT=131072;
+function chartBounds(city){
+  return city?.chart??regular;
+}
+function cameraZoomMin(width,height){
+  // Numerical/readability floor, not a crop to the authored map boundaries.
+  return Math.max(Math.min(.06,(width-48)/(regular.right-regular.left)),width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
+}
+// Reserve a little space around the symbols and fit to the limiting axis.
+// The zoom-out stop always leaves 50% more room than fit, at every aspect ratio.
+function cityCameraFit(points,width,height,top=0,bottom=0){
+  let left=Infinity,right=-Infinity,north=Infinity,south=-Infinity;
+  for(const p of points){
+    left=Math.min(left,p.x);right=Math.max(right,p.x);
+    north=Math.min(north,p.y);south=Math.max(south,p.y);
+  }
+  if(!points.length)left=right=north=south=0;
+  const usable=Math.max(1,height-top-bottom-12);
+  const x=(left+right)/2,y=(north+south)/2;
+  const z=Math.min(1.55,Math.max(1,width-24)/Math.max(382,right-left+124),Math.max(1,usable-16)/Math.max(220,south-north+74));
+  return {x,y,z,spanX:right-left,spanY:south-north,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
+}
+function withinChart(p,city,padding=0){
+  const b=chartBounds(city);
+  return p.x>=b.left+padding&&p.x<=b.right-padding&&p.y>=b.top+padding&&p.y<=b.bottom-padding;
+}
+function constrainCamera(cam,width,height,_anchor,bounds,minimum=cameraZoomMin(width,height)){
+  const z=Math.max(minimum,cam.z);
+  return {x:Math.max(bounds.left,Math.min(bounds.right,cam.x)),
+    y:Math.max(bounds.top,Math.min(bounds.bottom,cam.y)),z};
+}
+const shoreDetailCache=new WeakMap();
+function detailedWater(city){
+  if(shoreDetailCache.has(city.water))return shoreDetailCache.get(city.water);
+  const banks=displayWater(city);
+  const results=banks.map((poly,bank)=>poly.flatMap((p,i)=>{
+    const q=poly[(i+1)%poly.length], dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
+    if(length<44||length>2400||p.some(x=>Math.abs(x)>21000)||q.some(x=>Math.abs(x)>21000))return [p];
+    // Broad, eased shoreline indentations instead of tiny perpendicular
+    // quays. Zero displacement and slope at the ends avoid sawtooth banks.
+    const variant=(i*17+bank*11+city.id*7)%13;
+    const outside=Math.hypot(...p)>1500&&Math.hypot(...q)>1500;
+    const start=length*.14,width=Math.min(length*.65,outside?550:145);
+    const depth=(variant%4===0?-1:1)*Math.min(width*.085,outside?Math.min(city.id===1||city.id===9?10:29,12+variant*2):5+variant*.65);
+    const out=[p];
+    for(let k=0;k<=10;k++){
+      const t=k/10,d=start+width*t,h=depth*Math.sin(Math.PI*t)**2;
+      out.push([p[0]+(dx*d-dy*h)/length,p[1]+(dy*d+dx*h)/length]);
+    }
+    return out;
+  }));
+  shoreDetailCache.set(city.water,results);
+  return results;
+}
+const waterDisplayCache=new WeakMap();
+function displayWater(city){
+  if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
+  const sides=city.waterSeams??[];
+  const polys=city.water.map(poly=>poly.flatMap((p,i)=>{
+    const q=poly[(i+1)%poly.length], cuts=[0,1];
+    for(const [axis,seam] of sides){
+      const t=(seam-p[axis])/(q[axis]-p[axis]);
+      if(t>0&&t<1)cuts.push(t);
+    }
+    const parts=cuts.sort((a,b)=>a-b).map(t=>p.map((v,axis)=>v+t*(q[axis]-v)));
+    const extend=point=>{
+      const result=[...point];
+      for(const [axis,seam,oldEnd] of sides){
+        // Keep real shore geometry close to the chart; only the terminal
+        // cross-section goes to the horizon. Spread far reaches along their
+        // outgoing direction while leaving the first seam exactly unchanged.
+        const fraction=(point[axis]-seam)/(oldEnd-seam);
+        if(fraction>1e-10){
+          const t=Math.min(1,fraction);
+          result[axis]=seam+(Math.sign(oldEnd)*WATER_EXTENT-seam)*(t);
+        }
+      }
+      return result;
+    };
+    return parts.slice(0,-1).flatMap((a,k)=>{
+      const b=parts[k+1],u=extend(a),v=extend(b),out=[u];
+      const side=sides.find(([axis,seam])=>Math.min(u[axis]*Math.sign(seam),v[axis]*Math.sign(seam))>=Math.abs(seam)-.01
+        &&Math.abs(u[axis]-v[axis])>220&&Math.max(Math.abs(u[1-axis]),Math.abs(v[1-axis]))<3400);
+      if(!side)return out;
+      const [axis,seam]=side,sign=Math.sign(seam);
+      // All nearby channels on the same side share the same eased drift:
+      // each pair of banks remains parallel in the far reach and separate
+      // channels cannot cross just because they continue off the chart.
+      for(const d of [220,480,810,1220,1750,2500,3500,5100,7400,10800,15200,21900]){
+        const position=seam+sign*d,t=(position-u[axis])/(v[axis]-u[axis]);
+        if(t<=0||t>=1)continue;
+        out.push(u.map((x,j)=>j===axis?position:x+(v[j]-x)*t));
+      }
+      out.splice(1,out.length-1,...out.slice(1).sort((a,b)=>(a[axis]-b[axis])*Math.sign(v[axis]-u[axis])));
+      return out;
+    });
+  })).map(poly=>poly.map(p=>{
+    const result=[...p];
+    for(const [axis,seam] of sides){
+      const d=(p[axis]-seam)*Math.sign(seam);
+      if(d<1e-8||Math.abs(p[1-axis])>3400)continue;
+      const phase=city.id*.91+(seam<0?1.39:0)+(axis?1.25:0);
+      const envelope=(1-Math.exp(-d/1200))*Math.max(0,1-d/21900);
+      result[1-axis]+=envelope*(510*Math.sin(d/1730+phase)+275*Math.sin(d/755+phase*.6));
+    }
+    return result;
+  }));
+  waterDisplayCache.set(city.water,polys);return polys;
+}
+return {displayWater, chartBounds, cameraZoomMin, cityCameraFit, constrainCamera, detailedWater, WATER_EXTENT};
+})();
+
 // opening.mjs
 __headwayModules["opening.mjs"] = (() => {
 // The atlas anchors define the starting neighborhoods, not fixed stations.
@@ -576,6 +695,7 @@ const {curveSpeedLimit, isQuarterTurn, stationCornerLimit} = __headwayModules["t
 const {Heap} = __headwayModules["priority-queue.mjs"];
 const {routeTopology, nextStop, direction, connectedRoutes} = __headwayModules["route-topology.mjs"];
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
+const {displayWater} = __headwayModules["camera.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {LOCOS_PER_LINE: lineCapacity} = __headwayModules["fleet-limit.mjs"];
 const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek} = __headwayModules["service.mjs"];
@@ -589,7 +709,6 @@ const LOCOS_PER_LINE=lineCapacity;
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
-const STATION_LIMIT=192;
 const RULES_VERSION=25;
 const MAX_LINES=7;
 const BALANCE=Object.freeze({
@@ -1529,6 +1648,8 @@ class Network {
       const excess=Math.max(0,this.s.stock.loco-Math.max(0,this.fleetLimit()-this.s.trains.length));
       this.s.stock.loco-=excess;this.s.stock.car+=excess;
     }
+    if(this.s.frontierOpen||this.s.stations.some(p=>p.x<LAND_LIMITS.left+65||p.x>LAND_LIMITS.right-65||
+       p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
     this.dirty=true;
@@ -1549,12 +1670,13 @@ class Network {
   }
   spawnDelay(){
     const base=this.city.spawn*(.76+this.rand()*.63);
-    const growth=Math.max(0,this.s.stations.length-25)/12;
-    return base*1.48*(this.dayLength/140)*(1+growth*(.28+growth*.045));
+    const growth=Math.max(0,this.s.stations.length-3);
+    // Mean arrival rate is 1/delay. It tends toward zero without ever
+    // reaching it, while the first few arrivals stay close together.
+    return base*1.32*(this.dayLength/140)*(1+.014*growth+(growth/55)**2.1);
   }
   spawn(){
     const s=this.s,count=s.stations.length;
-    if(count>=STATION_LIMIT)return;
     const growth=Math.max(0,count-25);
     // Let a coastal city expand even if several attempts found no room.
     const extra=growth?Math.min(1150,growth*7+Math.max(0,s.time-1250)*.20):0;
@@ -1595,8 +1717,49 @@ class Network {
       const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations,site);
       this.addStation(origin.x,origin.y,shape,s.time,site);
       this.events.push({type:'station',station:s.stations.length-1,shape});
-      break;
+      return;
     }
+    // Never force an ordinary city to sprawl just because one local draw
+    // missed. Only a genuinely large, crowded network opens the hinterland.
+    if(count<150)return;
+    const search=(origin,site)=>{
+      const shape=naturalStationShape(this.rand(),()=>this.rand(),s.stations,site);
+      this.addStation(origin.x,origin.y,shape,s.time,site);
+      this.events.push({type:'station',station:s.stations.length-1,shape});
+      s.frontierMisses=0;
+    };
+    for(let i=0;i<80;i++){
+      const origin={x:mix(left+65,right-65,this.rand()),y:mix(top+65,bottom-65,this.rand())};
+      const site=this.stationSite(origin,spacing);
+      if(site&&within(site)){search(origin,site);return;}
+    }
+    this.extendGeography();
+    let x=0,y=0;
+    for(const p of s.stations){x=Math.max(x,Math.abs(p.x));y=Math.max(y,Math.abs(p.y));}
+    const misses=s.frontierMisses??0;
+    const margin=130+Math.min(800,misses*20);
+    const outerX=Math.max(-left,right,x+margin),outerY=Math.max(-top,bottom,y+margin);
+    const innerX=outerX-margin,innerY=outerY-margin;
+    // Sample the nearby frontier first. If it is all water or occupied,
+    // a low-probability wider draw has unbounded reach over repeated tries.
+    for(let i=0;i<80;i++){
+      const spread=i<72?1:1+Math.log1p(misses)*this.rand();
+      const xx=outerX*spread, yy=outerY*spread;
+      const side=Math.floor(this.rand()*4),u=this.rand(),v=this.rand();
+      const origin=side<2?{x:(side===0?-1:1)*mix(innerX,xx,u),y:mix(-yy,yy,v)}:
+        {x:mix(-xx,xx,v),y:(side===2?-1:1)*mix(innerY,yy,u)};
+      const site=this.stationSite(origin,spacing);
+      if(site){search(origin,site);return;}
+    }
+    s.frontierMisses=misses+1;
+  }
+  extendGeography(){
+    if(!this.city.waterSeams?.length)return;
+    const water=displayWater(this.city);
+    this.city={...this.city,water,waterSeams:[]};
+    this.s.frontierOpen=true;
+    // Keep an identical shoreline on the newly buildable side of the chart.
+    this.dirty=true;
   }
   stationSite(p,separation){
     const minGap=typeof separation==='function'?separation:()=>separation;
@@ -2519,7 +2682,7 @@ class Network {
     const s=this.s;
     if(s.paused||s.failed!==null||s.reward)return;
     s.time+=dt;
-    if(s.mode!=='Creative'&&s.stations.length<STATION_LIMIT&&s.time>=s.spawnAt){
+    if(s.mode!=='Creative'&&s.time>=s.spawnAt){
       // Check route membership (not passenger count or whether a train is
       // temporarily serving the line). Blocked growth never queues a burst.
       if(s.stations.length-this.geo.memberships.size>=2)s.spawnAt=s.time+3;
@@ -2996,125 +3159,6 @@ function regionalTerrain(city,tx,ty){
 return {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight};
 })();
 
-// camera.mjs
-__headwayModules["camera.mjs"] = (() => {
-const {LAND_LIMITS} = __headwayModules["geography.mjs"];
-// The camera center stays near the city, but its viewport may show the
-// surrounding land and water. This is separate from buildable geography.
-
-const regular=LAND_LIMITS;
-const WATER_EXTENT=131072;
-function chartBounds(city){
-  return city?.chart??regular;
-}
-function cameraZoomMin(width,height){
-  // Numerical/readability floor, not a crop to the authored map boundaries.
-  return Math.max(Math.min(.06,(width-48)/(regular.right-regular.left)),width/(WATER_EXTENT-1600),height/(WATER_EXTENT-1600));
-}
-// Reserve a little space around the symbols and fit to the limiting axis.
-// The zoom-out stop always leaves 50% more room than fit, at every aspect ratio.
-function cityCameraFit(points,width,height,top=0,bottom=0){
-  let left=Infinity,right=-Infinity,north=Infinity,south=-Infinity;
-  for(const p of points){
-    left=Math.min(left,p.x);right=Math.max(right,p.x);
-    north=Math.min(north,p.y);south=Math.max(south,p.y);
-  }
-  if(!points.length)left=right=north=south=0;
-  const usable=Math.max(1,height-top-bottom-12);
-  const x=(left+right)/2,y=(north+south)/2;
-  const z=Math.min(1.55,Math.max(1,width-24)/Math.max(382,right-left+124),Math.max(1,usable-16)/Math.max(220,south-north+74));
-  return {x,y,z,spanX:right-left,spanY:south-north,anchor:[.5,top>0?(top+usable/2)/height:.48],minimum:Math.max(cameraZoomMin(width,height),z/1.5)};
-}
-function withinChart(p,city,padding=0){
-  const b=chartBounds(city);
-  return p.x>=b.left+padding&&p.x<=b.right-padding&&p.y>=b.top+padding&&p.y<=b.bottom-padding;
-}
-function constrainCamera(cam,width,height,_anchor,bounds,minimum=cameraZoomMin(width,height)){
-  const z=Math.max(minimum,cam.z);
-  return {x:Math.max(bounds.left,Math.min(bounds.right,cam.x)),
-    y:Math.max(bounds.top,Math.min(bounds.bottom,cam.y)),z};
-}
-const shoreDetailCache=new WeakMap();
-function detailedWater(city){
-  if(shoreDetailCache.has(city.water))return shoreDetailCache.get(city.water);
-  const banks=displayWater(city);
-  const results=banks.map((poly,bank)=>poly.flatMap((p,i)=>{
-    const q=poly[(i+1)%poly.length], dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
-    if(length<44||length>2400||p.some(x=>Math.abs(x)>21000)||q.some(x=>Math.abs(x)>21000))return [p];
-    // Broad, eased shoreline indentations instead of tiny perpendicular
-    // quays. Zero displacement and slope at the ends avoid sawtooth banks.
-    const variant=(i*17+bank*11+city.id*7)%13;
-    const outside=Math.hypot(...p)>1500&&Math.hypot(...q)>1500;
-    const start=length*.14,width=Math.min(length*.65,outside?550:145);
-    const depth=(variant%4===0?-1:1)*Math.min(width*.085,outside?Math.min(city.id===1||city.id===9?10:29,12+variant*2):5+variant*.65);
-    const out=[p];
-    for(let k=0;k<=10;k++){
-      const t=k/10,d=start+width*t,h=depth*Math.sin(Math.PI*t)**2;
-      out.push([p[0]+(dx*d-dy*h)/length,p[1]+(dy*d+dx*h)/length]);
-    }
-    return out;
-  }));
-  shoreDetailCache.set(city.water,results);
-  return results;
-}
-const waterDisplayCache=new WeakMap();
-function displayWater(city){
-  if(waterDisplayCache.has(city.water))return waterDisplayCache.get(city.water);
-  const sides=city.waterSeams??[];
-  const polys=city.water.map(poly=>poly.flatMap((p,i)=>{
-    const q=poly[(i+1)%poly.length], cuts=[0,1];
-    for(const [axis,seam] of sides){
-      const t=(seam-p[axis])/(q[axis]-p[axis]);
-      if(t>0&&t<1)cuts.push(t);
-    }
-    const parts=cuts.sort((a,b)=>a-b).map(t=>p.map((v,axis)=>v+t*(q[axis]-v)));
-    const extend=point=>{
-      const result=[...point];
-      for(const [axis,seam,oldEnd] of sides){
-        // Keep real shore geometry close to the chart; only the terminal
-        // cross-section goes to the horizon. Spread far reaches along their
-        // outgoing direction while leaving the first seam exactly unchanged.
-        const fraction=(point[axis]-seam)/(oldEnd-seam);
-        if(fraction>1e-10){
-          const t=Math.min(1,fraction);
-          result[axis]=seam+(Math.sign(oldEnd)*WATER_EXTENT-seam)*(t);
-        }
-      }
-      return result;
-    };
-    return parts.slice(0,-1).flatMap((a,k)=>{
-      const b=parts[k+1],u=extend(a),v=extend(b),out=[u];
-      const side=sides.find(([axis,seam])=>Math.min(u[axis]*Math.sign(seam),v[axis]*Math.sign(seam))>=Math.abs(seam)-.01
-        &&Math.abs(u[axis]-v[axis])>220&&Math.max(Math.abs(u[1-axis]),Math.abs(v[1-axis]))<3400);
-      if(!side)return out;
-      const [axis,seam]=side,sign=Math.sign(seam);
-      // All nearby channels on the same side share the same eased drift:
-      // each pair of banks remains parallel in the far reach and separate
-      // channels cannot cross just because they continue off the chart.
-      for(const d of [220,480,810,1220,1750,2500,3500,5100,7400,10800,15200,21900]){
-        const position=seam+sign*d,t=(position-u[axis])/(v[axis]-u[axis]);
-        if(t<=0||t>=1)continue;
-        out.push(u.map((x,j)=>j===axis?position:x+(v[j]-x)*t));
-      }
-      out.splice(1,out.length-1,...out.slice(1).sort((a,b)=>(a[axis]-b[axis])*Math.sign(v[axis]-u[axis])));
-      return out;
-    });
-  })).map(poly=>poly.map(p=>{
-    const result=[...p];
-    for(const [axis,seam] of sides){
-      const d=(p[axis]-seam)*Math.sign(seam);
-      if(d<1e-8||Math.abs(p[1-axis])>3400)continue;
-      const phase=city.id*.91+(seam<0?1.39:0)+(axis?1.25:0);
-      const envelope=(1-Math.exp(-d/1200))*Math.max(0,1-d/21900);
-      result[1-axis]+=envelope*(510*Math.sin(d/1730+phase)+275*Math.sin(d/755+phase*.6));
-    }
-    return result;
-  }));
-  waterDisplayCache.set(city.water,polys);return polys;
-}
-return {chartBounds, cameraZoomMin, cityCameraFit, constrainCamera, displayWater, detailedWater, WATER_EXTENT};
-})();
-
 // map.mjs
 __headwayModules["map.mjs"] = (() => {
 const {atlasBackdrop, cityLandscape, cityDistricts, regionalTerrain, regionTileBounds, reliefLandforms, sunlight} = __headwayModules["terrain.mjs"];
@@ -3380,7 +3424,7 @@ class MapView {
   }
   frame(n,dt,drag=false,kind='game',instant=false){
     this.resize();
-    this.bounds=chartBounds(n.city);
+    const chart=chartBounds(n.city);
     const points=n.s.stations;
     const wide=kind==='home'&&this.w>680;
     const menu=kind==='home'&&!wide?document.querySelector('.home-content'):null;
@@ -3396,8 +3440,12 @@ class MapView {
         bounds:cityCameraFit(points,this.w,this.h,top,bottom)};
     }
     const bounds=this.fitInputs.bounds,fit=kind==='game'?bounds:null;
+    const {spanX,spanY}=bounds;
+    this.bounds=fit?{left:Math.min(chart.left,bounds.x-spanX/2-120),
+      right:Math.max(chart.right,bounds.x+spanX/2+120),top:Math.min(chart.top,bounds.y-spanY/2-120),
+      bottom:Math.max(chart.bottom,bounds.y+spanY/2+120)}:chart;
     const {x,y}=bounds;
-    this.minZoom=fit?.minimum;
+    this.minZoom=fit?(spanX>chart.right-chart.left||spanY>chart.bottom-chart.top?fit.z/1.5:fit.minimum):undefined;
     const demoTop=Math.max(0,Math.min(this.h-1,menuBottom+12));
     const demoHeight=Math.max(1,this.h-demoTop-14);
     this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.5,(demoTop+demoHeight/2)/this.h]:[.5,.48]);
@@ -3760,10 +3808,11 @@ class MapView {
       const bounds=regionTileBounds(left,top,left+w/z,top+h/z);
       const hasDetail=z>.25;
       const regionKey=bounds.join(':')+'/'+hasDetail;
+      const tileCount=(bounds[2]-bounds[0]+1)*(bounds[3]-bounds[1]+1);
       if(this.regionKey!==regionKey||!this.regionFrame){
         const region=regionalTypes.map(()=>new Path2D());
         const texture=hasDetail?regionalTypes.map(()=>new Path2D()):null;
-        for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
+        if(tileCount<=2500)for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
           const key=x+':'+y;
           let tile=this.regionCache.get(key);
           if(!tile){

@@ -262,7 +262,7 @@ export class MapView {
   }
   frame(n,dt,drag=false,kind='game',instant=false){
     this.resize();
-    this.bounds=chartBounds(n.city);
+    const chart=chartBounds(n.city);
     const points=n.s.stations;
     const wide=kind==='home'&&this.w>680;
     const menu=kind==='home'&&!wide?document.querySelector('.home-content'):null;
@@ -278,8 +278,12 @@ export class MapView {
         bounds:cityCameraFit(points,this.w,this.h,top,bottom)};
     }
     const bounds=this.fitInputs.bounds,fit=kind==='game'?bounds:null;
+    const {spanX,spanY}=bounds;
+    this.bounds=fit?{left:Math.min(chart.left,bounds.x-spanX/2-120),
+      right:Math.max(chart.right,bounds.x+spanX/2+120),top:Math.min(chart.top,bounds.y-spanY/2-120),
+      bottom:Math.max(chart.bottom,bounds.y+spanY/2+120)}:chart;
     const {x,y}=bounds;
-    this.minZoom=fit?.minimum;
+    this.minZoom=fit?(spanX>chart.right-chart.left||spanY>chart.bottom-chart.top?fit.z/1.5:fit.minimum):undefined;
     const demoTop=Math.max(0,Math.min(this.h-1,menuBottom+12));
     const demoHeight=Math.max(1,this.h-demoTop-14);
     this.anchor=fit?.anchor??(wide?[.71,.51]:kind==='home'?[.5,(demoTop+demoHeight/2)/this.h]:[.5,.48]);
@@ -642,10 +646,11 @@ export class MapView {
       const bounds=regionTileBounds(left,top,left+w/z,top+h/z);
       const hasDetail=z>.25;
       const regionKey=bounds.join(':')+'/'+hasDetail;
+      const tileCount=(bounds[2]-bounds[0]+1)*(bounds[3]-bounds[1]+1);
       if(this.regionKey!==regionKey||!this.regionFrame){
         const region=regionalTypes.map(()=>new Path2D());
         const texture=hasDetail?regionalTypes.map(()=>new Path2D()):null;
-        for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
+        if(tileCount<=2500)for(let y=bounds[1];y<=bounds[3];y++)for(let x=bounds[0];x<=bounds[2];x++){
           const key=x+':'+y;
           let tile=this.regionCache.get(key);
           if(!tile){
