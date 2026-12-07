@@ -269,6 +269,7 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
 .save-warning {max-width:1000px;margin:16px auto 0;color:var(--warn);font-size:13px}
 
 #replace-service {
+  pointer-events:auto;
   width:min(440px,calc(100% - 32px));margin:auto;padding:clamp(20px,5vw,30px);
   border:1px solid var(--rule);border-radius:18px;background:var(--land);color:var(--ink);
   box-shadow:0 12px 40px #0004;

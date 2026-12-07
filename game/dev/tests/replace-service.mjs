@@ -3,6 +3,8 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const app=readFileSync(new URL('../../src/app.mjs',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../../index.html',import.meta.url),'utf8');
+const css=readFileSync(new URL('../../../game/style.css',import.meta.url),'utf8');
+assert.match(css,/#replace-service\s*\{[^}]*pointer-events:\s*auto/,'the modal must receive pointer events despite its parent');
 const dialog=html.match(/<dialog id="replace-service"[\s\S]*?<\/dialog>/)?.[0];
 assert(dialog?.includes('aria-labelledby="replace-title"'));
 assert(dialog?.includes('aria-describedby="replace-description"'));
