@@ -14,11 +14,17 @@ const crescent=[
   ...Array.from({length:25},(_,i)=>{const a=-Math.PI*.31-i*Math.PI*1.38/24;return [Math.cos(a),Math.sin(a)];}),
   ...Array.from({length:23},(_,i)=>{const t=(i+1)/24;return [.562-.64*Math.sin(Math.PI*t),.827*(1-2*t)];})
 ];
+// Soft shoulders and a shallow cleft stay recognizable at rider size.
+const heart=Array.from({length:48},(_,i)=>{
+  const t=i*TAU/48;
+  return [.91*Math.sin(t)**3,
+    -(12*Math.cos(t)-4.5*Math.cos(2*t)-1.8*Math.cos(3*t)-.7*Math.cos(4*t)+3.6)/17.5];
+});
 const outline=[
   polygon(48),polygon(3),[[-.77,-.77],[.77,-.77],[.77,.77],[-.77,.77]],polygon(4),
   polygon(10).map(([x,y],i)=>i%2?[x*.46,y*.46]:[x,y]),
   [[-.31,-.92],[.31,-.92],[.31,-.31],[.92,-.31],[.92,.31],[.31,.31],[.31,.92],[-.31,.92],[-.31,.31],[-.92,.31],[-.92,-.31],[-.31,-.31]],
-  polygon(5),[[-.79,-.67],[-.43,-.76],[0,-.88],[.43,-.76],[.79,-.67],[.72,.16],[.49,.56],[0,1.03],[-.49,.56],[-.72,.16]],crescent
+  polygon(5),[[-.79,-.67],[-.43,-.76],[0,-.88],[.43,-.76],[.79,-.67],[.72,.16],[.49,.56],[0,1.03],[-.49,.56],[-.72,.16]],crescent,heart
 ];
 function inkCenter(vertices){
   let area=0,x=0,y=0;
@@ -189,8 +195,11 @@ function polyline(ctx,points){ctx.moveTo(points[0].x,points[0].y);
 // Equal width made the square's long perimeter and corners dominate.
 // Treat the circle as the reference and tune the silhouettes, not their
 // passenger glyphs. The same scale applies to outlines, hubs and route dots.
-export const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08,1.12];
+export const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08,1.12,1.10];
 export const trackStrokeWidth=(scale,focus=false)=>(focus?6.6:5.7)*scale;
+// Separate tracks in map units, not screen units. A tiny gap shrinks as
+// you zoom out and is never enlarged by the symbol-size compensation.
+export const paintedRailWidth=zoom=>maxRailWidth+.7-Math.min(.7,1.6/zoom);
 const queueVisible=20;
 const queueColumns=5;
 export function queuePosition(p,index,r,scale,side=0){
@@ -227,7 +236,7 @@ export class MapView {
     this.settings=settings;
     this.w=0;this.h=0;
     this.cam={x:0,y:0,z:1};this.anchor=[.5,.48];this.bounds=chartBounds();
-    this.flights=[];this.placements=[];this.angles=new Map();this.queueSides=new Map();this.queueSlots=new Map();
+    this.flights=[];this.angles=new Map();this.queueSides=new Map();this.queueSlots=new Map();
     this.resize();
   }
   theme(){
@@ -445,7 +454,6 @@ export class MapView {
     if(p&&event.type==='leave'){
       this.flights.push({event,p,start:performance.now()});
     }
-    if(event.type==='placement')this.placements.push({line:event.line,start:performance.now()});
   }
   stroke(path,color,width){
     const ctx=this.ctx;
@@ -793,9 +801,8 @@ export class MapView {
       this.membershipInput=routes;
       this.membership=preview?connectedRoutes(routes):n.geo.memberships??connectedRoutes(routes);
     }
-    this.placements=this.placements.filter(e=>now-e.start<230);
     const viewLeft=this.cam.x-w*this.anchor[0]/z,viewTop=this.cam.y-h*this.anchor[1]/z;
-    const viewRight=viewLeft+w/z,viewBottom=viewTop+h/z;
+    const viewRight=viewLeft+w/z,viewBottom=viewTop+h/z,railWidth=paintedRailWidth(z);
     const trackVisible=p=>!p.bounds||(p.bounds[1]+12>=viewLeft&&p.bounds[0]-12<=viewRight&&
       p.bounds[3]+12>=viewTop&&p.bounds[2]-12<=viewBottom);
     const drawRoutes=underwater=>{
@@ -803,7 +810,6 @@ export class MapView {
       ctx.clip(underwater?this.waterPath:this.landPath,underwater?'nonzero':'evenodd');
       for(const r of routes){
         const focus=options.focus===r.id||options.track?.line===r.id||preview?.line===r.id;
-        const placement=this.placements.find(e=>e.line===r.id);
         for(const [a,b] of edges(r)){
           const key=edgeKey(a,b),path=lines.get(r.id)?.get(key);
           if(!path||!trackVisible(path))continue;
@@ -811,15 +817,15 @@ export class MapView {
           const changed=preview&&(!old||old.points.length!==path.points.length||
             old.points.some((p,i)=>dist(p,path.points[i])>.01));
           ctx.globalAlpha=changed?(preview.invalid?.42:.73):options.focus!=null&&!focus?.68:1;
-          const width=Math.min(maxRailWidth,trackStrokeWidth(size,focus)),color=changed&&preview.invalid?warn:palette[r.id];
+          const width=railWidth,color=changed&&preview.invalid?warn:palette[r.id];
           if(underwater){
             ctx.lineCap='butt';
             ctx.setLineDash([6*size,4*size]);
             this.stroke(path,changed&&preview.invalid?warn:wetPalette[r.id],width);
             ctx.setLineDash([]);
           }else{
-            this.stroke(path,land,Math.min(maxRailWidth+.55,width+1.35*size));
-            this.stroke(path,color,Math.min(maxRailWidth,width+(placement?.55*size*(1-(now-placement.start)/230):0)));
+            this.stroke(path,land,width+Math.min(.45,.65/z));
+            this.stroke(path,color,width);
           }
           if(this.settings.access&&!underwater){
             ctx.setLineDash([1.5*size,(4+r.id*2)*size]);

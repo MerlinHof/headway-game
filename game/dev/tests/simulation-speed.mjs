@@ -10,6 +10,24 @@ for(const rate of [1,2,4]){
   for(let t=100;t<=1000;t+=100)clock.frame(t,rate,advance);
   assert.equal(steps,60*rate,'a ten-fps viewport keeps full wall-time rate');
 }
+for(const rate of [1,2,4]){
+  let spent=0,steps=0;
+  const clock=new SimulationClock(STEP,0,{workNow:()=>spent});
+  for(let t=250;t<=2000;t+=250){
+    clock.frame(t,rate,()=>{steps++;spent+=.09;});
+    assert.equal(clock.debt<STEP,true,'a 4fps viewport does not build debt when simulation work is affordable');
+  }
+  assert.equal(steps,120*rate,'4fps does not slow down the game clock or simulation at any speed');
+}
+{
+  let spent=0,steps=0;
+  const clock=new SimulationClock(STEP,0,{workNow:()=>spent});
+  clock.frame(250,4,()=>{steps++;spent+=1;});
+  assert.equal(steps,8,'a slow processor yields to the rest of the frame');
+  assert(clock.debt>.8,'unpaid simulation time stays queued');
+  clock.frame(250,4,()=>{steps++;spent+=.04;});
+  assert.equal(steps,60,'visible queued time is caught up when affordable');
+}
 assert.equal(simRate(null),1,'older saves with no speed still run');
 {
   const clock=new SimulationClock(STEP,0);

@@ -75,18 +75,27 @@ export function following(current,others,cruise){
     // An oncoming train can be just ahead in the cycle after reversing,
     // but it never becomes a physical obstacle in the opposite direction.
     const phase=t=>t.dir===1?t.front:2*axis.length-t.front;
-    let gap=Infinity;
+    const cycle=axis.length*(axis.loop?1:2);
+    let gap=Infinity,behind=Infinity;
     for(const next of others){
       if(next.id===current.id||next.active===false)continue;
       if(axis.loop&&next.dir!==current.dir)continue;
       const raw=axis.loop?(next.front-current.front)*current.dir:phase(next)-phase(current);
-      const ahead=mod(raw,axis.length*(axis.loop?1:2));
-      if(ahead===0&&next.id>current.id)continue;
-      gap=Math.min(gap,ahead);
+      const ahead=mod(raw,cycle);
+      const after=ahead===0&&next.id<current.id;
+      gap=Math.min(gap,ahead||(after?0:cycle));
+      behind=Math.min(behind,ahead?cycle-ahead:after?cycle:0);
     }
     const target=axis.length/LOCOS_PER_LINE;
     const t=clamp(1-gap/(.88*target),0,1);
-    speed*=1-.76*t*t*(3-2*t);
+    // Cut speed a little earlier if the train is at the back of a
+    // convoy with a wide gap behind it. The fixed L/5 target is still
+    // the baseline; this changes speed only under a large imbalance.
+    // Only use measured live train geometry for this extra correction.
+    const imbalance=Number.isFinite(current.rear)&&behind>target
+      ?clamp((behind*.42-gap)/(target*1.25),0,1)*clamp((target*3-gap)/target,0,1):0;
+    const recovery=.69*imbalance*imbalance*(3-2*imbalance);
+    speed*=1-Math.max(recovery,.76*t*t*(3-2*t));
   }
   return {space,speed:Math.min(safe,speed),pace:speed,safe};
 }

@@ -37,7 +37,7 @@ const previewView=new MapView($('preview'),settings);
 let strings=settings.language==='de'?DE:EN,screen='home';
 let cityPick=profile.cityPick??game?.s.city??0,modePick=profile.modePick??'Standard',selected=null,hoverLine=null,armed=null,gesture=null;
 let noticeTimer, transitionTimer, atlasPreview, lastFrame=performance.now(),saveClock=0;
-const simulationClock=new SimulationClock(STEP,lastFrame);
+const simulationClock=new SimulationClock(STEP,lastFrame,{workNow:()=>performance.now()});
 let lastHud=0,frameAverage=16.7,framesSeen=0,hudKey='',rewardsKey='',dragPoint=null,tipIndex=-1,tipUntil=0,shapePick=0,keyboardStop=null;
 let selectedTrain=null,cameraGesture=null;
 const touches=new Map();
@@ -884,7 +884,7 @@ $('cancel-train-move').onclick=()=>{
 };
 const picker=document.createElement('select');
 picker.id='shape-picker';picker.hidden=true;picker.setAttribute('aria-label','Station shape');
-for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⛨','☾'].entries()){
+for(const [i,mark] of ['○','△','□','◇','☆','✚','⬠','⛨','☾','♡'].entries()){
   const option=document.createElement('option');option.value=i;option.textContent=mark;picker.append(option);
 }
 picker.onchange=()=>{shapePick=Number(picker.value);};

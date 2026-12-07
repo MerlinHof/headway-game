@@ -10,7 +10,7 @@ import {routeAxis,formationInterval,following,intervalGap,serviceStats,activity,
 import {DEMAND_TUNING,networkDemand,ridershipAt,stationMarket,tripDestination,neighborhoodDensity,naturalStationShape} from './commute.mjs';
 import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 
-export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent'];
+export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent','heart'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
 export const RULES_VERSION=25;
@@ -465,7 +465,7 @@ function crossingCount(path,other,stations){
       const hit=point(a.x+t*dx,a.y+t*dy);
       // The meeting under a shared symbol is intended. A crossover in
       // its approach is not, even when it happens at a sampled vertex.
-      if(common.some(p=>dist(p,hit)<21)||hits.some(p=>dist(p,hit)<5))continue;
+      if(common.some(p=>dist(p,hit)<12)||hits.some(p=>dist(p,hit)<5))continue;
       hits.push(hit);
     }
   }
@@ -495,12 +495,12 @@ function corridorCost(path,others,stations){
 }
 export const laneGap=8.2;
 export const maxRailWidth=laneGap-.7;
-function parallelPath(path,others){
+export function parallelPath(path,others,stations){
   const omit=pair(path.from,path.to);
   const neighbors=others.filter(other=>pair(other.from,other.to)!==omit&&
     other.bounds[1]+13>=path.bounds[0]&&other.bounds[0]-13<=path.bounds[1]&&
     other.bounds[3]+13>=path.bounds[2]&&other.bounds[2]-13<=path.bounds[3]);
-  if(!neighbors.length||path.length<30)return path;
+  if(!neighbors.length||path.length<18)return path;
   const marks=[...new Set([...path.lengths,...Array.from({length:Math.ceil(path.length/7)},(_,i)=>i*7)])].sort((a,b)=>a-b);
   const projections=marks.map(s=>{
     const p=atDistance(path,s);
@@ -521,22 +521,51 @@ function parallelPath(path,others){
     }
     return {p,sin,cos,occupied};
   });
-  if(!projections.some(q=>q.occupied.some(n=>Math.abs(n)<maxRailWidth)))return path;
+  const overlaps=projections.map((q,i)=>q.occupied.some(n=>Math.abs(n)<maxRailWidth)?i:-1)
+    .filter(i=>i>=0);
+  if(!overlaps.length)return path;
+  // Solve the smallest displacement on each side, relative to the actual
+  // neighboring rail (not to this leg's original centerline). Otherwise
+  // partly stacked tracks are either left stacked or shoved a lane too far.
+  const shifts=dir=>{
+    const required=overlaps.map(i=>{
+      let value=0;
+      const occupied=projections[i].occupied.map(n=>n*dir).sort((a,b)=>a-b);
+      for(const center of occupied)if(Math.abs(center-value)<laneGap-1e-5)value=center+laneGap;
+      return value;
+    });
+    let cursor=0;
+    return marks.map((s,i)=>{
+      while(cursor<overlaps.length-1&&marks[overlaps[cursor+1]]<=s)cursor++;
+      let displacement=0;
+      // Preserve the full separation across an actual shared run. A
+      // smooth shoulder outside that run rejoins the original centerline.
+      for(let k=Math.max(0,cursor-5);k<overlaps.length&&k<=cursor+6;k++){
+        const d=Math.abs(marks[overlaps[k]]-s);
+        const t=clamp(1-d/30,0,1);
+        displacement=Math.max(displacement,required[k]*t*t*(3-2*t));
+      }
+      const t=clamp(Math.min(s,path.length-s)/12,0,1);
+      const shift=dir*displacement*t*t*(3-2*t);
+      const {p,sin,cos}=projections[i];
+      return {p:point(p.x-sin*shift,p.y+cos*shift),shift};
+    });
+  };
+  const make=dir=>{
+    const shifted=shifts(dir),result={...measuredPath(shifted.map(q=>q.p)),
+      from:path.from,to:path.to,approach:path.approach,departure:path.departure};
+    result.bounds=pathBounds(result);
+    const extra=neighbors.reduce((sum,other)=>sum+Math.max(0,
+      crossingCount(result,other,stations)-crossingCount(path,other,stations)),0);
+    const residual=overlaps.reduce((sum,i)=>sum+projections[i].occupied
+      .filter(n=>Math.abs(n-shifted[i].shift)<maxRailWidth&&Math.min(marks[i],path.length-marks[i])>12).length,0);
+    return {result,extra,residual,cost:shifted.reduce((sum,q)=>sum+Math.abs(q.shift),0)};
+  };
   const orientation=path.from<path.to?1:-1;
-  // Select a single lane for the shared run, so a curved or partly coincident track never swaps sides.
-  const options=[1,-1,2,-2,3,-3,4,-4].map(n=>n*orientation*laneGap);
-  const active=projections.filter(q=>q.occupied.some(n=>Math.abs(n)<maxRailWidth));
-  const cost=shift=>active.reduce((sum,q)=>sum+q.occupied.filter(n=>Math.abs(n-shift)<maxRailWidth).length,0);
-  const lane=options.reduce((best,value)=>cost(value)<cost(best)?value:best,options[0]);
-  const overlaps=marks.filter((_,i)=>projections[i].occupied.some(n=>Math.abs(n)<maxRailWidth));
-  const points=marks.map((s,i)=>{
-    const {p,sin,cos}=projections[i];
-    const nearby=Math.min(...overlaps.map(distance=>Math.abs(distance-s)));
-    const weight=clamp(1-nearby/31,0,1)*clamp(Math.min(s,path.length-s)/15,0,1);
-    const smoothed=weight*weight*(3-2*weight)*lane;
-    return point(p.x-sin*smoothed,p.y+cos*smoothed);
-  });
-  return {...measuredPath(points),from:path.from,to:path.to,approach:path.approach,departure:path.departure};
+  const [best]=[make(orientation),make(-orientation)].sort((a,b)=>
+    a.extra-b.extra||a.residual-b.residual||a.cost-b.cost);
+  return best.result;
+
 }
 const pathBounds=path=>[
   Math.min(...path.points.map(p=>p.x)),Math.max(...path.points.map(p=>p.x)),
@@ -653,7 +682,7 @@ function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city
     const cost=plan.reduce((sum,o,i)=>sum+o.baseCost+(i?turnCost(plan[i-1],o):0),loop?turnCost(plan.at(-1),plan[0]):0);
     return {plan,paths,conflict,crossed,crossings,wetLegs,wetCount,cost:cost+crossings*crossingCost};
   }
-  const compare=(a,b)=>a.conflict.count-b.conflict.count||a.wetCount-b.wetCount||a.cost-b.cost;
+  const compare=(a,b)=>a.conflict.count-b.conflict.count||a.wetCount-b.wetCount||a.crossings-b.crossings||a.cost-b.cost;
   let best=evaluate(initial),front=[best];
   if(!best.conflict.count&&!best.crossings&&!best.wetCount)return best;
   // Preview runs during a drag. Bound the work on a long, tangled route.
@@ -884,13 +913,15 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
     const candidates=makeCandidates(legs.some(([a,b])=>(shared.get(pair(a,b))??0)>=140));
     const context=[legs,route.loop,smooth,classic?[]:rendered,stations,city,preferDry];
     let track=uncrossTrack(chooseRoute(candidates,route.loop),candidates,...context);
-    if(track.conflict.count){
+    if(track.conflict.count||track.crossings){
       canonical.clear();
       const rescue=makeCandidates(true);
       const expanded=rescue.map((options,i)=>options.sort((a,b)=>a.baseCost-b.baseCost)
         .filter((o,k,all)=>all.findIndex(p=>o.pts.length===p.pts.length&&o.pts.every((q,n)=>dist(q,p.pts[n])<.001))===k));
-      const alternative=uncrossTrack(chooseRoute(expanded,route.loop),expanded,...context,320);
-      if(alternative.conflict.count<track.conflict.count)track=alternative;
+      const alternative=uncrossTrack(chooseRoute(expanded,route.loop),expanded,...context,track.conflict.count?320:108);
+      if(alternative.conflict.count<track.conflict.count||
+         (alternative.conflict.count===track.conflict.count&&alternative.wetCount<=track.wetCount&&
+          alternative.crossings<track.crossings))track=alternative;
       canonical.clear();
     }
     const planned=track.plan;
@@ -906,7 +937,7 @@ export function geometry(city,stations,routes,style='smooth',previous=null,prefe
     for(const [i,[a,b]] of legs.entries()){
       const path=track.paths[i];
       if(separated&&groups.get(pair(a,b)).ids.length===1){
-        final[i]=parallelPath(path,others);
+        final[i]=parallelPath(path,others,stations);
         final[i].bounds??=pathBounds(final[i]);
         const requested=alignment.get(pair(a,b));
         if(final[i]!==path&&(trackConflicts(final,route.loop).count>track.conflict.count||

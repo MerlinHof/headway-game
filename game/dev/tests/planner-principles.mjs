@@ -63,3 +63,17 @@ for(const ids of [[0,1,2,3],[3,2,1,0]]){
   assert(Math.abs(leg.approach-b.departure)<.001);
   assert.equal(scene.conflicts.size,0);
 }
+
+// Two lines meet at a station, but should not cross again just outside
+// the station marker. Previously the smoother candidate accepted this swap.
+const fork=fixture([[194,7],[62,195],[268,270],[344,120],[212,189]]);
+const branch=plan(fork,[{id:0,ids:[0,1,2],loop:false},{id:1,ids:[3,1,4],loop:false}]);
+const segments=line=>[...branch.lines.get(line).values()].filter(p=>p.from<p.to)
+  .flatMap(p=>p.points.slice(1).map((b,i)=>[p.points[i],b]));
+for(const [a,b] of segments(0))for(const [c,d] of segments(1)){
+  const ux=b.x-a.x,uy=b.y-a.y,vx=d.x-c.x,vy=d.y-c.y,det=ux*vy-uy*vx;
+  if(Math.abs(det)<1e-8)continue;
+  const dx=c.x-a.x,dy=c.y-a.y,t=(dx*vy-dy*vx)/det,u=(dx*uy-dy*ux)/det;
+  if(t<0||t>1||u<0||u>1)continue;
+  assert(dist({x:a.x+t*ux,y:a.y+t*uy},fork[1])<18,'no crossover outside the shared station');
+}

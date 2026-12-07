@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {Network,atDistance,dist} from '../../src/network.mjs';
+import {Network,atDistance,dist,project,laneGap,parallelPath,pathOf} from '../../src/network.mjs';
+import {paintedRailWidth} from '../../src/map.mjs';
 function fixture(stations){
   const n=new Network(0,'Creative',233,null,{},true);
   n.city.water=[];
@@ -34,4 +35,23 @@ for(const [x,y] of [[14,180],[105,96],[180,3],[-32,74],[100,-8],[0,-55]]){
       assert(Math.abs(dx)<1e-8||Math.abs(dy)<1e-8||Math.abs(Math.abs(dx)-Math.abs(dy))<1e-8);
     }
   }
+}
+
+// Two geometrically coincident but independently connected legs, laid in
+// reverse direction. Both must remain visible through the common straightaway.
+const stacked=fixture([[-200,0],[210,0],[-180,1.2],[165,1.2]]).s.stations;
+const [pa,pb,c,d]=stacked;
+const first={...pathOf([pa,pb]),from:0,to:1,bounds:[pa.x,pb.x,pa.y,pb.y]};
+const second=parallelPath({...pathOf([d,c]),from:3,to:2,bounds:[c.x,d.x,c.y,d.y]},
+  [first],stacked);
+for(let x=-110;x<=110;x+=11){
+  const left=atDistance(first,x+200);
+  let nearest=Infinity;
+  for(let i=1;i<second.points.length;i++)
+    nearest=Math.min(nearest,project(left,second.points[i-1],second.points[i]).gap);
+  assert(Math.abs(nearest-laneGap)<.1,'use the minimum lane displacement, not pa second gap');
+}
+for(const z of [.12,.2,.4,.75,1,1.8,2.4,4.2]){
+  const visibleGap=(laneGap-paintedRailWidth(z))*z;
+  assert(visibleGap>0&&visibleGap<=1.601);
 }
