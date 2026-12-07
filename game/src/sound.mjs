@@ -206,7 +206,7 @@ export class Sound {
     const movers=new Map();
     if(playing){
       for(const train of n.s.trains){
-        if(train.dwell>0||train.velocity<2)continue;
+        if(!Number.isFinite(train.velocity)||train.dwell>0||train.velocity<2||!(city.speed>0))continue;
         const drive=Math.min(1,train.velocity/city.speed);
         const activity=movers.get(train.line)??{drive:0,occupancy:0,count:0};
         activity.drive=Math.max(activity.drive,drive);

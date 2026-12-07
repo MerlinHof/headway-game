@@ -196,7 +196,9 @@ function offset(pts,amount){
   const normal=(a,b)=>{const d=dist(a,b);return point((a.y-b.y)/d,(b.x-a.x)/d)};
   return pts.map((p,i)=>{
     const a=i?normal(pts[i-1],p):normal(p,pts[1]), b=i<pts.length-1?normal(p,pts[i+1]):a;
-    const m=amount/(1+a.x*b.x+a.y*b.y);
+    const denominator=1+a.x*b.x+a.y*b.y;
+    // A lane offset at a hairpin cannot use a miter with zero denominator.
+    const m=Math.abs(denominator)<1e-6?0:amount/denominator;
     return point(p.x+m*(a.x+b.x),p.y+m*(a.y+b.y));
   });
 }
@@ -1022,7 +1024,21 @@ export class Network {
        p.y<LAND_LIMITS.top+65||p.y>LAND_LIMITS.bottom-65))this.extendGeography();
     const preferences=new Map(this.s.trackChoices.map(([id,choices])=>[id,new Map(choices)]));
     this.geo=geometry(this.city,this.s.stations,this.s.routes,this.s.trackStyle,preferences);
+    for(const train of this.s.trains)this.repairTrainMotion(train);
     this.dirty=true;
+  }
+  repairTrainMotion(train){
+    const path=this.trainPath(train);
+    if(!Number.isFinite(train.velocity))train.velocity=0;
+    if(!Number.isFinite(train.dwell))train.dwell=0;
+    if(!Number.isFinite(train.incomingSpacing))train.incomingSpacing=CAR_SPACING;
+    if(!Number.isFinite(train.distance)){
+      // JSON saves represent NaN as null. Use the last valid position if
+      // present; otherwise start on the recorded leg, not at a global point.
+      train.distance=Number.isFinite(train.prev)?train.prev:train.parked?path?.length??0:0;
+    }
+    if(path&&Number.isFinite(path.length))train.distance=clamp(train.distance,0,path.length);
+    if(!Number.isFinite(train.prev))train.prev=train.distance;
   }
   rand(){
     let x=this.s.rng;
@@ -1530,7 +1546,7 @@ export class Network {
       tailDistance=tail.gap<=13?tail.distance:head.distance-Math.abs(front.distance-back.distance);
     }
     const result=formationInterval(axis,train,headDistance,tailDistance);
-    if(!result)return null;
+    if(!result||!Number.isFinite(result.front)||!Number.isFinite(result.back)||!(axis.length>0))return null;
     const footprint=includeBodies?{
       nose:result.front+result.dir*bodyReach(0),
       rear:result.back-result.dir*bodyReach(train.cars)
@@ -2160,6 +2176,7 @@ export class Network {
     this.graph();
     const lineTrains=new Map();
     for(const t of s.trains){
+      if(!Number.isFinite(t.distance)||!Number.isFinite(t.velocity))this.repairTrainMotion(t);
       if(!lineTrains.has(t.line))lineTrains.set(t.line,[]);
       lineTrains.get(t.line).push(t);
     }
@@ -2204,12 +2221,13 @@ export class Network {
       // Smooth the service-speed correction separately; changes such as
       // the leader reversing should not cause a sudden throttle jump.
       const lastPace=pace.get(t)??this.city.speed;
-      const speedTarget=follow?.pace??this.city.speed;
+      const speedTarget=Number.isFinite(follow?.pace)?follow.pace:this.city.speed;
       const nextPace=mix(lastPace,speedTarget,paceEase);
       pace.set(t,nextPace);
       t.velocity=Math.min(t.velocity,Math.max(nextPace,t.velocity-100*dt));
-      if(follow)t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
-      const movement=Math.min(t.velocity*dt,follow?.space??Infinity);
+      if(Number.isFinite(follow?.safe))t.velocity=Math.min(t.velocity,Math.max(follow.safe,t.velocity-155*dt));
+      if(!Number.isFinite(t.velocity))t.velocity=0;
+      const movement=Math.min(t.velocity*dt,Number.isFinite(follow?.space)?follow.space:Infinity);
       if(movement<t.velocity*dt)t.velocity=movement/dt;
       let travelled=Math.min(movement,Math.max(0,remaining));
       const riders=t.people.length;
