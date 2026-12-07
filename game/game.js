@@ -9,9 +9,9 @@ const quarterTurn=Math.PI/2;
 const curveFraction=.80,braking=64,platformRun=18;
 const isQuarterTurn=angle=>angle>=quarterTurn-.025;
 
-function stationCornerLimit(cruise,remaining){
+function stationCornerLimit(cruise,remaining,brake=braking){
   const reduced=cruise*curveFraction;
-  return Math.min(cruise,Math.sqrt(reduced*reduced+2*braking*Math.max(0,remaining-platformRun)));
+  return Math.min(cruise,Math.sqrt(reduced*reduced+2*brake*Math.max(0,remaining-platformRun)));
 }
 const windows=new WeakMap();
 
@@ -38,52 +38,24 @@ function sharpCurves(path){
   }
   flush();windows.set(path,corners);return corners;
 }
-function curveSpeedLimit(path,distance,cruise){
-
+function curveSpeedLimit(path,distance,cruise,brake=braking){
   for(const [start,end] of sharpCurves(path)){
     if(distance>end)continue;
-    return stationCornerLimit(cruise,start+platformRun-distance);
+    return stationCornerLimit(cruise,start+platformRun-distance,brake);
   }
   return cruise;
 }
 
-// Express units use line speed on straight track and a separate braking
-// envelope before significant curves. Service stops impose their own envelope.
+// Acceleration and stop braking differ by train; the curve rule does not.
 const EXPRESS_SPEED=3.6;
 const EXPRESS_ACCEL=170;
 const EXPRESS_BRAKE=235;
 function expressCurveLimit(path,distance,base){
-  const max=base*EXPRESS_SPEED;
-  let cap=max;
-  for(const [start,end] of expressBends(path)){
-    if(end<distance)continue;
-    const reduced=base*.93;
-    cap=Math.min(cap,Math.sqrt(reduced*reduced+2*EXPRESS_BRAKE*Math.max(0,start-distance)));
-    if(cap===max)break;
-  }
-  return cap;
+  return curveSpeedLimit(path,distance,base*EXPRESS_SPEED,EXPRESS_BRAKE);
 }
-const fastBendCache=new WeakMap();
-function expressBends(path){
-  if(fastBendCache.has(path))return fastBendCache.get(path);
-  const corners=[],{points,lengths}=path;
-  let run=null;
-  const flush=()=>{
-    if(run&&Math.abs(run.angle)>=Math.PI/7){
-      corners.push([Math.max(0,run.start-8),Math.min(path.length,run.end+8)]);
-    }
-    run=null;
-  };
-  for(let i=1;i<points.length-1;i++){
-    const a=points[i-1],p=points[i],b=points[i+1];
-    if(Math.hypot(p.x-a.x,p.y-a.y)<1e-5||Math.hypot(b.x-p.x,b.y-p.y)<1e-5)continue;
-    const delta=Math.atan2(b.y-p.y,b.x-p.x)-Math.atan2(p.y-a.y,p.x-a.x);
-    const angle=Math.atan2(Math.sin(delta),Math.cos(delta)),at=lengths[i];
-    if(Math.abs(angle)<.005)continue;
-    if(run&&(at-run.end>19||Math.sign(angle)!==Math.sign(run.angle)))flush();
-    if(run){run.angle+=angle;run.end=at;}else run={angle,start:at,end:at};
-  }
-  flush();fastBendCache.set(path,corners);return corners;
+function quarterTurnDelay(cruise,acceleration,brake){
+  const lost=cruise*(1-curveFraction);
+  return .5*(lost/cruise)*lost*(1/acceleration+1/brake)+2*platformRun*(1/(cruise*curveFraction)-1/cruise);
 }
 const fastTripCache=new WeakMap();
 // Timetable approximation: run between stops, not length divided by top speed.
@@ -101,7 +73,7 @@ function expressTripTime(path,base){
   }
   speeds.set(base,time);return time;
 }
-return {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime};
+return {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime, quarterTurnDelay};
 })();
 
 // priority-queue.mjs
@@ -915,7 +887,7 @@ return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestinatio
 
 // network.mjs
 __headwayModules["network.mjs"] = (() => {
-const {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime} = __headwayModules["track-speed.mjs"];
+const {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime, quarterTurnDelay} = __headwayModules["track-speed.mjs"];
 const {Heap} = __headwayModules["priority-queue.mjs"];
 const {routeTopology, nextStop, direction, connectedRoutes, localHookCost} = __headwayModules["route-topology.mjs"];
 const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.mjs"];
@@ -1967,6 +1939,7 @@ class Network {
   }
   repairTrainMotion(train){
     const path=this.trainPath(train);
+    if(train.stopPlan==='bend')train.stopPlan=null;
     if(!Number.isFinite(train.velocity))train.velocity=0;
     if(!Number.isFinite(train.dwell))train.dwell=0;
     if(!Number.isFinite(train.incomingSpacing))train.incomingSpacing=CAR_SPACING;
@@ -2782,7 +2755,7 @@ class Network {
       for(let leg=0;leg<route.ids.length*2&&eta<90;leg++){
         const [to,nextDir]=nextStop(route,at,dir);
         const key=node(at,nextDir);
-        const bendDelay=this.stationBendDelay(route,paths,at,dir);
+        const bendDelay=this.stationBendDelay(route,paths,at,dir,train);
         eta+=bendDelay;
         add(key,eta+Math.max(0,fullness-.55-leg*.1)*7);
         const path=paths.get(edgeKey(at,to));
@@ -2794,7 +2767,7 @@ class Network {
   }
   serviceTravelTime(route,paths,from,to,dir,train){
     const path=paths.get(edgeKey(from,to));
-    const dwell=this.city.dwell,bend=this.stationBendDelay(route,paths,from,dir);
+    const dwell=this.city.dwell,bend=this.stationBendDelay(route,paths,from,dir,train);
     return this.legTravelTime(path,train)+dwell+bend;
   }
   graph(){
@@ -2818,7 +2791,7 @@ class Network {
         if(!count)continue;
         const train={kind};
         const loopTime=edges(r).reduce((sum,[a,b])=>sum+this.legTravelTime(paths.get(edgeKey(a,b)),train),0)+
-          r.ids.reduce((sum,id)=>sum+this.stationBendDelay(r,paths,id,1),0);
+          r.ids.reduce((sum,id)=>sum+this.stationBendDelay(r,paths,id,1,train),0);
         const interval=loopTime/count*(r.loop?.55:.85);
         const wait=clamp(interval,1.4,16);
         for(const id of r.ids)for(const dir of [-1,1]){
@@ -2867,18 +2840,15 @@ class Network {
     const b=outgoing.departure??atDistance(outgoing,Math.min(32,outgoing.length*.36)).angle;
     return angleBetween(a,b);
   }
-  sharpStationBend(incoming,outgoing){return this.stationTurn(incoming,outgoing)>Math.PI/2+.025;}
-  stationBendDelay(route,paths,stop,dir){
+  stationBendDelay(route,paths,stop,dir,train={kind:'loco'}){
     if(!route||!paths)return 0;
     const i=routeTopology(route).index.get(stop);
     if(i===undefined||!route.loop&&(i===0||i===route.ids.length-1))return 0;
     const count=route.ids.length,prev=route.ids[(i-dir+count)%count],next=route.ids[(i+dir+count)%count];
-    if(!this.sharpStationBend(paths.get(edgeKey(prev,stop)),paths.get(edgeKey(stop,next))))return 0;
-    // Braking at 130 and accelerating at 100 each lose half their transition
-    // time relative to rolling through at line speed, plus the safety hold.
-    return this.bendHold()+this.city.speed*(1/260+1/200);
+    if(!isQuarterTurn(this.stationTurn(paths.get(edgeKey(prev,stop)),paths.get(edgeKey(stop,next)))))return 0;
+    const express=train.kind==='express';
+    return quarterTurnDelay(this.trainCruise(train),express?EXPRESS_ACCEL:100,express?EXPRESS_BRAKE:64);
   }
-  bendHold(){return .4;}
   returnsToStation(train,rider,station){
     const next=this.nextByShape[rider.shape];
     let node=trainNode(train,train.to,train.dir);
@@ -3050,7 +3020,7 @@ class Network {
   }
   arrive(t,path){
     const station=this.s.stations[t.to],route=this.route(t.line),previous=t.from;
-    const technical=t.stopPlan==='bend',stopping=t.stopPlan!==false,speed=t.velocity;
+    const stopping=t.stopPlan!==false,speed=t.velocity;
     if(route&&!route.ids.includes(station.id)&&this.startRecovery(t,path))return;
     t.stopPlan=null;
     t.incomingSpacing=vehiclePose(t,path,path.length,0,this.reversesNext(t)).spacing;
@@ -3068,16 +3038,6 @@ class Network {
     t.distance=future?0:path.length;t.prev=t.distance;t.velocity=stopping?0:speed;
     if(!stopping&&future){
       t.passStops=(t.passStops??0)+1;
-      return;
-    }
-    if(technical&&future){
-      // Stop without pretending to exchange passengers. Through riders do
-      // still experience the hold and count it as an intermediate stop.
-      t.dwell=this.bendHold();
-      for(const rider of t.people)if(rider.intermediate){
-        rider.intermediate.stops++;
-        rider.intermediate.seconds+=t.dwell;
-      }
       return;
     }
     this.startExchange(t,station,future,true);
@@ -3185,20 +3145,16 @@ class Network {
       }else{
         const brakingDistance=t.velocity*t.velocity/(2*brake)+(express?Math.max(12,t.velocity*dt*2):2);
         if(t.stopPlan==null&&remaining<=brakingDistance){
-          t.stopPlan=this.needsStop(t)||(this.sharpStationBend(path,this.pathAfter(t))?'bend':false);
+          t.stopPlan=this.needsStop(t);
         }
         let speed=t.stopPlan?Math.max(6,Math.sqrt(Math.max(0,remaining)*2*brake)):cruise;
-        if(express&&!t.stopPlan){
-          const bend=this.stationTurn(path,this.pathAfter(t));
-          if(bend>=Math.PI/7)speed=Math.min(speed,Math.sqrt((this.city.speed*.93)**2+2*brake*Math.max(0,remaining-12)));
-          if(t.distance<14&&this.stationTurn(t.history[0],path)>=Math.PI/7)
-            speed=Math.min(speed,this.city.speed*.93);
-        }
-        if(!t.stopPlan&&remaining<90&&isQuarterTurn(this.stationTurn(path,this.pathAfter(t)))){
-          speed=Math.min(speed,stationCornerLimit(this.city.speed,remaining));
+        const turnBrake=express?EXPRESS_BRAKE:undefined;
+        if(!t.stopPlan&&remaining<(express?cruise*cruise/EXPRESS_BRAKE+18:90)&&
+            isQuarterTurn(this.stationTurn(path,this.pathAfter(t)))){
+          speed=Math.min(speed,stationCornerLimit(cruise,remaining,turnBrake));
         }
         if(!t.stopPlan&&t.distance<18&&isQuarterTurn(this.stationTurn(t.history[0],path))){
-          speed=Math.min(speed,stationCornerLimit(this.city.speed,0));
+          speed=Math.min(speed,stationCornerLimit(cruise,0,turnBrake));
         }
         t.velocity=Math.min(cruise,t.velocity+accel*dt,speed,
           express?expressCurveLimit(path,t.distance,this.city.speed):curveSpeedLimit(path,t.distance,cruise));

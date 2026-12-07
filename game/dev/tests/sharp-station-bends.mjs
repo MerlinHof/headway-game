@@ -31,48 +31,32 @@ function atMiddle(f){
   return n.s.time;
 }
 
-const straight=fixture(0),rightAngle=fixture(Math.PI/2),acute=fixture(3*Math.PI/4,{rider:true});
-assert.equal(rightAngle.n.stationBendDelay(rightAngle.route,rightAngle.paths,rightAngle.b.id,1),0);
-assert.equal(straight.n.stationBendDelay(straight.route,straight.paths,straight.b.id,1),0);
-const {n,a,b,c,route,paths,t}=acute;
-const delay=n.stationBendDelay(route,paths,b.id,1);
-assert(delay>n.bendHold());
-assert.equal(n.stationBendDelay(route,paths,b.id,-1),delay,'same hold running in reverse');
-assert.equal(n.stationBendDelay(route,paths,c.id,1),0,'terminal reversal is handled separately');
-assert(n.sharpStationBend(measuredPath([{x:-100,y:0},{x:0,y:0}]),
-  measuredPath([{x:0,y:0},{x:-100,y:100}])), 'saved path without metadata is supported');
-const eta=(f)=>f.n.departures(f.route,[f.t],f.paths).get('0/'+f.b.id+'/1');
-assert(Math.abs(eta(acute)-eta(straight)-delay)<1e-8,'departure ETA includes the stop');
-n.dirty=straight.n.dirty=true;n.graph();straight.n.graph();
-assert(Math.abs(n.cost[c.shape].get('0/'+b.id+'/1')-
-  straight.n.cost[straight.c.shape].get('0/'+straight.b.id+'/1')-delay)<1e-8,'route cost includes the stop');
-
-const straightArrival=atMiddle(straight),bendArrival=atMiddle(acute);
-assert(straight.t.velocity>0&&straight.t.passStops===1,'quiet straight station is passed normally');
-assert(bendArrival>straightArrival,'train brakes on the approach');
-assert.equal(t.velocity,0);
-assert.equal(t.distance,0);
-assert.equal(t.exchange,null,'no fake passenger exchange');
-assert.equal(t.dwell,n.bendHold());
-assert.deepEqual(t.people[0].intermediate,{stops:1,seconds:n.bendHold()});
-for(let i=0;i<12;i++)n.tick(STEP);
-assert.equal(t.velocity,0,'held at a full stop before accelerating');
-for(let i=0;i<2000&&n.s.score===0;i++)n.tick(STEP);
-assert.equal(n.s.score,1,'through rider still reaches the final station');
-assert.equal(n.statistics().intermediateStops.average,1);
-
-const reverse=fixture(3*Math.PI/4);
-Object.assign(reverse.t,{from:reverse.c.id,to:reverse.b.id,dir:-1});
-atMiddle(reverse);
-assert.equal(reverse.t.velocity,0);
-assert.equal(reverse.t.dwell,reverse.n.bendHold());
-assert.equal(reverse.t.to,reverse.a.id);
-
+for(const kind of ['loco','express']){
+  for(const [angle,sharp] of [[0,false],[Math.PI/4,false],[Math.PI/2,true],[3*Math.PI/4,true]]){
+    const f=fixture(angle,{rider:true}),{n,a,b,c,route,paths,t}=f;
+    const length=900;
+    for(const [from,to,approach,start] of [
+      [a,b,0,0],[b,c,0,angle],[b,a,Math.PI,Math.PI],[c,b,angle+Math.PI,Math.PI]
+    ]){
+      const shape=measuredPath([{x:0,y:0},{x:length,y:0}]);
+      paths.set(from.id+':'+to.id,{...shape,from:from.id,to:to.id,approach,departure:start});
+    }
+    t.kind=kind;
+    const cruise=n.trainCruise(t);
+    const delay=n.stationBendDelay(route,paths,b.id,1,t);
+    assert.equal(delay>0,sharp);
+    assert.equal(n.stationBendDelay(route,paths,b.id,-1,t),delay);
+    assert.equal(n.stationBendDelay(route,paths,c.id,1,t),0);
+    atMiddle(f);
+    assert(Math.abs(t.velocity/cruise-(sharp?.8:1))<.015,kind+' rolling speed at '+angle);
+    assert(!t.exchange&&t.dwell===0&&t.passStops===1,'no technical stop');
+    assert.deepEqual(t.people[0].intermediate,{stops:0,seconds:0});
+  }
+}
 const busy=fixture(3*Math.PI/4,{boarding:true});
 atMiddle(busy);
 assert.equal(busy.t.velocity,0);
 assert(busy.t.exchange,'normal passenger service happens when needed');
 for(let i=0;i<600&&busy.t.exchange;i++)busy.n.tick(STEP);
 assert.equal(busy.t.people.length,1);
-assert.equal(busy.t.exchange,null);
-console.log('PASS acute turns brake to zero in both directions, dwell without fictitious exchanges, and count in ETA and through-rider statistics.');
+console.log('PASS both train types coast through gentle bends, roll through 90° and 135° bends at 80%, and still stop for passengers.');
