@@ -34,8 +34,8 @@ const p=draftPlan(n,g);
 assert(!p.error);assert.equal(p.geo.total,0,'preview takes the actual dry route');
 assert.equal(draftPlan(n,g),p,'pointer samples of same snapped route do not replan');
 assert.equal(n.geo,oldGeo);assert.equal(JSON.stringify(n.s),before);
-assert.notEqual(p.geo.lines.get(1).get('1:2').points[0].y,oldGeo.lines.get(1).get('1:2').points[0].y,
-  'preview also moves the companion line into its parallel lane');
+assert.equal(p.geo.lines.get(1),oldGeo.lines.get(1),'preview leaves the companion line alone');
+assert.notEqual(p.geo.lines.get(0).get('1:2').lane,p.geo.lines.get(1).get('1:2').lane,'only the edited line takes a new lane');
 assert.equal(n.commitEdit(p),'');
 assert.equal(n.geo,p.geo,'commit installs the exact geometry rendered in the preview');
 

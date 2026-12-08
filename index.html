@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#161e25">
   <title>Headway</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23161e25%27/%3E%3Cpath d=%27M6 22h7L24 11h3M6 13h7l11 11h3%27 fill=%27none%27 stroke=%27%23edc663%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./game/style.css?v=51">
-  <script defer src="./game/game.js?v=53"></script>
+  <link rel="stylesheet" href="./game/style.css?v=54">
+  <script defer src="./game/game.js?v=55"></script>
 </head>
 <body>
   <canvas id="map" aria-label="Interactive railway map"></canvas>
@@ -84,7 +84,7 @@
           <p id="city-desc"></p>
           <div id="modes" aria-label="Game modes"></div>
           <p id="mode-desc"></p>
-          <button class="primary" id="start" data-t="start">Start service</button>
+          <button class="primary" id="start" data-t="start">Start new service</button>
         </article>
       </div>
     </section>
@@ -105,15 +105,6 @@
       </div>
       <p class="save-warning" id="save-warning" data-t="saveWarning" role="status" hidden>Browser autosave is unavailable. Progress won’t be saved here.</p>
     </section>
-    <dialog id="replace-service" aria-labelledby="replace-title" aria-describedby="replace-description">
-      <small id="replace-current"></small>
-      <h2 id="replace-title" data-t="confirmReplace">Replace your saved service?</h2>
-      <p id="replace-description" data-t="replaceDescription">Starting a new service replaces your current city. Your records and unlocks stay.</p>
-      <form method="dialog" class="replace-actions">
-        <button class="text-button" value="cancel" autofocus data-t="replaceCancel">Keep current service</button>
-        <button class="primary" value="replace" data-t="replaceStart">Start new service</button>
-      </form>
-    </dialog>
     <section id="reward" class="screen overlay" aria-labelledby="reward-title" hidden>
       <div><small class="eyebrow" id="reward-week"></small><h2 id="reward-title" data-t="upgrade">Expand service</h2>
       <div id="grant-summary"><span data-icon="loco"></span><span id="grant-label"></span></div>

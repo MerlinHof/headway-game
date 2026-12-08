@@ -8,7 +8,7 @@ import {Script} from 'node:vm';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const sourceDir=resolve(root,'src');
-const entry='app.mjs';
+function build(entry,output){
 const modules=new Map(), order=[], visiting=new Set();
 const identifier='[A-Za-z_$][A-Za-z0-9_$]*';
 const binding=new RegExp('^('+identifier+')(?:\\s+as\\s+('+identifier+'))?$');
@@ -52,6 +52,9 @@ for(const {name,body,imports,exports} of order) {
 }
 lines.push('})();','');
 const bundle=lines.join('\n');
-new Script(bundle,{filename:'game/game.js'});
+new Script(bundle,{filename:output});
 
-writeFileSync(resolve(root,'game.js'),bundle);
+writeFileSync(resolve(root,output),bundle);
+}
+build('app.mjs','game.js');
+build('polish-worker.mjs','polish-worker.js');

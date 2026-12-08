@@ -19,7 +19,9 @@ Start with three stations. Draw your first line, watch the city grow, and see if
 **Online:** [Open Headway](https://metro.merlinhof.de/), choose a city, and start service.  
 **Offline:** [Download the ZIP](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip), unzip it, then double-click **`index.html`**. Keep the **`game/`** folder beside it. No install, terminal, or internet connection is needed to play offline.
 
-Your city saves in the browser when local storage is available. Reopen it in the same browser and in the same place (online or the same local file) to resume. Starting a new city over an active run asks for confirmation.
+Route edits replan only the line you drag. After you let go, Headway looks for a cleaner network layout without changing your stations, lines or crossing permits.
+
+Your city saves in the browser when local storage is available. Reopen it in the same browser and in the same place (online or the same local file) to resume. **Start new service** immediately replaces the saved run. Records and unlocks stay.
 
 | 1 · Connect | 2 · Keep up | 3 · Rethink |
 | :--- | :--- | :--- |

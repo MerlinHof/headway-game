@@ -269,17 +269,6 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
 }
 .save-warning {max-width:1000px;margin:16px auto 0;color:var(--warn);font-size:13px}
 
-#replace-service {
-  pointer-events:auto;
-  width:min(440px,calc(100% - 32px));margin:auto;padding:clamp(20px,5vw,30px);
-  border:1px solid var(--rule);border-radius:18px;background:var(--land);color:var(--ink);
-  box-shadow:0 12px 40px #0004;
-}
-#replace-service::backdrop {background:color-mix(in srgb,var(--land) 58%,transparent)}
-#replace-service h2 {margin:8px 0 0;font-size:clamp(23px,6vw,32px);line-height:1.08}
-#replace-service p {color:var(--muted);margin:12px 0 20px;line-height:1.42}
-.replace-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
-
 @media (min-width:476px) and (max-width:680px) {
   #home {align-items:flex-start;padding-top:clamp(20px,7dvh,54px);padding-bottom:12px}
   .home-content {padding-block:12px 8px}

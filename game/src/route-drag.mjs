@@ -35,7 +35,7 @@ export function draftPlan(game,gesture){
   const key=gesture.id+'/'+Number(draft.loop)+'/'+draft.ids.join('/');
   const cached=gesture.planned;
   if(cached?.game===game&&cached.base===game.geo&&cached.key===key)return cached.plan;
-  const plan=game.planEdit(gesture.id,draft.ids,draft.loop);
+  const plan=game.planEdit(gesture.id,draft.ids,draft.loop,true);
   gesture.planned={game,base:game.geo,key,plan};
   return plan;
 }

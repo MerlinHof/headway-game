@@ -23,6 +23,9 @@ try {
   assert.equal(script,readFileSync(new URL('game.js',folder),'utf8'),'bundled game must match source');
   generate();
   assert.equal(readFileSync(join(tmp,'game.js'),'utf8'),script);
+  const worker=readFileSync(join(tmp,'polish-worker.js'),'utf8');
+  assert.doesNotThrow(()=>new Script(worker));
+  assert.equal(worker,readFileSync(new URL('polish-worker.js',folder),'utf8'),'bundled worker must match source');
   console.log('PASS root index launches a separate, reproducible classic game bundle.');
 } finally {
   rmSync(tmp,{recursive:true,force:true});

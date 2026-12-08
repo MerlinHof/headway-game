@@ -1,4 +1,4 @@
-import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet} from './network.mjs';
+import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, edges, atDistance, clamp, colors, dist, wet, storeRails} from './network.mjs';
 import {MapView,previewLink,lineInk} from './map.mjs';
 import {cityHour,clockLabel,cityMinutes,serviceDay} from './daylight.mjs';
 import {SimulationClock,simRate} from './sim-clock.mjs';
@@ -7,6 +7,7 @@ import {Sound} from './sound.mjs';
 import {snapTrack,snapCoach,inInventory} from './drop.mjs';
 import {EN,DE,icon,cityGerman} from './ui.mjs';
 import {departureDrag,routePress,draftPlan} from './route-drag.mjs';
+import {RoutePolish} from './route-polish.mjs';
 import {freshCitySeed} from './opening.mjs';
 
 import {SAVE_KEY,SAVE_FORMAT,readSave} from './save.mjs';
@@ -42,8 +43,13 @@ let lastHud=0,frameAverage=16.7,framesSeen=0,hudKey='',rewardsKey='',dragPoint=n
 let selectedTrain=null,cameraGesture=null;
 const touches=new Map();
 const systemTheme=matchMedia('(prefers-color-scheme:light)');
+const routePolish=new RoutePolish({
+  ready:network=>game===network&&screen==='game'&&!gesture&&!cameraGesture&&!document.hidden,
+  applied:saveInIdle
+});
 
 function save(){
+  if(game)game.s.rails??=storeRails(game.geo,game.s.routes);
   const state={version,settings,profile,run:game?.s??null};
   let stored=true;
   try{localStorage.setItem(cacheKey,JSON.stringify(state));}catch{stored=false;}
@@ -135,7 +141,10 @@ function show(id){
     renderStatistics();$('statistics').scrollTop=0;
     $('statistics-title').focus({preventScroll:true});
   }
-  if(screen==='game')$('map').focus({preventScroll:true});
+  if(screen==='game'){
+    $('map').focus({preventScroll:true});
+    routePolish.queue(game);
+  }else routePolish.cancel();
   hudKey='';
 }
 
@@ -194,24 +203,7 @@ function renderAtlas(){
   previewView.frame(atlasPreview,0,false,'preview',true);
   previewView.draw(atlasPreview,1,{noQueues:true});
 }
-const replacementDialog=$('replace-service');
-let pendingReplacement=null;
-replacementDialog.addEventListener('close',()=>{
-  const options=pendingReplacement;pendingReplacement=null;
-  if(options&&replacementDialog.returnValue==='replace'){
-    progress();
-    begin(...options);
-  }else if(screen==='atlas')$('start').focus({preventScroll:true});
-});
-function begin(city,mode,replace=true,seed=null,challenge=null,challengeRules=RULES_VERSION){
-  if(replace&&game&&game.s.failed===null){
-    if(replacementDialog.open)return;
-    pendingReplacement=[city,mode,false,seed,challenge,challengeRules];
-    $('replace-current').textContent=game.city.name+' · '+strings[game.s.mode];
-    replacementDialog.returnValue='cancel';
-    replacementDialog.showModal();
-    return;
-  }
+function begin(city,mode,seed=null,challenge=null,challengeRules=RULES_VERSION){
   clearTimeout(transitionTimer);
   const scenario=mode==='Daily'?(seed===null?dailyScenario():{city,day:challenge,seed}):null;
   game=new Network(scenario?.city??city,mode,scenario?.seed??seed??freshCitySeed(),null,
@@ -478,10 +470,10 @@ function afterEdit(id,before){
   save();
 }
 function edit(id,ids,loop,extend=false,plan=null){
-  const previous=game.geo.total,error=plan?game.commitEdit(plan):game.edit(id,ids,loop);
+  const previous=game.geo.total,error=game.commitEdit(plan??game.planEdit(id,ids,loop,true));
   if(error){reject(error);return false;}
   if(extend)uiSound('extend');
-  afterEdit(id,previous);return true;
+  afterEdit(id,previous);routePolish.queue(game);return true;
 }
 function routeAtStation(p){
   const n=game,r=n.route(selected);
@@ -958,12 +950,12 @@ $('station-tool').onclick=()=>{
 };
 $('atlas-open').onclick=()=>{progress();modePick=profile.modePick??'Standard';show('atlas');uiSound();};
 $('daily').onclick=()=>{modePick='Daily';show('atlas');uiSound();};
-$('start').onclick=()=>begin(cityPick,modePick);
+$('start').onclick=()=>{progress();begin(cityPick,modePick);};
 $('resume').onclick=()=>{show(game.s.failed!==null?'results':game.s.reward?'reward':'game');uiSound();};
 $('settings-open').onclick=()=>{show('settings');uiSound();};
 $('retry').onclick=()=>{
   const s=game.s, sameDaily=s.mode==='Daily'&&s.challengeRules===RULES_VERSION;
-  begin(s.city,s.mode,false,sameDaily?s.seed:null,sameDaily?s.challenge:null);
+  begin(s.city,s.mode,sameDaily?s.seed:null,sameDaily?s.challenge:null);
 };
 $('freeplay').onclick=()=>{
   game.s.mode='Endless';game.s.failed=null;game.s.paused=false;
@@ -1088,6 +1080,7 @@ function loop(now){
   if(n===game){
     for(const action of n.events.splice(0)){
       const p=n.s.stations[action.station];
+      if(action.type==='station'&&live)routePolish.queue(n);
       if(p)action.register=clamp(Math.round(-p.y/260),-1,1);
       if(p)action.pan=clamp((p.x-view.cam.x)*view.cam.z/Math.max(1,view.w*.5),-.7,.7);
       sound.event(action,n.city);view.event(n,action);
@@ -1139,7 +1132,7 @@ function loop(now){
 document.addEventListener('visibilitychange',()=>{
   simulationClock.reset(performance.now());
   if(document.hidden){cancelDrag();sound.ctx?.suspend().catch(()=>{});save();}
-  else if(sound.ctx)sound.activate();
+  else{if(sound.ctx)sound.activate();if(game&&screen==='game')routePolish.queue(game);}
 });
 window.addEventListener('pagehide',save);
 window.addEventListener('pageshow',event=>{

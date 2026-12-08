@@ -1,53 +1,51 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {EN,DE} from '../../src/ui.mjs';
+
 const app=readFileSync(new URL('../../src/app.mjs',import.meta.url),'utf8');
 const html=readFileSync(new URL('../../../index.html',import.meta.url),'utf8');
-const css=readFileSync(new URL('../../../game/style.css',import.meta.url),'utf8');
-assert.match(css,/#replace-service\s*\{[^}]*pointer-events:\s*auto/,'the modal must receive pointer events despite its parent');
-const dialog=html.match(/<dialog id="replace-service"[\s\S]*?<\/dialog>/)?.[0];
-assert(dialog?.includes('aria-labelledby="replace-title"'));
-assert(dialog?.includes('aria-describedby="replace-description"'));
-assert.match(dialog, /<form method="dialog"/);
-assert.match(dialog, /value="cancel" autofocus/);
-assert.match(dialog, /value="replace"/);
-assert.doesNotMatch(app, /\bconfirm\(/);
-const flow=app.slice(app.indexOf("const replacementDialog="),app.indexOf("  clearTimeout(transitionTimer);",app.indexOf("function begin(city")));
-function fixture(game){
-  const events=[];
-  let onClose;
-  const dialog={
-    open:false,returnValue:'',
-    addEventListener(type,fn){assert.equal(type,'close');onClose=fn;},
-    showModal(){this.open=true;events.push('open');},
-    dismiss(value){this.open=false;if(value)this.returnValue=value;onClose();}
-  };
+assert.match(html, /id="start" data-t="start">Start new service<\/button>/);
+assert.doesNotMatch(html, /replace-service/);
+assert.equal(EN.start,'Start new service');
+assert.equal(DE.start,'Neuen Betrieb starten');
+
+const begin=app.slice(app.indexOf('function begin('),app.indexOf('function renderReward('));
+const handlers=app.slice(app.indexOf("$('start').onclick"),app.indexOf("$('freeplay').onclick"));
+for(const original of [null,{city:1,mode:'Standard',failed:null},{city:1,mode:'Daily',failed:2,seed:123,challenge:'today',challengeRules:22}]){
+  const events=[],buttons={},profile={records:1};
   const ctx={
-    $:id=>({'replace-service':dialog,'start':{focus:()=>events.push('focus')},'replace-current':{}})[id],
-    progress:()=>events.push('progress'),
-    game,screen:'atlas',strings:{Standard:'Standard'},RULES_VERSION:22,
-    started:(...options)=>events.push(options),
+    $:id=>buttons[id]??={},
+    progress:()=>events.push(['progress',ctx.game?.s??null]),
+    Network:class {constructor(city,mode,seed){this.s={city,mode,seed,failed:null};}},
+    game:original?{s:original}:null,profile,
+    RULES_VERSION:22,debugging:false,transitionTimer:null,clearTimeout(){},
+    freshCitySeed:()=>456,dailyScenario:()=>({city:5,day:'today',seed:123}),
+    view:{frame(){}},cityPick:3,modePick:'Standard',
+    show:id=>events.push(id),uiSound(){},save:()=>events.push(['saved',ctx.game.s])
   };
-  runInNewContext(flow+'started(city,mode,seed,challenge,challengeRules);}',ctx);
-  return {dialog,events,begin:ctx.begin};
+  runInNewContext(begin+handlers,ctx);
+  if(original?.failed===2){
+    buttons.retry.onclick();
+    assert.equal(ctx.game.s.seed,123);
+    assert.equal(ctx.game.s.challenge,'today');
+  }
+  ctx.game=original?{s:original}:null;
+  events.length=0;
+  if(original){
+    buttons.resume.onclick();
+    assert.equal(ctx.game.s,original);
+    assert.deepEqual(events,[original.failed===null?'game':'results']);
+  }
+  for(const mode of ['Standard','Daily']){
+    ctx.game=original?{s:original}:null;
+    ctx.modePick=mode;
+    events.length=0;
+    buttons.start.onclick();
+    assert.deepEqual(events,[['progress',original],'game',['saved',ctx.game.s]]);
+    assert.notEqual(ctx.game.s,original);
+    assert.equal(ctx.game.s.city,mode==='Daily'?5:3);
+    assert.equal(ctx.game.s.mode,mode);
+    assert.equal(ctx.profile,profile);
+  }
 }
-for(const mode of ['Standard','Daily']){
-  const saved={city:{name:'Vellum'},s:{mode:'Standard',failed:null,routes:[]}};
-  const f=fixture(saved);
-  f.begin(3,mode,true,123,'challenge',5);
-  assert.deepEqual(f.events,['open']);
-  f.dialog.dismiss(); // Escape leaves the default cancel result.
-  assert.deepEqual(f.events,['open','focus']);
-  f.begin(3,mode,true,123,'challenge',5);
-  f.dialog.dismiss('cancel');
-  assert.deepEqual(f.events,['open','focus','open','focus']);
-  f.begin(3,mode,true,123,'challenge',5);
-  f.dialog.dismiss('replace');
-  assert.deepEqual(f.events.slice(-2),['progress',[3,mode,123,'challenge',5]]);
-}
-const finished=fixture({s:{failed:4}});
-finished.begin(3,'Standard',false);
-assert.deepEqual(finished.events,[[3,'Standard',null,null,22]]);
-const first=fixture(null);
-first.begin(3,'Standard');
-assert.deepEqual(first.events,[[3,'Standard',null,null,22]]);
