@@ -14,6 +14,8 @@ import {SAVE_KEY,SAVE_FORMAT,readSave} from './save.mjs';
 const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
+// Public release version, independent of the save schema and asset cache keys.
+const RELEASE_VERSION='1.0';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -92,6 +94,7 @@ function translate(){
   $('main-menu').setAttribute('aria-label',strings.home);
   $('delete-line').title=strings.removeRoute+' (Delete)';
   $('station-tool').title=strings.placeStation;
+  for(const button of all('[data-back]'))button.setAttribute('aria-label',strings.back);
   hudKey='';rewardsKey='';
 }
 function exhibit(city,large,seeded=!large){
@@ -134,6 +137,10 @@ function show(id){
   if(screen==='settings')for(const [id,value] of Object.entries(settings)){
     const el=$(id);
     if(el?.type==='checkbox')el.checked=value;else if(el)el.value=value;
+  }
+  if(screen==='info'){
+    $('info-version').textContent=RELEASE_VERSION;
+    $('info-title').focus({preventScroll:true});
   }
   if(screen==='reward')renderReward();
   if(screen==='results')renderResults();
@@ -962,6 +969,7 @@ $('daily').onclick=()=>{modePick='Daily';show('atlas');uiSound();};
 $('start').onclick=()=>{progress();begin(cityPick,modePick);};
 $('resume').onclick=()=>{show(game.s.failed!==null?'results':game.s.reward?'reward':'game');uiSound();};
 $('settings-open').onclick=()=>{show('settings');uiSound();};
+$('info-open').onclick=()=>{show('info');uiSound();};
 $('retry').onclick=()=>{
   const s=game.s, sameDaily=s.mode==='Daily'&&s.challengeRules===RULES_VERSION;
   begin(s.city,s.mode,sameDaily?s.seed:null,sameDaily?s.challenge:null);
@@ -974,7 +982,8 @@ $('freeplay').onclick=()=>{
 $('results-home').onclick=()=>{show('home');uiSound();};
 $('export').onclick=exportMap;
 function back(){
-  if(screen==='settings')show('home');
+  if(screen==='info'){show('settings');$('info-open').focus();}
+  else if(screen==='settings')show('home');
   else if(screen==='statistics')show('game');
   else if(screen==='atlas')show('home');
   else if(screen==='results')show('home');
@@ -1024,7 +1033,6 @@ $('audio-test')?.addEventListener('click',async()=>{
   say(await sound.test()?'audioPlaying':'audioBlocked');
 });
 document.addEventListener('keydown',event=>{
-  if(replacementDialog.open)return; // Escape and focus belong to the modal.
   activateSound(event);
   if(event.key==='Escape'){
     if(gesture||armed){cancelDrag();return;}

@@ -111,6 +111,13 @@ h3 {font-size:clamp(26px,4vw,47px);letter-spacing:-.045em;line-height:1.1}
 #start {margin-top:18px}
 .settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px;max-width:1000px;margin:auto}
 .settings-grid label,.settings-grid>div {display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--rule);gap:12px;min-height:64px}
+.settings-link {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:64px;border-bottom:1px solid var(--rule);text-align:left}
+.settings-link:hover {background:var(--surface)}
+.settings-link span:last-child {color:var(--accent);font-size:25px;line-height:1}
+.info-body {max-width:1000px;margin:auto;line-height:1.55}
+.info-version {display:inline-flex;gap:.45em;padding:6px 12px;border:1px solid var(--rule);border-radius:5px}
+.info-body p {margin:0 0 16px}
+.info-body a {display:inline-flex;align-items:center;min-height:44px;color:var(--accent);text-underline-offset:.2em}
 input[type=range],input[type=checkbox] {accent-color:var(--accent)}
 input[type=range] {width:min(140px,40%)}
 input[type=checkbox] {width:20px;height:20px}

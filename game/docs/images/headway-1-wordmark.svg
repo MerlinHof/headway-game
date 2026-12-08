@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="270" viewBox="0 0 1040 270" role="img" aria-labelledby="t">
+  <title id="t">Headway 1.0, a game of railway networks</title>
+  <rect x="1" y="1" width="1038" height="268" rx="26" fill="#192329"/>
+  <defs><pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#fff" opacity=".055"/></pattern><clipPath id="frame"><rect x="1" y="1" width="1038" height="268" rx="26"/></clipPath></defs>
+  <g clip-path="url(#frame)">
+    <path d="M602-10 690 78h150l83 83h128M590 196h160l52-52h153l56-56h39M688 280l101-101v-51l39-39h222" fill="none" stroke="#2b414b" stroke-width="38" stroke-linejoin="round" opacity=".57"/>
+    <rect width="1040" height="270" fill="url(#grid)"/>
+    <g fill="none" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M639 65h119l82 82h101l76 76h32" stroke="#edc663"/>
+      <path d="M615 215h141l84-84h76l85-85h50" stroke="#70cbd0"/>
+      <path d="M768 278v-54l72-72v-58l64-64h118" stroke="#e98072"/>
+    </g>
+    <g fill="#192329" stroke="#f3efe3" stroke-width="4">
+      <circle cx="639" cy="65" r="13"/><circle cx="615" cy="215" r="13"/>
+      <rect x="828" y="133" width="24" height="24" rx="4"/>
+      <path d="m941 133 14 14-14 14-14-14z" stroke-linejoin="round"/>
+      <path d="m916 121 13 22h-26z" stroke-linejoin="round"/>
+      <circle cx="1001" cy="46" r="11"/>
+    </g>
+  </g>
+  <g font-family="system-ui, sans-serif">
+    <text x="58" y="72" font-size="16" font-weight="700" letter-spacing="4" fill="#edc663">VERSION 1.0</text>
+    <text x="54" y="157" font-size="86" font-weight="760" letter-spacing="-5" fill="#f3efe3">Headway</text>
+    <text x="59" y="207" font-size="23" letter-spacing=".15" fill="#bed0d6">A game of railway networks</text>
+  </g>
+</svg>

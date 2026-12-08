@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#161e25">
   <title>Headway</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23161e25%27/%3E%3Cpath d=%27M6 22h7L24 11h3M6 13h7l11 11h3%27 fill=%27none%27 stroke=%27%23edc663%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./game/style.css?v=57">
-  <script defer src="./game/game.js?v=58"></script>
+  <link rel="stylesheet" href="./game/style.css?v=59">
+  <script defer src="./game/game.js?v=59"></script>
 </head>
 <body>
   <canvas id="map" aria-label="Interactive railway map"></canvas>
@@ -102,8 +102,17 @@
         <label><span data-t="resolution">Render resolution</span><select id="resolution"><option value="auto" data-t="native">Native</option><option value="1">1×</option><option value="2">2×</option></select></label>
         <div><span data-t="display">Display mode</span><button id="fullscreen" class="text-button" data-t="fullscreen" aria-pressed="false">Toggle fullscreen</button></div>
         <div><span data-t="tutorial">Tutorial</span><button id="reset-tutorial" class="text-button" data-t="reset">Reset</button></div>
+        <button id="info-open" type="button" class="settings-link"><span data-t="info">Info</span><span aria-hidden="true">›</span></button>
       </div>
       <p class="save-warning" id="save-warning" data-t="saveWarning" role="status" hidden>Browser autosave is unavailable. Progress won’t be saved here.</p>
+    </section>
+    <section id="info" class="screen sheet" aria-labelledby="info-title" hidden>
+      <header class="sheet-header"><button class="back" data-back data-icon="back" aria-label="Back"></button><h2 id="info-title" tabindex="-1" data-t="info">Info</h2></header>
+      <div class="info-body">
+        <p class="info-version"><span data-t="gameVersion">Version</span> <strong id="info-version"></strong></p>
+        <p lang="en">Developed by GPT 6.2-Sol in December 2026 under the supervision of Merlin Hof.</p>
+        <a href="https://github.com/MerlinHof/headway-game" target="_blank" rel="noopener noreferrer" data-t="githubProject">Headway on GitHub</a>
+      </div>
     </section>
     <section id="reward" class="screen overlay" aria-labelledby="reward-title" hidden>
       <div><small class="eyebrow" id="reward-week"></small><h2 id="reward-title" data-t="upgrade">Expand service</h2>

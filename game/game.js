@@ -5152,7 +5152,7 @@ function icon(name){
   return '<svg viewBox="'+box+'" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
 }
 const EN={
-  subtitle:'A game of railway networks',resume:'Resume service',atlas:'Choose a city',daily:'Daily challenge',settings:'Settings',start:'Start new service',
+  subtitle:'A game of railway networks',resume:'Resume service',atlas:'Choose a city',daily:'Daily challenge',settings:'Settings',info:'Info',gameVersion:'Version',githubProject:'Headway on GitHub',start:'Start new service',
   volume:'Master volume',music:'Network music',effects:'Sound effects',theme:'Appearance',dark:'Night',light:'Day',system:'System',access:'Accessible route markings',
   cityTime:'City time',
   audio:'Game audio',audioTest:'Test sound',audioPlaying:'Test tone played. If it was silent, check your media volume and Silent mode.',
@@ -5190,7 +5190,7 @@ const EN={
     'Continue expanding when queues exceed capacity.','Place your own stations and build with a generous inventory.','The same seeded city and demand patterns for everyone on this date. Scores stay on this Mac.'],
 };
 const DE={
-  subtitle:'Ein Spiel über Schienennetze',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',start:'Neuen Betrieb starten',
+  subtitle:'Ein Spiel über Schienennetze',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',info:'Info',gameVersion:'Version',githubProject:'Headway auf GitHub',start:'Neuen Betrieb starten',
   volume:'Gesamtlautstärke',music:'Netzmusik',effects:'Soundeffekte',theme:'Darstellung',dark:'Nacht',light:'Tag',system:'System',access:'Barrierearme Linienmarkierung',
   cityTime:'Stadtzeit',
   audio:'Spielton',audioTest:'Ton testen',audioPlaying:'Testton abgespielt. Falls du nichts hörst, prüfe Lautstärke und Stummmodus.',
@@ -5394,6 +5394,8 @@ const {SAVE_KEY, SAVE_FORMAT, readSave} = __headwayModules["save.mjs"];
 const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
+// Public release version, independent of the save schema and asset cache keys.
+const RELEASE_VERSION='1.0';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -5472,6 +5474,7 @@ function translate(){
   $('main-menu').setAttribute('aria-label',strings.home);
   $('delete-line').title=strings.removeRoute+' (Delete)';
   $('station-tool').title=strings.placeStation;
+  for(const button of all('[data-back]'))button.setAttribute('aria-label',strings.back);
   hudKey='';rewardsKey='';
 }
 function exhibit(city,large,seeded=!large){
@@ -5514,6 +5517,10 @@ function show(id){
   if(screen==='settings')for(const [id,value] of Object.entries(settings)){
     const el=$(id);
     if(el?.type==='checkbox')el.checked=value;else if(el)el.value=value;
+  }
+  if(screen==='info'){
+    $('info-version').textContent=RELEASE_VERSION;
+    $('info-title').focus({preventScroll:true});
   }
   if(screen==='reward')renderReward();
   if(screen==='results')renderResults();
@@ -6342,6 +6349,7 @@ $('daily').onclick=()=>{modePick='Daily';show('atlas');uiSound();};
 $('start').onclick=()=>{progress();begin(cityPick,modePick);};
 $('resume').onclick=()=>{show(game.s.failed!==null?'results':game.s.reward?'reward':'game');uiSound();};
 $('settings-open').onclick=()=>{show('settings');uiSound();};
+$('info-open').onclick=()=>{show('info');uiSound();};
 $('retry').onclick=()=>{
   const s=game.s, sameDaily=s.mode==='Daily'&&s.challengeRules===RULES_VERSION;
   begin(s.city,s.mode,sameDaily?s.seed:null,sameDaily?s.challenge:null);
@@ -6354,7 +6362,8 @@ $('freeplay').onclick=()=>{
 $('results-home').onclick=()=>{show('home');uiSound();};
 $('export').onclick=exportMap;
 function back(){
-  if(screen==='settings')show('home');
+  if(screen==='info'){show('settings');$('info-open').focus();}
+  else if(screen==='settings')show('home');
   else if(screen==='statistics')show('game');
   else if(screen==='atlas')show('home');
   else if(screen==='results')show('home');
@@ -6404,7 +6413,6 @@ $('audio-test')?.addEventListener('click',async()=>{
   say(await sound.test()?'audioPlaying':'audioBlocked');
 });
 document.addEventListener('keydown',event=>{
-  if(replacementDialog.open)return; // Escape and focus belong to the modal.
   activateSound(event);
   if(event.key==='Escape'){
     if(gesture||armed){cancelDrag();return;}

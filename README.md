@@ -1,14 +1,12 @@
 <div align="center">
 
-# Headway
-
-**A railway network game for your browser.**
+<img src="game/docs/images/headway-1-wordmark.svg" width="1040" alt="Headway 1.0: A game of railway networks">
 
 Start with three stations. Draw your first line, watch the city grow, and see if your network can get everyone home before the evening rush.
 
-[**▶ Play Headway**](https://metro.merlinhof.de/) · [**↓ Download ZIP**](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) · [Quick start](#quick-start) · [Gallery](#gallery) · [Controls](#controls)
+[**Play in your browser**](https://metro.merlinhof.de/) · [**Download ZIP**](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip) · [Quick start](#quick-start) · [Gallery](#gallery) · [Controls](#controls)
 
-<a href="game/docs/images/headway-v45-network.webp"><img src="game/docs/images/headway-v45-network.webp" width="1040" alt="Bracken Ferry in day appearance: four railway lines connect stations on both sides of a wide estuary."></a>
+<a href="game/docs/images/headway-1-network.webp"><img src="game/docs/images/headway-1-network.webp" width="1040" alt="Four railway lines and trains serving Bracken Ferry in day appearance, with crossings over the estuary."></a>
 
 <sub>BRACKEN FERRY · DESKTOP · DAY APPEARANCE</sub>
 
@@ -29,21 +27,22 @@ Your city saves in the browser when local storage is available. Reopen it in the
 
 ## Gallery
 
-| **City atlas** | **Network performance** |
+| City atlas | Ridership by line |
 | :---: | :---: |
-| <a href="game/docs/images/headway-v45-atlas.webp"><img src="game/docs/images/headway-v45-atlas.webp" width="480" alt="The city atlas with ten cities and a preview of Rainport."></a> | <a href="game/docs/images/headway-v45-statistics.webp"><img src="game/docs/images/headway-v45-statistics.webp" width="480" alt="The statistics panel showing deliveries, waiting times, and service performance."></a> |
-| Ten fictional cities, with seeded variations in river bends, islands, lakes, and shoreline. | Tap the journey counter to see how your network is doing. |
+| <a href="game/docs/images/headway-1-atlas.webp"><img src="game/docs/images/headway-1-atlas.webp" width="480" alt="The city atlas with ten fictional cities and a map of Rainport."></a> | <a href="game/docs/images/headway-1-ridership.webp"><img src="game/docs/images/headway-1-ridership.webp" width="480" alt="Color-coded daily boardings by line and network passenger-kilometres."></a> |
+| Ten fictional cities and five ways to play. | Tap the journey counter to see who boards each line and how far the network carries them. |
 
-<p align="center">
-  <img src="game/docs/images/headway-v47-ridership.webp" width="520" alt="Seven in-game days of color-coded passenger boardings by line and passenger-kilometres for the whole network.">
-</p>
+<a href="game/docs/images/headway-1-night.webp"><img src="game/docs/images/headway-1-night.webp" width="1040" alt="Bracken Ferry in night appearance, with illuminated tracks, trains, and stations against a dark estuary."></a>
+
+<sub>BRACKEN FERRY · DESKTOP · NIGHT APPEARANCE</sub>
 
 <div align="center">
 
-<a href="game/docs/images/headway-v45-phone-home.webp"><img src="game/docs/images/headway-v45-phone-home.webp" width="255" alt="Headway’s phone menu in night appearance, with the demo railway framed below the controls."></a>
-<a href="game/docs/images/headway-v45-phone-network.webp"><img src="game/docs/images/headway-v45-phone-network.webp" width="255" alt="Bracken Ferry’s live network in the phone layout, with touch controls at the bottom."></a>
+<a href="game/docs/images/headway-1-phone-home.webp"><img src="game/docs/images/headway-1-phone-home.webp" width="232" alt="Headway’s phone main menu with the animated demo network."></a>
+<a href="game/docs/images/headway-1-phone-network.webp"><img src="game/docs/images/headway-1-phone-network.webp" width="232" alt="Headway gameplay on a phone, with infrastructure and route controls along the bottom."></a>
+<a href="game/docs/images/headway-1-info.webp"><img src="game/docs/images/headway-1-info.webp" width="232" alt="Settings → Info on a phone, showing version 1.0, credits, and the GitHub link."></a>
 
-<sub>PHONE LAYOUT · MENU AND GAMEPLAY · NIGHT APPEARANCE</sub>
+<sub>PHONE LAYOUT · MENU, GAMEPLAY, AND INFO</sub>
 
 </div>
 
@@ -81,6 +80,8 @@ At the end of each service day, you get a locomotive while there’s room in you
 | **Pause or change speed** | Tap Pause or press <kbd>Space</kbd>. Use <kbd>1</kbd>, <kbd>2</kbd>, or <kbd>4</kbd> for speed. |
 | **Build with a keyboard** | Focus the map, use the arrows to select a station, then press <kbd>Enter</kbd> to start or commit the route. |
 
+**About this build:** Open **Settings → Info** to see the version you’re running, the credits, and the GitHub project link.
+
 **Phone audio:** Sound starts after a tap when game audio is enabled. If it’s quiet, check the device’s media volume or try **Settings → Game audio → Test sound**. Fullscreen is available from the menu where the browser supports it.
 
 <details>
@@ -100,4 +101,4 @@ Open `?debug=balance` for the developer tuning panel.
 
 ---
 
-<sub>Headway was developed entirely by GPT-6.2 Sol in December 2026. See [LICENSE](LICENSE) for terms.</sub>
+<sub>Developed by GPT 6.2-Sol in December 2026 under the supervision of Merlin Hof. See [LICENSE](LICENSE) for terms.</sub>

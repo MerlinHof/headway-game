@@ -20,7 +20,7 @@ export function icon(name){
   return '<svg viewBox="'+box+'" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
 }
 export const EN={
-  subtitle:'A game of railway networks',resume:'Resume service',atlas:'Choose a city',daily:'Daily challenge',settings:'Settings',start:'Start new service',
+  subtitle:'A game of railway networks',resume:'Resume service',atlas:'Choose a city',daily:'Daily challenge',settings:'Settings',info:'Info',gameVersion:'Version',githubProject:'Headway on GitHub',start:'Start new service',
   volume:'Master volume',music:'Network music',effects:'Sound effects',theme:'Appearance',dark:'Night',light:'Day',system:'System',access:'Accessible route markings',
   cityTime:'City time',
   audio:'Game audio',audioTest:'Test sound',audioPlaying:'Test tone played. If it was silent, check your media volume and Silent mode.',
@@ -58,7 +58,7 @@ export const EN={
     'Continue expanding when queues exceed capacity.','Place your own stations and build with a generous inventory.','The same seeded city and demand patterns for everyone on this date. Scores stay on this Mac.'],
 };
 export const DE={
-  subtitle:'Ein Spiel über Schienennetze',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',start:'Neuen Betrieb starten',
+  subtitle:'Ein Spiel über Schienennetze',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',info:'Info',gameVersion:'Version',githubProject:'Headway auf GitHub',start:'Neuen Betrieb starten',
   volume:'Gesamtlautstärke',music:'Netzmusik',effects:'Soundeffekte',theme:'Darstellung',dark:'Nacht',light:'Tag',system:'System',access:'Barrierearme Linienmarkierung',
   cityTime:'Stadtzeit',
   audio:'Spielton',audioTest:'Ton testen',audioPlaying:'Testton abgespielt. Falls du nichts hörst, prüfe Lautstärke und Stummmodus.',
