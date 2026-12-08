@@ -105,7 +105,7 @@ function regionalPaths(city,x,y,seed,stride,hasDetail){
   }
   return layers;
 }
-const reversalMs=320;
+const reversalMs=720;
 export function vehiclePresentation(train,index,previous=Boolean(train.reversed),fraction=1){
   const reversed=Boolean(train.reversed);
   const oldIndex=previous===reversed?index:train.cars-index;

@@ -175,3 +175,14 @@ assert(fakeView.trainAnimationUntil>=330);
 assert.equal(fakeView.trainPresentation(t,170)[0].left,.5);
 fakeView.settings.motion=true;
 assert.equal(fakeView.trainPresentation(t,175)[0].left,1,'Reduce motion snaps to the final styling');
+
+const {MapView}=await import('../../src/map.mjs');
+const renderer={settings:{motion:false}};
+const reverser={cars:1,reversed:false,kind:'express'};
+MapView.prototype.trainPresentation.call(renderer,reverser,0);
+reverser.reversed=true;
+const frames=[100,420,460,820].map(now=>MapView.prototype.trainPresentation.call(renderer,reverser,now)[0]);
+assert.equal(frames[0].taperLeft,0);
+assert(frames[1].taperLeft>0&&frames[1].taperLeft<.5,'direction change is still visibly in progress after 320 ms');
+assert.equal(frames[2].taperLeft,.5);
+assert.equal(frames[3].taperLeft,1);
