@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="510" height="180" viewBox="0 0 510 180" role="img" aria-labelledby="title">
+<title id="title">Match shapes, not colors</title>
+<rect x=".5" y=".5" width="509" height="179" rx="16" fill="#1a252c" stroke="#39505c"/>
+<defs><pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M18 0H0V18" stroke="#7995a3" stroke-opacity=".13" fill="none"/></pattern></defs>
+<rect x="17" y="46" width="476" height="117" rx="9" fill="#22333d"/>
+<rect x="17" y="46" width="476" height="117" rx="9" fill="url(#grid)"/>
+<text x="21" y="29" fill="#edc663" font-size="12" font-weight="650" letter-spacing=".35" font-family="DejaVu Sans,sans-serif">02</text><text x="60" y="30" fill="#f3efe3" font-size="17" font-weight="720" letter-spacing=".35" font-family="DejaVu Sans,sans-serif">Match shapes, not colors</text>
+<path d="M51 111h120l30 30h183l32-32h42" fill="none" stroke="#fa8e72" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" /><g fill="#1a252c" stroke="#f3efe3" stroke-width="2.5" stroke-linejoin="round"><circle cx="51" cy="111" r="9"/></g><g fill="#1a252c" stroke="#f3efe3" stroke-width="2.5" stroke-linejoin="round"><circle cx="251" cy="141" r="9"/></g><g fill="#1a252c" stroke="#f3efe3" stroke-width="2.5" stroke-linejoin="round"><path d="m458 99 10 18h-20z"/></g><path d="m45 85 5 9h-10z" fill="#f3efe3"/><path d="m58 85 5 9h-10z" fill="#f3efe3"/><path d="m71 85 5 9h-10z" fill="#f3efe3"/><rect x="314" y="134" width="43" height="14" rx="4" fill="#fa8e72"/><path d="M351 137v8" fill="none" stroke="#1a252c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" /><path d="M91 85h71m-6-5 6 5-6 5" fill="none" stroke="#adc1ca" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" /><text x="181" y="90" fill="#adc1ca" font-size="12" font-weight="650" letter-spacing=".35" font-family="DejaVu Sans,sans-serif">THESE RIDERS NEED A TRIANGLE</text>
+</svg>
