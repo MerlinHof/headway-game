@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {Network,STEP,polishGeometry,storeRails,edgeKey,trackConflicts} from '../../src/network.mjs';
+import {Network,STEP,polishGeometry,storeRails,edgeKey,trackConflicts,geometry} from '../../src/network.mjs';
+import {stationContact} from '../../src/station-symbol.mjs';
 
 const world=(id=0)=>{
   const n=new Network(id,'Creative',233,null,{},true);
@@ -51,3 +52,25 @@ for(let i=0;i<600;i++)m.tick(STEP);
 assert(m.s.trains.every(t=>Number.isFinite(t.distance)));
 assert(m.s.trains.some(t=>t.distance>1));
 console.log('PASS local edits keep unrelated tracks intact, saved geometry survives reload, and background re-centering retains moving trains and crossing stock.');
+
+const long=world();
+const longIds=add(long,Array.from({length:12},(_,i)=>[-660+i*100,i%2?40:0]));
+assert.equal(long.edit(0,longIds.slice(0,-1)),'');
+const stable=long.geo.lines.get(0).get('0:1');
+const near=long.geo.lines.get(0).get('9:10');
+const extension=long.planEdit(0,longIds,false,true);
+assert(!extension.error);
+assert.equal(extension.geo.lines.get(0).get('0:1'),stable,'remote part of same line is not replanned');
+assert.notEqual(extension.geo.lines.get(0).get('9:10'),near,'adjacent piece may be replanned');
+assert.equal(long.commitEdit(extension),'');
+
+const interchange=[[112,139],[329,311],[145,247],[76,133],[390,383]]
+  .map(([x,y],id)=>({id,x,y,shape:0}));
+const branch=[{id:0,ids:[0,1,2],loop:false},{id:1,ids:[3,1,4],loop:false}];
+const scene=geometry({water:[]},interchange,branch);
+assert.equal(scene.conflicts.size,0);
+assert(scene.choices.get(0).get('0:1')>=220,'the optimizer can choose an off-center throat');
+const join=scene.lines.get(0).get('0:1').points.at(-1);
+assert.deepEqual(join,scene.lines.get(0).get('1:2').points[0]);
+assert(stationContact(interchange[1],join),'the train stop lies within the station symbol even at minimum symbol scale');
+assert(Math.hypot(join.x-interchange[1].x,join.y-interchange[1].y)>1,'the join need not hit the center');

@@ -429,10 +429,18 @@ function hud(){
     let b=stock.children[i];
     if(!b){
       b=document.createElement('button');b.className='stock-item';b.innerHTML=icon(kind)+'<span></span>';
-      if(kind!=='cross'){
-        b.addEventListener('pointerdown',event=>resourceDown(event,kind,b));
-        b.addEventListener('click',event=>{if(event.detail===0&&screen==='game'){armed=armed===kind?null:kind;uiSound();}});
-      }
+      b.type='button';
+      b.addEventListener('pointerdown',event=>{
+        if(b.dataset.passive==='true'&&screen==='game'&&event.button===0){
+          armed=null;say(stockTip(kind));
+        }else resourceDown(event,kind,b);
+      });
+      b.addEventListener('click',event=>{
+        if(event.detail!==0||screen!=='game')return;
+        if(b.dataset.passive==='true'){armed=null;say(stockTip(kind));}
+        else armed=armed===kind?null:kind;
+        uiSound();
+      });
       stock.append(b);
     }
     if(b.lastElementChild.textContent!==String(count)){
@@ -442,9 +450,9 @@ function hud(){
     b.dataset.kind=kind;
     b.dataset.invalid=String(kind==='cross'&&gesture?.remaining<0);
     b.dataset.tip=stockTip(kind);
-    b.disabled=count<1||kind==='cross';
-    b.title=kind==='express'&&count===0?stockTip(kind):strings[kind]+' · '+count;
-    b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(armed===kind));
+    b.dataset.passive=String(count<1||kind==='cross');
+    b.dataset.empty=String(count<1);
+    b.setAttribute('aria-label',strings[kind]+' · '+count+'. '+stockTip(kind));b.setAttribute('aria-pressed',String(armed===kind));
   }
 }
 
@@ -625,7 +633,7 @@ function resourceDrop(g,p){
 }
 function applyStock(kind,p,g=null,hit=targetFor(kind,p,g)){
   const success=hit&&(isEngineStock(kind)?game.addTrain(hit.line,hit.from,hit.to,hit.fraction,true,kind):game.upgrade(kind,hit));
-  if(!success){reject(g?.dropError??'tryDrop');return;}
+  if(!success){armed=null;if(hit||g?.kind==='stock'||g?.dropError)reject(g?.dropError??'tryDrop');return;}
   if(kind==='car')uiSound('car');
   if(kind==='loco'&&game.s.tutorial===3){game.s.tutorial=4;tutorial(4);}
   armed=null;save();
@@ -856,7 +864,8 @@ function cancelDrag(resetPointers=true){
 const isEngineStock=kind=>kind==='loco'||kind==='express';
 function stockTip(kind){
   if(kind==='express'&&!game?.s.stock.express){
-    return game?.expressFleet()>=2?strings.expressDeployed:game?.canOfferExpress()?strings.expressReward:strings.expressThreshold;
+    const status=game?.expressFleet()>=2?strings.expressDeployed:game?.canOfferExpress()?strings.expressReward:strings.expressThreshold;
+    return strings.stockTips.express+' '+status;
   }
   return strings.stockTips?.[kind]??strings[kind];
 }

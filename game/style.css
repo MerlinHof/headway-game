@@ -55,7 +55,10 @@ small,.dock-label {font-size:11px;letter-spacing:.13em;text-transform:uppercase;
 .dock {display:flex;flex-direction:column;gap:3px;position:relative}
 .dock-items {gap:2px}
 .dock button {touch-action:none}
-.dock .stock-item {display:inline-flex!important;gap:3px;padding-inline:5px;font-size:12px;font-weight:650}
+.dock .stock-item {display:inline-grid!important;grid-template-columns:20px auto;align-items:center;justify-content:center;column-gap:5px;min-width:52px;padding-inline:4px;font-size:12px;font-weight:650}
+.dock .stock-item svg {display:block;width:20px;height:20px;margin:0}
+.dock .stock-item[data-empty=true] {opacity:.55}
+.dock .stock-item[data-invalid=true] {opacity:1}
 #delete-line,#station-tool {position:absolute;top:-40px}
 #delete-line {right:0}
 #station-tool {left:0}
@@ -138,7 +141,8 @@ select {border:1px solid var(--rule);background:var(--surface);padding:5px;borde
   #bottom button {min-width:27px}
   .line-button span {width:19px;height:22px}
   .dock .stock-item {padding-inline:3px}
-  .dock .stock-item svg {width:16px}
+  .dock .stock-item {grid-template-columns:18px auto;column-gap:4px}
+  .dock .stock-item svg {width:18px;height:18px}
   .settings-grid {grid-template-columns:1fr}
 }
 @media(max-width:475px) {
@@ -188,7 +192,7 @@ body,.screen,.dock button {transition:background-color .2s,color .2s}
     padding:7px 9px;border-radius:4px;background:var(--land);color:var(--ink);font-weight:500;
     opacity:0;pointer-events:none;transition:opacity .1s;text-align:left;
   }
-  .stock-item[data-tip]:hover::after {opacity:1;transition-delay:.5s}
+  .stock-item[data-tip]:is(:hover,:focus-visible)::after {opacity:1;transition-delay:.35s}
 }
 @media(pointer:coarse) {
   .speed-controls button,#bottom button,.icon-button,.back {min-height:44px;min-width:44px}

@@ -40,8 +40,8 @@ export function curveSpeedLimit(path,distance,cruise,brake=braking){
 }
 
 // Acceleration and stop braking differ by train; the curve rule does not.
-export const EXPRESS_SPEED=3.6;
-export const EXPRESS_ACCEL=170;
+export const EXPRESS_SPEED=4;
+export const EXPRESS_ACCEL=188;
 export const EXPRESS_BRAKE=235;
 export function expressCurveLimit(path,distance,base){
   return curveSpeedLimit(path,distance,base*EXPRESS_SPEED,EXPRESS_BRAKE);

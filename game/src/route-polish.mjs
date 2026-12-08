@@ -17,7 +17,7 @@ export class RoutePolish {
     this.cancel();
     if(network.s.routes.length<2||network.s.failed!==null)return;
     const {geo:base,city}=network,{stations,routes,trackStyle:style}=network.s;
-    const payload={city,stations:stations.map(({id,x,y,hub,activity})=>({id,x,y,hub,activity})),routes,style,base};
+    const payload={city,stations:stations.map(({id,x,y,hub,activity,shape})=>({id,x,y,hub,activity,shape})),routes,style,base};
     const request=this.request={network,base,city,count:stations.length,payload};
     this.timer=setTimeout(()=>this.start(request),480);
   }

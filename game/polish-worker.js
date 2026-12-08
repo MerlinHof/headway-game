@@ -3,6 +3,47 @@
 "use strict";
 const __headwayModules = Object.create(null);
 
+// station-symbol.mjs
+__headwayModules["station-symbol.mjs"] = (() => {
+const TAU=Math.PI*2;
+const polygon=(sides,rotation=-Math.PI/2)=>Array.from({length:sides},(_,i)=>{
+  const a=rotation+i*TAU/sides;return [Math.cos(a),Math.sin(a)];
+});
+// The inner arc shares the two outer tips. A broad crescent remains
+// legible at rider size.
+const crescent=[
+  ...Array.from({length:25},(_,i)=>{const a=-Math.PI*.31-i*Math.PI*1.38/24;return [Math.cos(a),Math.sin(a)];}),
+  ...Array.from({length:23},(_,i)=>{const t=(i+1)/24;return [.562-.64*Math.sin(Math.PI*t),.827*(1-2*t)];})
+];
+// Soft shoulders and a shallow cleft stay recognizable at rider size.
+const heart=Array.from({length:48},(_,i)=>{
+  const t=i*TAU/48;
+  return [.91*Math.sin(t)**3,
+    -(12*Math.cos(t)-4.5*Math.cos(2*t)-1.8*Math.cos(3*t)-.7*Math.cos(4*t)+3.6)/17.5];
+});
+const outline=[
+  polygon(48),polygon(3),[[-.77,-.77],[.77,-.77],[.77,.77],[-.77,.77]],polygon(4),
+  polygon(10).map(([x,y],i)=>i%2?[x*.46,y*.46]:[x,y]),
+  [[-.31,-.92],[.31,-.92],[.31,-.31],[.92,-.31],[.92,.31],[.31,.31],[.31,.92],[-.31,.92],[-.31,.31],[-.92,.31],[-.92,-.31],[-.31,-.31]],
+  polygon(5),[[-.79,-.67],[-.43,-.76],[0,-.88],[.43,-.76],[.79,-.67],[.72,.16],[.49,.56],[0,1.03],[-.49,.56],[-.72,.16]],crescent,heart
+];
+const stationOpticalScale=[1,1.22,1.17,.98,1.12,1,1.05,1.08,1.12,1.10];
+// Contact within the glyph at its smallest normal display scale.
+function stationContact(station,point){
+  const shape=station.shape??0,scale=(station.hub?18:14.5)*.79*stationOpticalScale[shape];
+  const x=(point.x-station.x)/scale,y=(point.y-station.y)/scale;
+  if(shape===0)return x*x+y*y<=1;
+  let inside=false;
+  const vertices=outline[shape];
+  for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
+    const [a,b]=vertices[i],[c,d]=vertices[j];
+    if((b>y)!==(d>y)&&x<(c-a)*(y-b)/(d-b)+a)inside=!inside;
+  }
+  return inside;
+}
+return {stationContact};
+})();
+
 // track-speed.mjs
 __headwayModules["track-speed.mjs"] = (() => {
 const quarterTurn=Math.PI/2;
@@ -47,8 +88,8 @@ function curveSpeedLimit(path,distance,cruise,brake=braking){
 }
 
 // Acceleration and stop braking differ by train; the curve rule does not.
-const EXPRESS_SPEED=3.6;
-const EXPRESS_ACCEL=170;
+const EXPRESS_SPEED=4;
+const EXPRESS_ACCEL=188;
 const EXPRESS_BRAKE=235;
 function expressCurveLimit(path,distance,base){
   return curveSpeedLimit(path,distance,base*EXPRESS_SPEED,EXPRESS_BRAKE);
@@ -887,6 +928,7 @@ return {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestinatio
 
 // network.mjs
 __headwayModules["network.mjs"] = (() => {
+const {stationContact} = __headwayModules["station-symbol.mjs"];
 const {curveSpeedLimit, isQuarterTurn, stationCornerLimit, EXPRESS_SPEED, EXPRESS_ACCEL, EXPRESS_BRAKE, expressCurveLimit, expressTripTime, quarterTurnDelay} = __headwayModules["track-speed.mjs"];
 const {Heap} = __headwayModules["priority-queue.mjs"];
 const {routeTopology, nextStop, direction, connectedRoutes, localHookCost} = __headwayModules["route-topology.mjs"];
@@ -1548,11 +1590,23 @@ function trackConflicts(paths,loop){
   }
   return {count:pairs.size,legs:conflicts};
 }
-function buildTrack(plan,legs,loop,smooth){
+function buildTrack(plan,legs,loop,smooth,stations){
   const joins=plan.map((option,i)=>{
     if(!loop&&i===plan.length-1)return null;
     const next=plan[(i+1)%plan.length];
-    if(smooth)return junction(option.pts,next.pts);
+    if(option.frozen||next.frozen){
+      const a=option.pts.at(-1),b=next.pts[0];
+      if(dist(a,b)<.001||option.frozen&&next.frozen)return null;
+      const link=schematic(a,b,0);
+      return option.frozen?{out:[a],in:link}:{out:link,in:[b]};
+    }
+    if(smooth){
+      const stop=stations[legs[i][1]],curve=junction(option.pts,next.pts);
+      const seam=curve?.in[0];
+      if(!seam||stationContact(stop,seam)||!option.flexTo&&!next.flexFrom)return curve;
+      // Use the short interchange connector if rounding would cut across
+      // the outside of the station instead of reaching its symbol.
+    }
     // At a shared station, angular fallback must still connect offset lanes.
     const a=option.pts.at(-1),b=next.pts[0];
     if(dist(a,b)<.001)return null;
@@ -1564,6 +1618,7 @@ function buildTrack(plan,legs,loop,smooth){
       in:[seam,...connector.filter((p,i)=>path.lengths[i]>half)]};
   });
   return legs.map(([from,to],i)=>{
+    if(plan[i].frozen)return plan[i].path;
     const {pts}=plan[i],entry=joins[(i+joins.length-1)%joins.length],exit=joins[i];
     const core=pts.slice();
     if(entry)core[0]=entry.in.at(-1);
@@ -1580,7 +1635,7 @@ function uncrossTrack(initial,candidates,legs,loop,smooth,rendered,stations,city
     const key=plan.map(o=>o.index).join();
     if(seen.has(key))return null;
     seen.add(key);
-    const paths=buildTrack(plan,legs,loop,smooth);
+    const paths=buildTrack(plan,legs,loop,smooth,stations);
     const conflict=trackConflicts(paths,loop);
     const crossed=new Set(),wetLegs=new Set();
     let crossings=0,wetCount=0;
@@ -1630,7 +1685,7 @@ function candidateStore(city,stations,style){
   if(!entry.styles.has(style))entry.styles.set(style,new Map());
   return entry.styles.get(style);
 }
-function geometry(city,stations,routes,style='smooth',previous=null,preferDry=new Set(),fixed=null,editId=null){
+function geometry(city,stations,routes,style='smooth',previous=null,preferDry=new Set(),fixed=null,editId=null,freeze=true){
   // During an edit, reuse every other line's actual rails and crossing spans.
   // Reserve their lanes first so the preview never draws through their rails.
   const groups=new Map(),lines=new Map(),canonical=new Map(),shared=new Map(),cached=candidateStore(city,stations,style);
@@ -1683,8 +1738,26 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
   for(const route of routes){
     if(fixed&&route.id!==editId)continue;
     const paths=new Map(),legs=edges(route),lanes=new Map();
-    const makeCandidates=(extra=false)=>legs.map(([a,b])=>{
-      const key=pair(a,b),group=groups.get(key);
+    const previousRoute=fixed?.memberships.get(route.ids.find(id=>fixed.memberships.get(id)?.some(r=>r.id===editId)))
+      ?.find(r=>r.id===editId);
+    const previousLegs=previousRoute?edges(previousRoute):[],previousKeys=new Set(previousLegs.map(([a,b])=>pair(a,b)));
+    const newKeys=new Set(legs.map(([a,b])=>pair(a,b)));
+    const removed=new Set(previousLegs.filter(([a,b])=>!newKeys.has(pair(a,b))).flat());
+    const changed=legs.map(([a,b])=>!previousKeys.has(pair(a,b))||removed.has(a)||removed.has(b));
+    const affected=legs.map((_,i)=>changed[i]||changed[i-1]||changed[i+1]||
+      route.loop&&(i===0&&changed.at(-1)||i===legs.length-1&&changed[0]));
+    const makeCandidates=(extra=false)=>legs.map((leg,i)=>{
+      const [a,b]=leg,key=pair(a,b),group=groups.get(key);
+      const prior=fixed?.lines.get(editId)?.get(edgeKey(a,b));
+      if(freeze&&prior&&!affected[i]){
+        const {points:pts}=prior;
+        const index=previous.get(route.id)?.get(key)??0;
+        lanes.set(key,prior.lane??0);
+        const path=prior.bounds?prior:{...prior,bounds:pathBounds(prior)};
+        return [{pts,path,index,frozen:true,baseCost:0,cost:0,
+          entry:prior.departure,exit:prior.approach,entryRun:22,exitRun:22,
+          fromWeight:stopWeight(a),toWeight:stopWeight(b)}];
+      }
       const cacheKey=key+(extra?'/rescue':'')+'/'+(alignment.get(key)===true?'bridge':preferDry.has(key)||alignment.get(key)===false?'dry':'normal');
       if(!canonical.has(key)&&cached.has(cacheKey))canonical.set(key,cached.get(cacheKey));
       if(!canonical.has(key)){
@@ -1836,6 +1909,31 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         if(matching.length)eligible=matching;
       }
       if(!eligible.length)eligible=canonical.get(key);
+      if(!classic&&group.ids.length===1){
+        const start=stations[Math.min(a,b)],end=stations[Math.max(a,b)];
+        const flex=p=>(memberships.get(p.id)?.length??0)>1;
+        if(flex(start)||flex(end)){
+          const [dx,dy]=[end.x-start.x,end.y-start.y],direct=Math.hypot(dx,dy);
+
+          const shift=(p,k)=>point(p.x-dy*k/direct,p.y+dx*k/direct);
+          const addons=[];
+          for(const [i,[startOffset,endOffset]] of [[-5,-5],[5,5],[-5,0],[5,0],[0,-5],[0,5]].entries()){
+            if(startOffset&&!flex(start)||endOffset&&!flex(end))continue;
+            for(const [j,bend] of [0,1,.5].entries()){
+              const pts=cleanTrack(schematic(shift(start,startOffset),shift(end,endOffset),bend));
+              const path=pathOf(pts,style==='smooth'),used=waterSpans(city,path).length;
+              if(used||alignment.get(key)===true)continue;
+              if(startOffset&&!stationContact(start,pts[0])||endOffset&&!stationContact(end,pts.at(-1)))continue;
+              const excess=Math.max(0,path.length-direct);
+              const collision=stations.some(p=>p.id!==a&&p.id!==b&&project(p,start,end).gap<24&&projectPath(p,path).gap<12);
+              if(collision)continue;
+              addons.push({pts,index:220+i*3+j,used,cost:excess*.29+trackShapeCost(pts)+
+                localHookCost(pts)+.18*(Math.abs(startOffset)+Math.abs(endOffset))});
+            }
+          }
+          eligible=[...eligible,...addons];
+        }
+      }
       return eligible.map(option=>{
         const pts=offset(option.pts,lane);
         const directed=a>b?pts.slice().reverse():pts;
@@ -1847,7 +1945,8 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
         return {...option,path,baseCost,cost:baseCost+sharing.crossings,pts:directed,
           entry:heading(directed[0],directed[1]),exit:heading(directed.at(-2),directed.at(-1)),
           entryRun:dist(directed[0],directed[1]),exitRun:dist(directed.at(-2),directed.at(-1)),
-          fromWeight:stopWeight(a),toWeight:stopWeight(b)};
+          fromWeight:stopWeight(a),toWeight:stopWeight(b),
+          flexFrom:(memberships.get(a)?.length??0)>1,flexTo:(memberships.get(b)?.length??0)>1};
       });
     });
     if(!legs.length){lines.set(route.id,paths);continue;}
@@ -1879,7 +1978,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
     const final=track.paths.slice();
     for(const [i,[a,b]] of legs.entries()){
       const path=track.paths[i];
-      if(separated&&groups.get(pair(a,b)).ids.length===1){
+      if(!planned[i].frozen&&separated&&groups.get(pair(a,b)).ids.length===1){
         final[i]=parallelPath(path,others,stations);
         final[i].bounds??=pathBounds(final[i]);
         const requested=alignment.get(pair(a,b));
@@ -1892,7 +1991,7 @@ function geometry(city,stations,routes,style='smooth',previous=null,preferDry=ne
     if(trackConflicts(final,route.loop).count)conflicts.add(route.id);
     for(const [i,[a,b]] of legs.entries()){
       const path=final[i];
-      path.lane=lanes.get(pair(a,b))??0;
+      if(!planned[i].frozen)path.lane=lanes.get(pair(a,b))??0;
       const spans=waterSpans(city,path);
       const requested=alignment.get(pair(a,b));
       if(requested!==undefined&&Boolean(spans.length)!==requested)conflicts.add(route.id);
@@ -2357,7 +2456,7 @@ class Network {
     const newLegs=route?edges(route).filter(([a,b])=>!existing.has(pair(a,b))&&!Object.hasOwn(route.alignment??{},pair(a,b))):[];
     const preferDry=new Set(newLegs.map(([a,b])=>pair(a,b)));
     for(const style of trackStyles){
-      const geo=geometry(this.city,this.s.stations,routes,style,preferences,preferDry,local?this.geo:null,id);
+      const geo=geometry(this.city,this.s.stations,routes,style,preferences,preferDry,local?this.geo:null,id,local!==2);
       if([...geo.conflicts].some(line=>line===id||!existingConflicts.has(line)))continue;
       const remaining=this.s.stock.cross-geo.total-this.permitReservation(geo,id,ids.length>=2?ids:null);
       const plan={routes,geo,style,remaining};
@@ -2366,6 +2465,7 @@ class Network {
       if(crossings<lowest){lowest=crossings;best=plan;}
       if(!crossings)break;
     }
+    if(!best&&local===true)return this.validate(id,ids,loop,alignment,2);
     if(!best)return invalid?{...invalid,error:'No crossing permits available'}:
       {error:'This line would cross itself. Try a different stop order.'};
     // Remember automatic dry alignments only where water was an actual

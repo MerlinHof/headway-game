@@ -19,7 +19,7 @@ Start with three stations. Draw your first line, watch the city grow, and see if
 **Online:** [Open Headway](https://metro.merlinhof.de/), choose a city, and start service.  
 **Offline:** [Download the ZIP](https://github.com/MerlinHof/headway-game/archive/refs/heads/main.zip), unzip it, then double-click **`index.html`**. Keep the **`game/`** folder beside it. No install, terminal, or internet connection is needed to play offline.
 
-Route edits replan only the line you drag. After you let go, Headway looks for a cleaner network layout without changing your stations, lines or crossing permits.
+Route edits normally replan just the changed stretch and its neighboring sections. At interchanges, rails can meet the station symbol off-center. After you let go, Headway looks for a cleaner network layout without changing your stations, lines or crossing permits.
 
 Your city saves in the browser when local storage is available. Reopen it in the same browser and in the same place (online or the same local file) to resume. **Start new service** immediately replaces the saved run. Records and unlocks stay.
 
@@ -54,7 +54,7 @@ Your city saves in the browser when local storage is available. Reopen it in the
 - **Growth isn’t a countdown.** Early stations arrive faster; new stations become less frequent as the network grows, without a fixed cap. Growth pauses while two or more stations are unconnected. Close pairs can happen, but three stations of the same shape in one small area are deliberately uncommon.
 - **The commute has a rhythm.** Morning and evening bring the strongest waves; nights are quieter. Those waves follow the city clock, not the Day or Night theme. The 1×, 2×, and 4× controls scale the whole simulation together.
 
-**High-speed trains** appear greyed out in Infrastructure. Once your city has at least 15 stations, a high-speed train can appear as one of the two random daily rewards. You can own at most two per city. Drag them onto lines like regular locomotives. They reach up to **3.6×** normal speed on long straights, and maintain speed through gentle curves. Both train types slow to 80% for turns of 90° or tighter, and still brake for stops and traffic. They count toward the same five-train line limit.
+**High-speed trains** appear greyed out in Infrastructure. Once your city has at least 15 stations, a high-speed train can appear as one of the two random daily rewards. You can own at most two per city. Drag them onto lines like regular locomotives. They reach up to **4×** normal speed on long straights, and maintain speed through gentle curves. Both train types slow to 80% for turns of 90° or tighter, and still brake for stops and traffic. They count toward the same five-train line limit.
 
 New cities generate a fresh variation of the selected map, with wider channels, dry islands you can build on, and terrain that continues beyond the early network. Daily Challenge still has a shared layout.
 
