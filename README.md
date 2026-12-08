@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="game/docs/images/headway-1-banner.webp" width="1040" alt="Headway 1.0: A game of railway networks. Actual night gameplay from Bracken Ferry.">
+<img src="game/docs/images/headway-readme-hero.webp" width="900" alt="Headway 1.0: A game of railway networks. Actual night gameplay from Bracken Ferry.">
 
 Start with three stations. Draw your first line, watch the city grow, and see if everyone makes it home before the evening rush.
 
