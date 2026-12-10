@@ -818,6 +818,15 @@ export class MapView {
     }
     for(const p of n.s.stations){
       const r=this.stationRadius(n,p,size);
+      const pressure=clamp((p.queue.length/n.crowdLimit(p)-.5)*2,0,1);
+      if(pressure>0){
+        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,0,TAU);ctx.strokeStyle=pressure>.78?warn:muted;ctx.lineWidth=.9*size;ctx.globalAlpha=.30;ctx.stroke();
+        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,-Math.PI/2,-Math.PI/2+TAU*pressure);
+        ctx.lineWidth=(2.1+2*pressure)*size;ctx.globalAlpha=.60+.4*pressure;ctx.stroke();ctx.globalAlpha=1;
+      }
+    }
+    for(const p of n.s.stations){
+      const r=this.stationRadius(n,p,size);
       const growth=this.settings.motion||p.born===0?1:.7+.3*(1-(1-clamp((n.s.time-p.born)/.36,0,1))**3);
       const adjust=stationOpticalScale[p.shape];
       const shapeRadius=r*growth*adjust;

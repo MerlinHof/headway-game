@@ -105,4 +105,4 @@ Open `?debug=balance` for the developer tuning panel.
 
 ### Journey success
 
-Headway counts arrivals and abandoned trips over a rolling two in-game days; passengers still travelling or waiting do not count yet. After two days of tracking, Standard, Extreme and Daily end below 95%. A rider leaves only while waiting, after using their personal waiting allowance across all platforms; transferring grants up to 22 extra simulation seconds. There is no station countdown.
+Headway counts arrivals and abandoned trips over a rolling two in-game days; passengers still travelling or waiting do not count yet. After two days of tracking, Standard, Extreme and Daily end below 95%. A rider leaves only while waiting, after using their personal waiting allowance across all platforms; transferring grants up to 22 extra simulation seconds. A station’s ring shows its current queue pressure. It is not a timer, and a full ring cannot end the run.

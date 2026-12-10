@@ -36,3 +36,15 @@ run.s.time+=1;run.expireWaiting(run.s.stations[2]);
 assert.equal(run.s.stations[2].queue.length,0);
 const existing=JSON.parse(JSON.stringify(run.s));delete existing.efficiency;
 assert.equal(new Network(0,'Creative',1,existing).efficiency().success,null,'old lifetime counts cannot bias the new window');
+
+const visuallyCrowded=new Network(0,'Standard',2);
+for(const p of visuallyCrowded.s.stations){p.queue=[];p.demand=Infinity;}
+const crowded=visuallyCrowded.s.stations[0];
+for(let i=0;i<30;i++)visuallyCrowded.addPassenger(crowded,1);
+visuallyCrowded.s.time=2*day;visuallyCrowded.s.week=2;
+for(const rider of crowded.queue)rider.waitSince=visuallyCrowded.s.time;
+visuallyCrowded.s.efficiency.start=0;
+visuallyCrowded.metric('delivered');
+visuallyCrowded.tick();
+assert(crowded.queue.length>=visuallyCrowded.crowdLimit(crowded));
+assert.equal(visuallyCrowded.s.failed,null,'a full warning ring cannot end a run');
