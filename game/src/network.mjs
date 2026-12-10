@@ -14,7 +14,7 @@ import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent','heart'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
-export const RULES_VERSION=26;
+export const RULES_VERSION=27;
 export const MAX_LINES=7;
 export const MAX_EXPRESS=2;
 export const EXPRESS_MIN_STATIONS=15;
@@ -71,7 +71,6 @@ export const CITIES=maps.map(([name,palette,demand,bpm,unlock],id)=>{
   ][id],
   stock:{loco:3,car:0,cross:id===4?1:2,hub:0,lines:3},
   speed:id===6?91:id===7?48:63,seats:id===6||id===7?5:6,carSeats:id===7?8:6,dwell:id===7?.42:.6,
-  crowd:id===1?8:id===4?6:7,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
 };
 });
@@ -1414,8 +1413,17 @@ export class Network {
     }
     return weights.at(-1)?.[0];
   }
-  crowdLimit(station){
-    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0));
+  crowdLimit(station){return station.hub?20:10;}
+  attemptPassenger(station,shape,roll=this.rand()){
+    if(station.queue.length>=this.crowdLimit(station)&&roll<.5){
+      this.s.records.generated++;
+      this.s.records.abandoned++;
+      this.metric('abandoned');
+      this.recordFinishedWait(0);
+      return false;
+    }
+    this.addPassenger(station,shape);
+    return true;
   }
   expireWaiting(station){
     const queue=station.queue;
@@ -2424,8 +2432,8 @@ export class Network {
       p.demand-=demandElapsed*market.stops[i].origin/p.activity;
       if(p.demand<=0){
         const shape=this.destination(p,market.stops);
-        if(shape!==undefined&&p.queue.length<200)this.addPassenger(p,shape);
         p.demand+=this.demandWait(p);
+        if(shape!==undefined)this.attemptPassenger(p,shape);
       }
       const crowded=p.queue.length>=limit;
       if(crowded!==wasCrowded)this.dirty=true;

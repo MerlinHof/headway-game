@@ -175,6 +175,8 @@ function luminance(color){
   return .2126*rgbLinear[0]+.7152*rgbLinear[1]+.0722*rgbLinear[2];
 }
 export const lineInk=color=>luminance(color)>.31?'#252525':'#F5F5F2';
+const crowding=(n,p)=>clamp((p.queue.length/n.crowdLimit(p)-.5)*2,0,1);
+
 export class MapView {
   constructor(canvas,settings){
     this.canvas=canvas;this.ctx=canvas.getContext('2d',{alpha:false});
@@ -224,6 +226,16 @@ export class MapView {
     this.resize();
     const chart=chartBounds(n.city);
     const points=n.s.stations;
+    if(this.crowdModel!==n){this.crowdModel=n;this.crowdRings=new WeakMap();}
+    this.crowdAnimating=false;
+    const ease=1-Math.exp(-dt/.48);
+    for(const station of points){
+      const target=crowding(n,station),before=this.crowdRings.get(station)??0;
+      const delta=target-before;
+      const next=instant||this.settings.motion||Math.abs(delta)<.002?target:before+delta*ease;
+      if(next)this.crowdRings.set(station,next);else this.crowdRings.delete(station);
+      if(next!==target||next!==before)this.crowdAnimating=true;
+    }
     const wide=kind==='home'&&this.w>680;
     const menu=kind==='home'&&!wide?document.querySelector('.home-content'):null;
     const menuBottom=menu?.getBoundingClientRect?.().bottom??0;
@@ -818,11 +830,15 @@ export class MapView {
     }
     for(const p of n.s.stations){
       const r=this.stationRadius(n,p,size);
-      const pressure=clamp((p.queue.length/n.crowdLimit(p)-.5)*2,0,1);
+      const pressure=this.crowdModel===n?(this.crowdRings.get(p)??0):crowding(n,p);
       if(pressure>0){
-        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,0,TAU);ctx.strokeStyle=pressure>.78?warn:muted;ctx.lineWidth=.9*size;ctx.globalAlpha=.30;ctx.stroke();
+        const reveal=clamp(pressure*4,0,1),warning=clamp((pressure-.56)/.42,0,1);
+        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,0,TAU);ctx.strokeStyle=muted;ctx.lineWidth=.9*size;ctx.globalAlpha=.30*reveal;ctx.stroke();
         ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,-Math.PI/2,-Math.PI/2+TAU*pressure);
-        ctx.lineWidth=(2.1+2*pressure)*size;ctx.globalAlpha=.60+.4*pressure;ctx.stroke();ctx.globalAlpha=1;
+        ctx.lineWidth=(2.1+2*pressure)*size;
+        ctx.globalAlpha=(.60+.4*pressure)*reveal;ctx.stroke();
+        if(warning){ctx.globalAlpha*=warning;ctx.strokeStyle=warn;ctx.stroke();}
+        ctx.globalAlpha=1;
       }
     }
     for(const p of n.s.stations){

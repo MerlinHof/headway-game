@@ -973,7 +973,7 @@ const LOCOS_PER_LINE=lineCapacity;
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent','heart'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
-const RULES_VERSION=26;
+const RULES_VERSION=27;
 const MAX_LINES=7;
 const MAX_EXPRESS=2;
 const EXPRESS_MIN_STATIONS=15;
@@ -1030,7 +1030,6 @@ const CITIES=maps.map(([name,palette,demand,bpm,unlock],id)=>{
   ][id],
   stock:{loco:3,car:0,cross:id===4?1:2,hub:0,lines:3},
   speed:id===6?91:id===7?48:63,seats:id===6||id===7?5:6,carSeats:id===7?8:6,dwell:id===7?.42:.6,
-  crowd:id===1?8:id===4?6:7,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
 };
 });
@@ -2373,8 +2372,17 @@ class Network {
     }
     return weights.at(-1)?.[0];
   }
-  crowdLimit(station){
-    return (station.hub?18:this.city.crowd+(this.s.week<2?1:0));
+  crowdLimit(station){return station.hub?20:10;}
+  attemptPassenger(station,shape,roll=this.rand()){
+    if(station.queue.length>=this.crowdLimit(station)&&roll<.5){
+      this.s.records.generated++;
+      this.s.records.abandoned++;
+      this.metric('abandoned');
+      this.recordFinishedWait(0);
+      return false;
+    }
+    this.addPassenger(station,shape);
+    return true;
   }
   expireWaiting(station){
     const queue=station.queue;
@@ -3383,8 +3391,8 @@ class Network {
       p.demand-=demandElapsed*market.stops[i].origin/p.activity;
       if(p.demand<=0){
         const shape=this.destination(p,market.stops);
-        if(shape!==undefined&&p.queue.length<200)this.addPassenger(p,shape);
         p.demand+=this.demandWait(p);
+        if(shape!==undefined)this.attemptPassenger(p,shape);
       }
       const crowded=p.queue.length>=limit;
       if(crowded!==wasCrowded)this.dirty=true;
@@ -4016,6 +4024,8 @@ function luminance(color){
   return .2126*rgbLinear[0]+.7152*rgbLinear[1]+.0722*rgbLinear[2];
 }
 const lineInk=color=>luminance(color)>.31?'#252525':'#F5F5F2';
+const crowding=(n,p)=>clamp((p.queue.length/n.crowdLimit(p)-.5)*2,0,1);
+
 class MapView {
   constructor(canvas,settings){
     this.canvas=canvas;this.ctx=canvas.getContext('2d',{alpha:false});
@@ -4065,6 +4075,16 @@ class MapView {
     this.resize();
     const chart=chartBounds(n.city);
     const points=n.s.stations;
+    if(this.crowdModel!==n){this.crowdModel=n;this.crowdRings=new WeakMap();}
+    this.crowdAnimating=false;
+    const ease=1-Math.exp(-dt/.48);
+    for(const station of points){
+      const target=crowding(n,station),before=this.crowdRings.get(station)??0;
+      const delta=target-before;
+      const next=instant||this.settings.motion||Math.abs(delta)<.002?target:before+delta*ease;
+      if(next)this.crowdRings.set(station,next);else this.crowdRings.delete(station);
+      if(next!==target||next!==before)this.crowdAnimating=true;
+    }
     const wide=kind==='home'&&this.w>680;
     const menu=kind==='home'&&!wide?document.querySelector('.home-content'):null;
     const menuBottom=menu?.getBoundingClientRect?.().bottom??0;
@@ -4659,11 +4679,15 @@ class MapView {
     }
     for(const p of n.s.stations){
       const r=this.stationRadius(n,p,size);
-      const pressure=clamp((p.queue.length/n.crowdLimit(p)-.5)*2,0,1);
+      const pressure=this.crowdModel===n?(this.crowdRings.get(p)??0):crowding(n,p);
       if(pressure>0){
-        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,0,TAU);ctx.strokeStyle=pressure>.78?warn:muted;ctx.lineWidth=.9*size;ctx.globalAlpha=.30;ctx.stroke();
+        const reveal=clamp(pressure*4,0,1),warning=clamp((pressure-.56)/.42,0,1);
+        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,0,TAU);ctx.strokeStyle=muted;ctx.lineWidth=.9*size;ctx.globalAlpha=.30*reveal;ctx.stroke();
         ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,-Math.PI/2,-Math.PI/2+TAU*pressure);
-        ctx.lineWidth=(2.1+2*pressure)*size;ctx.globalAlpha=.60+.4*pressure;ctx.stroke();ctx.globalAlpha=1;
+        ctx.lineWidth=(2.1+2*pressure)*size;
+        ctx.globalAlpha=(.60+.4*pressure)*reveal;ctx.stroke();
+        if(warning){ctx.globalAlpha*=warning;ctx.strokeStyle=warn;ctx.stroke();}
+        ctx.globalAlpha=1;
       }
     }
     for(const p of n.s.stations){
@@ -5411,7 +5435,7 @@ const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 // Public release version, independent of the save schema and asset cache keys.
-const RELEASE_VERSION='1.1';
+const RELEASE_VERSION='1.1.1';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -5798,7 +5822,7 @@ function hud(){
     meter.setAttribute('aria-label',meter.title);
     meter.style.setProperty('--fill',rate===null?'0%':clamp((rate-.90)*1000,0,100)+'%');
     const t=rate===null?0:clamp((rate-SUCCESS_FLOOR)*20,0,1);
-    meter.style.setProperty('--gauge-color','hsl('+Math.round(4+123*t)+' 72% '+(t>.8?39:47)+'%)');
+    meter.style.setProperty('--gauge-color','hsl('+Math.round(4+123*t)+' 72% '+(t>.8?57:60)+'%)');
   }
   $('city-time').textContent=clockLabel(s.time,game.dayLength);
   $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
@@ -6525,7 +6549,7 @@ function loop(now){
   if(['home','game','reward','results','failure','statistics'].includes(screen)){
     view.frame(n,dt,Boolean(gesture||cameraGesture),n===demo?'home':'game');
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.retiredPaint?.size>0||
-      now-view.themeStart<230||Boolean(view.trainAnimationUntil)||screen==='failure';
+      now-view.themeStart<230||view.crowdAnimating||Boolean(view.trainAnimationUntil)||screen==='failure';
     // Active frames already redraw; avoid serializing the entire fleet first.
     const stamp=activeDraw?null:[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
       selected,hoverLine,selectedTrain,keyboardStop,armed,gesture,n.geo,settings.access,settings.motion,game?.s.paused,

@@ -15,7 +15,7 @@ const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 // Public release version, independent of the save schema and asset cache keys.
-const RELEASE_VERSION='1.1';
+const RELEASE_VERSION='1.1.1';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -402,7 +402,7 @@ function hud(){
     meter.setAttribute('aria-label',meter.title);
     meter.style.setProperty('--fill',rate===null?'0%':clamp((rate-.90)*1000,0,100)+'%');
     const t=rate===null?0:clamp((rate-SUCCESS_FLOOR)*20,0,1);
-    meter.style.setProperty('--gauge-color','hsl('+Math.round(4+123*t)+' 72% '+(t>.8?39:47)+'%)');
+    meter.style.setProperty('--gauge-color','hsl('+Math.round(4+123*t)+' 72% '+(t>.8?57:60)+'%)');
   }
   $('city-time').textContent=clockLabel(s.time,game.dayLength);
   $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
@@ -1129,7 +1129,7 @@ function loop(now){
   if(['home','game','reward','results','failure','statistics'].includes(screen)){
     view.frame(n,dt,Boolean(gesture||cameraGesture),n===demo?'home':'game');
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.retiredPaint?.size>0||
-      now-view.themeStart<230||Boolean(view.trainAnimationUntil)||screen==='failure';
+      now-view.themeStart<230||view.crowdAnimating||Boolean(view.trainAnimationUntil)||screen==='failure';
     // Active frames already redraw; avoid serializing the entire fleet first.
     const stamp=activeDraw?null:[screen,n.s.time,n.s.stations.length,view.w,view.h,view.cam.x.toFixed(2),view.cam.y.toFixed(2),view.cam.z.toFixed(4),
       selected,hoverLine,selectedTrain,keyboardStop,armed,gesture,n.geo,settings.access,settings.motion,game?.s.paused,

@@ -48,3 +48,20 @@ visuallyCrowded.metric('delivered');
 visuallyCrowded.tick();
 assert(crowded.queue.length>=visuallyCrowded.crowdLimit(crowded));
 assert.equal(visuallyCrowded.s.failed,null,'a full warning ring cannot end a run');
+
+const arrival=new Network(0,'Standard',2);
+for(const hub of [false,true]){
+  const p=arrival.s.stations[0], limit=hub?20:10, before=arrival.s.records.abandoned;
+  p.hub=hub;p.queue=[];
+  assert.equal(arrival.crowdLimit(p),limit);
+  for(let i=0;i<limit;i++)assert(arrival.attemptPassenger(p,1,0));
+  arrival.rand=()=>.49;
+  assert.equal(arrival.attemptPassenger(p,1),false);
+  assert.equal(p.queue.length,limit);
+  assert.equal(arrival.s.records.abandoned,before+1);
+  assert.equal(arrival.efficiency().failed,before+1);
+  arrival.rand=()=>.5;
+  assert(arrival.attemptPassenger(p,1),'someone can still join above capacity');
+  assert.equal(p.queue.length,limit+1);
+  assert.equal(arrival.s.records.abandoned,before+1,'joining is not a failed trip');
+}
