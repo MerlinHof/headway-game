@@ -14,7 +14,7 @@ import {CITY_DAY,SERVICE_BUCKET,serviceDay} from './daylight.mjs';
 export const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent','heart'];
 export const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 export const DAY=SERVICE_BUCKET, STEP=1/60;
-export const RULES_VERSION=27;
+export const RULES_VERSION=28;
 export const MAX_LINES=7;
 export const MAX_EXPRESS=2;
 export const EXPRESS_MIN_STATIONS=15;

@@ -15,7 +15,7 @@ const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 // Public release version, independent of the save schema and asset cache keys.
-const RELEASE_VERSION='1.1.1';
+const RELEASE_VERSION='1.1.2';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){

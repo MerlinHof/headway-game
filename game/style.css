@@ -46,8 +46,8 @@ small,.dock-label {font-size:11px;letter-spacing:.13em;text-transform:uppercase;
 .score-outcomes {display:flex;justify-content:center;gap:4px 8px;flex-wrap:wrap;font-size:10px;color:var(--muted);margin-top:4px;line-height:1.25}
 .score-outcomes>span {white-space:nowrap}
 .score-efficiency {display:inline-flex;align-items:center;gap:5px;font-weight:650;font-variant-numeric:tabular-nums}
-.efficiency-track {position:relative;display:block;width:48px;height:7px;background:#1a2229;box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 58%,transparent);border-radius:8px;isolation:isolate}
-.efficiency-track::after {content:"";position:absolute;left:50%;top:-1px;height:9px;border-left:1px solid #fff;opacity:.72}
+.efficiency-track {--track-bg:#1a2229;position:relative;display:block;width:48px;height:7px;background:var(--track-bg);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 58%,transparent);border-radius:8px;isolation:isolate}
+.efficiency-track::after {content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:2px;transform:translateX(-50%);background:var(--track-bg);border-radius:1px;box-shadow:0 0 0 .5px #fff9}
 .efficiency-track i {display:block;width:var(--fill,0%);height:100%;border-radius:inherit;background:var(--gauge-color);transition:width .24s ease,background-color .24s ease}
 @media(prefers-reduced-motion:reduce){.efficiency-track i{transition:none}}
 .home-subtitle>span:last-child {font-size:.77em;display:inline-block;margin-top:.32em}
@@ -92,7 +92,7 @@ small,.dock-label {font-size:11px;letter-spacing:.13em;text-transform:uppercase;
 .brand-mark svg {width:74px;height:42px}
 h1,h2,h3,p {margin:0}
 h1 {font-size:clamp(63px,10vw,148px);line-height:.95;letter-spacing:-.085em;font-weight:660;margin-left:-.055em}
-.home-subtitle {font-size:clamp(15px,2vw,21px);margin-top:16px;color:var(--muted);max-inline-size:min(100%,29ch);text-wrap:balance}
+.home-subtitle {font-size:clamp(15px,2vw,21px);margin-top:16px;color:var(--muted);max-inline-size:min(100%,34ch);text-wrap:balance}
 .menu {display:flex;flex-direction:column;align-items:flex-start;gap:5px;margin-top:32px}
 .menu button,.primary,.text-button {padding:10px 14px;min-height:43px;text-align:left;border-radius:5px}
 .menu button {font-size:17px}

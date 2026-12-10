@@ -35,7 +35,7 @@ export function ridershipAt(time,dayLength){
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
 // additional stop from adding a full new neighborhood of demand.
-export const DEMAND_TUNING=1.44*1.10*mean/dailyMean(previous);
+export const DEMAND_TUNING=1.44*1.21*mean/dailyMean(previous);
 export function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   // A modest size-dependent lift, capped before it can outgrow the fleet.

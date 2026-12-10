@@ -871,7 +871,7 @@ function ridershipAt(time,dayLength){
 // Stylized trip generation, not a forecast for any real city. Larger cities
 // generate more journeys, but service areas overlap as stops are added. Sublinear growth keeps each
 // additional stop from adding a full new neighborhood of demand.
-const DEMAND_TUNING=1.44*1.10*mean/dailyMean(previous);
+const DEMAND_TUNING=1.44*1.21*mean/dailyMean(previous);
 function networkDemand(stops){
   const population=Math.max(3,stops)/3;
   // A modest size-dependent lift, capped before it can outgrow the fleet.
@@ -973,7 +973,7 @@ const LOCOS_PER_LINE=lineCapacity;
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent','heart'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
-const RULES_VERSION=27;
+const RULES_VERSION=28;
 const MAX_LINES=7;
 const MAX_EXPRESS=2;
 const EXPRESS_MIN_STATIONS=15;
@@ -5435,7 +5435,7 @@ const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 // Public release version, independent of the save schema and asset cache keys.
-const RELEASE_VERSION='1.1.1';
+const RELEASE_VERSION='1.1.2';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
