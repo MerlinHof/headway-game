@@ -590,6 +590,32 @@ function journeyOutcomes(delivered,failed){
   return {delivered,failed,success:resolved?delivered/resolved:null};
 }
 
+const SUCCESS_FLOOR=.95;
+function outcomeWindow(start){return {start,delivered:0,failed:0,buckets:[]};}
+function trimOutcomes(window,time,dayLength){
+  const cutoff=Math.floor(time-2*dayLength);
+  while(window.buckets.length&&window.buckets[0][0]<=cutoff){
+    const [,delivered,failed]=window.buckets.shift();
+    window.delivered-=delivered;window.failed-=failed;
+  }
+}
+function recordOutcome(window,time,kind,dayLength){
+  trimOutcomes(window,time,dayLength);
+  // One simulation-second resolution keeps saved data bounded on large maps.
+  const second=Math.ceil(time), last=window.buckets.at(-1), delivered=kind==='delivered';
+  const bucket=last?.[0]===second?last:[second,0,0];
+  if(bucket!==last)window.buckets.push(bucket);
+  bucket[delivered?1:2]++;
+  window[delivered?'delivered':'failed']++;
+}
+function recentOutcomes(window,time,dayLength){
+  trimOutcomes(window,time,dayLength);
+  return {...journeyOutcomes(window.delivered,window.failed),ready:time-window.start+1e-8>=dayLength*2};
+}
+function belowSuccessFloor(result){
+  return result.ready&&result.failed*19>result.delivered;
+}
+
 function routeAxis(edges,paths,loop){
   let length=0;
   const segments=new Map();
@@ -789,7 +815,7 @@ function ridershipCalendar(stats,time,dayLength){
 function trimRidership(stats,day){
   for(const key of Object.keys(stats.days))if(+key<day-6)delete stats.days[key];
 }
-return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership, journeyOutcomes};
+return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership, outcomeWindow, recordOutcome, recentOutcomes, belowSuccessFloor, SUCCESS_FLOOR};
 })();
 
 // daylight.mjs
@@ -936,7 +962,7 @@ const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.m
 const {displayWater} = __headwayModules["camera.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {LOCOS_PER_LINE: lineCapacity} = __headwayModules["fleet-limit.mjs"];
-const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership} = __headwayModules["service.mjs"];
+const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership, outcomeWindow, recordOutcome, recentOutcomes, belowSuccessFloor} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape} = __headwayModules["commute.mjs"];
 const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const LOCOS_PER_LINE=lineCapacity;
@@ -947,14 +973,14 @@ const LOCOS_PER_LINE=lineCapacity;
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent','heart'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
-const RULES_VERSION=25;
+const RULES_VERSION=26;
 const MAX_LINES=7;
 const MAX_EXPRESS=2;
 const EXPRESS_MIN_STATIONS=15;
 const BALANCE=Object.freeze({
-  demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
+  demand:1, patience:1, firstSpawn:45, seats:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
-  lateWaitWeight:.6, lateWaitDecay:40, boardingWindow:2.6
+  boardingWindow:2.6
 });
 const CAR_SPACING=34;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
@@ -1004,7 +1030,7 @@ const CITIES=maps.map(([name,palette,demand,bpm,unlock],id)=>{
   ][id],
   stock:{loco:3,car:0,cross:id===4?1:2,hub:0,lines:3},
   speed:id===6?91:id===7?48:63,seats:id===6||id===7?5:6,carSeats:id===7?8:6,dwell:id===7?.42:.6,
-  crowd:id===1?8:id===4?6:7,limit:id===4?52:58,
+  crowd:id===1?8:id===4?6:7,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
 };
 });
@@ -2143,10 +2169,10 @@ class Network {
     }
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
-    this.city.limit*=this.rules.grace;
+    this.s.efficiency??=outcomeWindow(this.s.time);
     this.events=[];
     if(!snapshot){
-      this.s.spawnAt=this.rules.firstSpawn;
+      this.s.spawnAt=this.rules.firstSpawn*1.10;
       if(mode==='Creative')this.s.stock={loco:LOCOS_PER_LINE*MAX_LINES,car:40,cross:80,hub:80,lines:MAX_LINES};
       const opening=openingLayout(this.city.starting,seed,p=>shoreClear(this.city,p),!fixedOpening&&mode!=='Daily');
       opening.forEach((p,i)=>this.addStation(p.x,p.y,i,0,fixedOpening||mode==='Daily'?null:p));
@@ -2196,8 +2222,8 @@ class Network {
     const id=this.s.nextStation++;
     const origin={x,y};
     ({x,y}=placed??alignStation(this.city,origin,this.s.stations));
-    this.s.stations.push({id,x,y,origin,shape,born,queue:[],hub:false,crowd:0,
-      demand:15+this.rand()*12,activity:.7+this.rand()*.7,recentLoss:0});
+    this.s.stations.push({id,x,y,origin,shape,born,queue:[],hub:false,
+      demand:15+this.rand()*12,activity:.7+this.rand()*.7});
     this.dirty=true;
   }
   spawnDelay(){
@@ -2205,7 +2231,7 @@ class Network {
     const growth=Math.max(0,this.s.stations.length-3);
     // Mean arrival rate is 1/delay. It tends toward zero without ever
     // reaching it, while the first few arrivals stay close together.
-    return base*1.32*(this.dayLength/140)*(1+.014*growth+(growth/55)**2.1);
+    return base*1.45*(this.dayLength/140)*(1+.018*growth+(growth/50)**2.1);
   }
   spawn(){
     const s=this.s,count=s.stations.length;
@@ -2322,7 +2348,6 @@ class Network {
   addPassenger(station,shape){
     const rider={id:++this.s.serial,shape,born:this.s.time,origin:station.id,waitSince:this.s.time,waited:0,intermediate:{stops:0,seconds:0}};
     rider.patience=this.patience(rider);
-    rider.maxJourney=rider.patience+120+(rider.id%17)*5;
     station.queue.push(rider);
     this.s.records.generated++;
     this.events.push({type:'spawnPassenger',station:station.id,shape,passenger:rider.id});
@@ -2357,9 +2382,8 @@ class Network {
       const rider=queue[i];
       const waited=this.s.time-rider.waitSince+rider.waited;
       const patience=this.patience(rider),allowance=rider.transferred?Math.min(22,patience*.15):0;
-      if(waited<patience+allowance&&this.s.time-rider.born<(rider.maxJourney??patience+170))continue;
+      if(waited<patience+allowance)continue;
       queue.splice(i,1);
-      station.recentLoss++;
       this.s.records.abandoned++;
       this.metric('abandoned');
       this.recordFinishedWait(waited);
@@ -2946,7 +2970,9 @@ class Network {
   }
   metric(kind,route=null,wait=0){
     activity(this.s.service,this.s.time,this.dayLength/7,kind,{line:route?.uid,wait});
+    if(kind==='delivered'||kind==='abandoned')recordOutcome(this.s.efficiency,this.s.time,kind,this.dayLength);
   }
+  efficiency(){return recentOutcomes(this.s.efficiency,this.s.time,this.dayLength);}
   recordFinishedWait(seconds){
     if(!Number.isFinite(seconds)||seconds<0)return;
     const records=this.s.records;
@@ -3333,7 +3359,7 @@ class Network {
     if(s.mode!=='Creative'&&s.time>=s.spawnAt){
       // Check route membership (not passenger count or whether a train is
       // temporarily serving the line). Blocked growth never queues a burst.
-      if(s.stations.length-this.geo.memberships.size>=2)s.spawnAt=s.time+3;
+      if(s.stations.length>this.geo.memberships.size)s.spawnAt=s.time+3;
       else{this.spawn();s.spawnAt=s.time+this.spawnDelay();}
     }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
@@ -3455,18 +3481,9 @@ class Network {
         sample.occupancy=mix(sample.occupancy,load,.09);
       }
     }
-    const lossDecay=Math.exp(-dt/this.rules.lateWaitDecay);
-    for(const p of s.stations){
-      p.recentLoss*=lossDecay;
-      const pressure=(p.queue.length+p.recentLoss*this.rules.lateWaitWeight)/this.crowdLimit(p);
-      const rate=pressure>=1?1+Math.min(.8,(pressure-1)*1.25):-mix(1.65,.32,clamp(pressure,0,1));
-      p.crowd=clamp(p.crowd+dt*rate,0,this.city.limit);
-      s.records.peak=Math.max(s.records.peak,p.queue.length);
-      if(p.crowd>=this.city.limit&&(s.mode==='Standard'||s.mode==='Extreme'||s.mode==='Daily')){
-        if(s.trains.some(t=>t.from===p.id&&t.exchange&&t.people.length<this.capacity(t)&&
-          p.queue.some(rider=>this.eligible(t,rider,p))))continue;
-        s.failed=p.id;this.events.push({type:'failure',station:p.id});return;
-      }
+    for(const p of s.stations)s.records.peak=Math.max(s.records.peak,p.queue.length);
+    if((s.mode==='Standard'||s.mode==='Extreme'||s.mode==='Daily')&&belowSuccessFloor(this.efficiency())){
+      s.failed='efficiency';this.events.push({type:'failure'});return;
     }
     if(s.mode!=='Creative'&&week>s.week){
       s.week++;
@@ -4642,15 +4659,6 @@ class MapView {
     }
     for(const p of n.s.stations){
       const r=this.stationRadius(n,p,size);
-      if(p.crowd>0){
-        const pressure=clamp(p.crowd/n.city.limit,0,1);
-        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,0,TAU);ctx.strokeStyle=pressure>.78?warn:muted;ctx.lineWidth=.9*size;ctx.globalAlpha=.30;ctx.stroke();
-        ctx.beginPath();ctx.arc(p.x,p.y,r+6*size,-Math.PI/2,-Math.PI/2+TAU*pressure);
-        ctx.lineWidth=(2.1+2*pressure)*size;ctx.globalAlpha=.60+.4*pressure;ctx.stroke();ctx.globalAlpha=1;
-      }
-    }
-    for(const p of n.s.stations){
-      const r=this.stationRadius(n,p,size);
       const growth=this.settings.motion||p.born===0?1:.7+.3*(1-(1-clamp((n.s.time-p.born)/.36,0,1))**3);
       const adjust=stationOpticalScale[p.shape];
       const shapeRadius=r*growth*adjust;
@@ -5035,10 +5043,9 @@ class Sound {
       const skipped=Math.floor((now-this.next)/half);
       this.next+=skipped*half;this.pulse+=skipped;
     }
-    const endangered=n.s.stations.reduce((worst,p)=>!worst||p.crowd>worst.crowd?p:worst,null);
-    const pressure=(endangered?.crowd??0)/city.limit;
-    const stressPan=endangered&&camera?Math.max(-.62,Math.min(.62,(endangered.x-camera.x)/400)):0;
-    if(this.pressure>.24&&pressure<.17&&playing)this.event({type:'relief',pan:stressPan},city);
+    const rate=n.efficiency().success;
+    const pressure=rate===null?0:Math.min(1,Math.max(0,(1-rate)*20));
+    if(this.pressure>.24&&pressure<.17&&playing)this.event({type:'relief',pan:0},city);
     this.pressure=pressure;
     const movers=new Map();
     if(playing){
@@ -5087,7 +5094,7 @@ class Sound {
           .022/Math.sqrt(movers.size),motif.wave,(line-3)*.125);
       }
       if(pressure>.12&&i%(pressure>.7?2:4)===0){
-        this.note('warning',city,pressure>.72&&i%4===0?-7:-6,beat,half*.92,.012+.049*pressure,'triangle',stressPan);
+        this.note('warning',city,pressure>.72&&i%4===0?-7:-6,beat,half*.92,.012+.049*pressure,'triangle',0);
       }
     }
   }
@@ -5152,13 +5159,13 @@ function icon(name){
   return '<svg viewBox="'+box+'" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
 }
 const EN={
-  subtitle:'A game of railway networks',resume:'Resume service',atlas:'Choose a city',daily:'Daily challenge',settings:'Settings',info:'Info',gameVersion:'Version',githubProject:'Headway on GitHub',start:'Start new service',
+  subtitle:'Maintain a growing railway network at high operating efficiency.',subtitleWait:'Passengers leave if they have to wait too long.',resume:'Resume service',atlas:'Choose a city',daily:'Daily challenge',settings:'Settings',info:'Info',gameVersion:'Version',githubProject:'Headway on GitHub',start:'Start new service',
   volume:'Master volume',music:'Network music',effects:'Sound effects',theme:'Appearance',dark:'Night',light:'Day',system:'System',access:'Accessible route markings',
   cityTime:'City time',
   audio:'Game audio',audioTest:'Test sound',audioPlaying:'Test tone played. If it was silent, check your media volume and Silent mode.',
   audioBlocked:'Your browser hasn’t enabled audio. Tap Test sound again.',audioVolume:'Turn up Master volume to hear the test tone.',
   saveWarning:'Browser autosave is unavailable. Progress won’t be saved here.',
-  failedShort:'failed',successShort:'success',journeysFailed:'Failed journeys',journeySuccess:'Journey success rate',
+  failedShort:'failed',successShort:'success',journeysFailed:'Failed journeys',journeySuccess:'Journey success rate (last 2 days)',efficiencyFailure:'Journey success fell below 95%.',efficiencyWarmup:'The 95% limit starts after two tracked service days.',
   motion:'Reduce motion',language:'Language',resolution:'Render resolution',native:'Native',display:'Display mode',fullscreen:'Toggle fullscreen',tutorial:'Tutorial',reset:'Reset',
   removeRoute:'Remove selected route',placeStation:'Place a station',continue:'Continue',home:'Main menu',back:'Back',upgrade:'Expand service',grant:'Choose another upgrade.',
   ended:'Service ended',retry:'Run again',freeplay:'Continue in Endless',export:'Export network map',journeys:'Journeys completed',routes:'Routes',stock:'Infrastructure',
@@ -5185,18 +5192,18 @@ const EN={
     'Create a second route through a shared station to let riders transfer.',
     'Drag a locomotive onto a route to increase its frequency.',
     'Crossing water uses a permit. Removing the track returns the permit.',
-    'A ring around a station means its queue needs attention.'],
-  modes:['Keep a growing city moving. An overcrowded station can end the run.','Extensions are allowed. Existing track and train assignments are permanent.',
-    'Continue expanding when queues exceed capacity.','Place your own stations and build with a generous inventory.','The same seeded city and demand patterns for everyone on this date. Scores stay on this Mac.'],
+    'Connect every station to let the network grow.'],
+  modes:['Keep journey success at 95% or above over the last two service days.','Extensions are allowed. Existing track and train assignments are permanent.',
+    'Keep expanding without a minimum success rate.','Place your own stations and build with a generous inventory.','The same seeded city and demand patterns for everyone on this date. Scores stay on this Mac.'],
 };
 const DE={
-  subtitle:'Ein Spiel über Schienennetze',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',info:'Info',gameVersion:'Version',githubProject:'Headway auf GitHub',start:'Neuen Betrieb starten',
+  subtitle:'Betreibe ein wachsendes Schienennetz möglichst effizient.',subtitleWait:'Wer zu lange wartet, gibt die Fahrt auf.',resume:'Betrieb fortsetzen',atlas:'Stadt wählen',daily:'Tagesaufgabe',settings:'Einstellungen',info:'Info',gameVersion:'Version',githubProject:'Headway auf GitHub',start:'Neuen Betrieb starten',
   volume:'Gesamtlautstärke',music:'Netzmusik',effects:'Soundeffekte',theme:'Darstellung',dark:'Nacht',light:'Tag',system:'System',access:'Barrierearme Linienmarkierung',
   cityTime:'Stadtzeit',
   audio:'Spielton',audioTest:'Ton testen',audioPlaying:'Testton abgespielt. Falls du nichts hörst, prüfe Lautstärke und Stummmodus.',
   audioBlocked:'Der Browser hat den Ton nicht freigegeben. Tippe erneut auf Ton testen.',audioVolume:'Erhöhe die Gesamtlautstärke, um den Testton zu hören.',
   saveWarning:'Der Browser kann hier nicht automatisch speichern. Der Spielfortschritt geht beim Schließen verloren.',
-  failedShort:'gescheitert',successShort:'Erfolg',journeysFailed:'Gescheiterte Fahrten',journeySuccess:'Erfolgsquote',
+  failedShort:'gescheitert',successShort:'Erfolg',journeysFailed:'Gescheiterte Fahrten',journeySuccess:'Erfolgsquote (letzte 2 Tage)',efficiencyFailure:'Die Erfolgsquote fiel unter 95 %.',efficiencyWarmup:'Die 95-%-Grenze gilt nach zwei erfassten Betriebstagen.',
   motion:'Bewegung reduzieren',language:'Sprache',resolution:'Renderauflösung',native:'Nativ',display:'Fenstermodus',fullscreen:'Vollbild umschalten',tutorial:'Einführung',reset:'Zurücksetzen',
   removeRoute:'Ausgewählte Linie entfernen',placeStation:'Station platzieren',continue:'Fortsetzen',home:'Hauptmenü',back:'Zurück',upgrade:'Netz ausbauen',grant:'Wähle eine weitere Erweiterung.',
   ended:'Betrieb beendet',retry:'Erneut spielen',freeplay:'Endlos weiterspielen',export:'Netzplan exportieren',journeys:'Abgeschlossene Fahrten',routes:'Linien',stock:'Infrastruktur',
@@ -5223,9 +5230,9 @@ const DE={
     'Baue eine zweite Linie über eine gemeinsame Station, damit Fahrgäste umsteigen können.',
     'Ziehe eine Lok auf eine Strecke, um den Takt zu erhöhen.',
     'Eine Wasserquerung verbraucht eine Genehmigung. Entfernst du das Gleis, erhältst du sie zurück.',
-    'Ein Ring um eine Station zeigt an, dass sich dort Fahrgäste stauen.'],
-  modes:['Halte eine wachsende Stadt in Bewegung. Dauerhafte Überfüllung beendet den Betrieb.','Linien dürfen verlängert werden. Bestehende Gleise und Zugzuweisungen sind dauerhaft.',
-    'Baue auch bei Überfüllung weiter.','Platziere Stationen selbst und baue mit reichlich Infrastruktur.','Stadt und Nachfrage folgen am selben Datum demselben Zufallsstartwert. Rekorde bleiben auf diesem Mac.'],
+    'Verbinde alle Stationen, damit das Netz weiter wächst.'],
+  modes:['Halte die Erfolgsquote der letzten zwei Betriebstage bei mindestens 95 %.','Linien dürfen verlängert werden. Bestehende Gleise und Zugzuweisungen sind dauerhaft.',
+    'Baue ohne Mindest-Erfolgsquote weiter.','Platziere Stationen selbst und baue mit reichlich Infrastruktur.','Stadt und Nachfrage folgen am selben Datum demselben Zufallsstartwert. Rekorde bleiben auf diesem Mac.'],
 };
 const cityGerman=['Ein Gezeitenfluss durchquert das alte Bahnviertel.','Ein dichter Stadtkern liegt an einem gewundenen Fluss.',
   'Zwei breite Kanäle trennen drei Landflächen.','Ein breites Überschwemmungsgebiet trennt die Außenstationen.',
@@ -5383,7 +5390,7 @@ const {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, ed
 const {MapView, previewLink, lineInk} = __headwayModules["map.mjs"];
 const {cityHour, clockLabel, cityMinutes, serviceDay} = __headwayModules["daylight.mjs"];
 const {SimulationClock, simRate} = __headwayModules["sim-clock.mjs"];
-const {journeyOutcomes} = __headwayModules["service.mjs"];
+const {SUCCESS_FLOOR} = __headwayModules["service.mjs"];
 const {Sound} = __headwayModules["sound.mjs"];
 const {snapTrack, snapCoach, inInventory} = __headwayModules["drop.mjs"];
 const {EN, DE, icon, cityGerman} = __headwayModules["ui.mjs"];
@@ -5395,7 +5402,7 @@ const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 // Public release version, independent of the save schema and asset cache keys.
-const RELEASE_VERSION='1.0';
+const RELEASE_VERSION='1.1';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -5690,7 +5697,7 @@ function renderRidership(){
 function renderStatistics(){
   renderRidership();
   const stats=game.statistics(),total=stats.current.delivered;
-  const outcome=journeyOutcomes(game.s.score,game.s.records.abandoned);
+  const outcome=game.efficiency();
   $('stat-delivered').textContent=count(total);
   const showRate=value=>value===null?'—':count(value,1);
   $('stat-average').textContent=showRate(stats.currentRate);
@@ -5724,7 +5731,7 @@ function renderStatistics(){
     return minutes%60?hours+' '+durationUnit(minutes%60,'minute'):hours;
   };
   appendMetrics($('stat-numbers'),[
-    ['journeys',count(outcome.delivered)],['journeysFailed',count(outcome.failed)],['journeySuccess',percent(outcome.success)],
+    ['journeys',count(game.s.score)],['journeysFailed',count(game.s.records.abandoned)],['journeySuccess',percent(outcome.success)],
     ['waiting',count(waiting)],['onboard',count(onboard)],
     [waitLabel,showDuration(averageWait)],['avgWaitDay',showDuration(total?stats.current.waitSeconds/total:null)],
     [stats.intermediateStops.complete?'avgIntermediateStops':'avgIntermediateStopsMeasured',showRate(stats.intermediateStops.average)],
@@ -5744,12 +5751,13 @@ function renderStatistics(){
 }
 function renderResults(){
   const {s,city}=game;
-  const outcome=journeyOutcomes(s.score,s.records.abandoned);
+  const outcome=game.efficiency();
   $('results-city').textContent=city.name+' · '+strings[s.mode];
   $('final-score').textContent=s.score.toLocaleString(settings.language);
   const best=profile.scores[s.city+'/'+s.mode]??s.score;
   $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time,game.dayLength)+1)+' · '+strings.best+' '+best+
-    ' · '+strings.journeysFailed+' '+count(outcome.failed)+' · '+strings.journeySuccess+' '+percent(outcome.success);
+    ' · '+strings.journeysFailed+' '+count(game.s.records.abandoned)+' · '+strings.journeySuccess+' '+percent(outcome.success);
+  const reason=$('final-reason');if(reason)reason.hidden=s.failed!=='efficiency';
 }
 function exportMap(){
   view.draw(game,1,{focus:null,noQueues:true});
@@ -5765,11 +5773,23 @@ function hud(){
   const {s,city}=game;
   $('hud-city').textContent=city.name;
   $('hud-mode').textContent=strings[s.mode];
-  const outcome=journeyOutcomes(s.score,s.records.abandoned);
-  for(const [id,value] of [['score',count(outcome.delivered)],['score-failed',count(outcome.failed)],
-    ['score-success',percent(outcome.success)]]){
+  const outcome=game.efficiency();
+  const rate=outcome.success;
+  // Don't round a failing value up to the visibly safe floor.
+  const label=rate!==null&&rate<SUCCESS_FLOOR&&rate>=.9495?'<'+percent(SUCCESS_FLOOR):percent(rate);
+  for(const [id,value] of [['score',count(s.score)],['score-failed',count(s.records.abandoned)],['score-success',label]]){
     const target=$(id);
     if(target.textContent!==value)target.textContent=value;
+  }
+  const meter=$('score-efficiency');
+  const meterKey=[rate,outcome.ready,settings.language].join(':');
+  if(meter.dataset.key!==meterKey){
+    meter.dataset.key=meterKey;
+    meter.title=strings.journeySuccess+': '+label+(outcome.ready?'':' · '+strings.efficiencyWarmup);
+    meter.setAttribute('aria-label',meter.title);
+    meter.style.setProperty('--fill',rate===null?'0%':clamp((rate-.90)*1000,0,100)+'%');
+    const t=rate===null?0:clamp((rate-SUCCESS_FLOOR)*20,0,1);
+    meter.style.setProperty('--gauge-color','hsl('+Math.round(4+123*t)+' 72% '+(t>.8?39:47)+'%)');
   }
   $('city-time').textContent=clockLabel(s.time,game.dayLength);
   $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
@@ -6356,7 +6376,6 @@ $('retry').onclick=()=>{
 };
 $('freeplay').onclick=()=>{
   game.s.mode='Endless';game.s.failed=null;game.s.paused=false;
-  for(const p of game.s.stations)p.crowd=Math.min(p.crowd,game.city.limit*.85);
   show('game');uiSound('confirm');save();
 };
 $('results-home').onclick=()=>{show('home');uiSound();};
@@ -6387,7 +6406,7 @@ for(const button of fullscreenButtons)button.onclick=toggleFullscreen;
 document.addEventListener('fullscreenchange',syncFullscreenButtons);
 $('reset-tutorial').onclick=()=>{
   profile.taught=false;
-  if(game){game.s.tutorial=0;game.s.crossTip=false;game.s.crowdTip=false;}
+  if(game){game.s.tutorial=0;game.s.crossTip=false;}
   save();say('resetDone');
 };
 for(const id of Object.keys(settings)){
@@ -6488,10 +6507,7 @@ function loop(now){
       }
     }
     if(live){
-      if(!n.s.crowdTip&&n.s.stations.some(p=>p.crowd>2)){
-        n.s.crowdTip=true;tutorial(5);
-        if(n.s.tutorial>=4)setTimeout(()=>{if(game===n&&!profile.taught){profile.taught=true;save();}},8200);
-      }
+      if(!profile.taught&&n.s.tutorial>=4){profile.taught=true;save();}
       saveClock+=dt;
       if(saveClock>3.5){saveClock=0;progress();saveInIdle();}
     }
@@ -6499,10 +6515,6 @@ function loop(now){
   }else if(demo.events.length)demo.events.length=0;
   if(['home','game','reward','results','failure','statistics'].includes(screen)){
     view.frame(n,dt,Boolean(gesture||cameraGesture),n===demo?'home':'game');
-    if(screen==='failure'&&!settings.motion){
-      const p=game.s.stations[game.s.failed];
-      view.cam.x+=(p.x-view.cam.x)*dt*1.7;view.cam.y+=(p.y-view.cam.y)*dt*1.7;
-    }
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.retiredPaint?.size>0||
       now-view.themeStart<230||Boolean(view.trainAnimationUntil)||screen==='failure';
     // Active frames already redraw; avoid serializing the entire fleet first.
@@ -6542,7 +6554,7 @@ if(debugging){
   for(const [key,name,min,max,step] of [
     ['demand','Demand',.35,2.4,.05],['patience','Patience',.25,2.5,.05],
     ['firstSpawn','First station (s)',12,90,1],['seats','Locomotive capacity',.5,2,.1],
-    ['grace','Crowding window',.35,2.3,.05],['speed','Train speed',.45,1.9,.05]
+    ['speed','Train speed',.45,1.9,.05]
   ]){
     const row=document.createElement('label'),slider=document.createElement('input'),value=document.createElement('output');
     row.append(name,slider,value);controls.append(row);
@@ -6561,7 +6573,7 @@ if(debugging){
     game.dirty=true;save();
   };
   $('balance-default').onclick=()=>{
-    balanceOverrides=Object.fromEntries(['demand','patience','firstSpawn','seats','grace','speed'].map(key=>[key,BALANCE[key]]));
+    balanceOverrides=Object.fromEntries(['demand','patience','firstSpawn','seats','speed'].map(key=>[key,BALANCE[key]]));
     const sliders=controls.querySelectorAll('input');
     sliders.forEach((slider,i)=>{slider.value=Object.values(balanceOverrides)[i];slider.oninput();});
     $('balance-apply').click();

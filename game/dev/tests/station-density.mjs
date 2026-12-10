@@ -53,12 +53,11 @@ for(const n of [game,sameSeed]){
   assert.equal(n.edit(0,[0,1]),'');
   n.s.spawnAt=n.s.time;
   n.tick();
-  assert.equal(n.s.stations.length,4,'one unconnected station still allows a new station');
-  n.s.spawnAt=n.s.time;
-  n.tick();
-  assert.equal(n.s.stations.length,4,'exactly two unconnected stations block growth');
+  assert.equal(n.s.stations.length,3,'even one unconnected station blocks growth');
   assert.equal(n.edit(0,[0,1,2]),'');
-  assert.equal(n.s.stations.length,4,'connecting stations does not release a spawn backlog');
+  assert.equal(n.s.stations.length,3,'connecting stations does not release a spawn backlog');
+  n.s.spawnAt=n.s.time;n.tick();
+  assert.equal(n.s.stations.length,4,'growth resumes once all stations connect');
 }
 assert.deepEqual(positions(game),positions(sameSeed),'same map seed and actions produce same first placement');
 for(let i=0;i<16;i++){
@@ -119,7 +118,7 @@ for(const city of CITIES){
 
 const cadence=new Network(0,'Standard',38572);
 cadence.rand=()=>.5;
-const opening=cadence.city.spawn*(.76+.5*.63)*1.32*(cadence.dayLength/140);
+const opening=cadence.city.spawn*(.76+.5*.63)*1.45*(cadence.dayLength/140);
 assert.equal(cadence.spawnDelay(),opening,'opening cadence remains exact');
 let previousDelay=opening;
 for(const size of [4,10,25,60,120,192,220,500,1000,10000]){
@@ -131,7 +130,7 @@ for(const size of [4,10,25,60,120,192,220,500,1000,10000]){
 console.log('PASS day-relative opening cadence and gradual large-network slowdown.');
 
 const patient=new Network(0,'Standard',38572);
-assert.equal(patient.edit(0,[0,1]),'');
+assert.equal(patient.edit(0,[0,1,2]),'');
 patient.s.spawnAt=patient.s.time;
 patient.tick();
 assert.equal(patient.s.stations.length,4);
@@ -139,7 +138,7 @@ for(const p of patient.s.stations)p.demand=1e9;
 patient.s.spawnAt=patient.s.time;
 for(let i=0;i<100;i++)patient.tick(.1);
 assert.equal(patient.s.stations.length,4,'blocked growth does not accumulate a backlog');
-const link=[0,2,3].find(id=>id!==0&&patient.planEdit(1,[0,id]).error===undefined);
+const link=[3].find(id=>id!==0&&patient.planEdit(1,[0,id]).error===undefined);
 assert(link!==undefined);
 assert.equal(patient.edit(1,[0,link]),'');
 for(let i=0;i<32;i++)patient.tick(.1);

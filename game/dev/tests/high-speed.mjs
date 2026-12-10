@@ -7,6 +7,7 @@ const n=new Network(0,'Creative',821);
 assert.equal(n.s.stock.express,0);
 const day1=n.dayLength;
 const live=new Network(0,'Standard',821);
+for(const p of live.s.stations){p.queue=[];p.demand=Infinity;}
 const advance=day=>{
   live.s.time=day*day1-STEP;
   live.tick(STEP);
@@ -16,6 +17,7 @@ const extend=count=>{
   while(live.s.stations.length<count){
     const id=live.s.stations.length,x=800+id*110,y=720;
     live.addStation(x,y,id%3,0,{x,y});
+    live.s.stations.at(-1).demand=Infinity;
   }
 };
 live.s.spawnAt=Infinity;

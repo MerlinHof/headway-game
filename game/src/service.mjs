@@ -7,6 +7,32 @@ export function journeyOutcomes(delivered,failed){
   return {delivered,failed,success:resolved?delivered/resolved:null};
 }
 
+export const SUCCESS_FLOOR=.95;
+export function outcomeWindow(start){return {start,delivered:0,failed:0,buckets:[]};}
+function trimOutcomes(window,time,dayLength){
+  const cutoff=Math.floor(time-2*dayLength);
+  while(window.buckets.length&&window.buckets[0][0]<=cutoff){
+    const [,delivered,failed]=window.buckets.shift();
+    window.delivered-=delivered;window.failed-=failed;
+  }
+}
+export function recordOutcome(window,time,kind,dayLength){
+  trimOutcomes(window,time,dayLength);
+  // One simulation-second resolution keeps saved data bounded on large maps.
+  const second=Math.ceil(time), last=window.buckets.at(-1), delivered=kind==='delivered';
+  const bucket=last?.[0]===second?last:[second,0,0];
+  if(bucket!==last)window.buckets.push(bucket);
+  bucket[delivered?1:2]++;
+  window[delivered?'delivered':'failed']++;
+}
+export function recentOutcomes(window,time,dayLength){
+  trimOutcomes(window,time,dayLength);
+  return {...journeyOutcomes(window.delivered,window.failed),ready:time-window.start+1e-8>=dayLength*2};
+}
+export function belowSuccessFloor(result){
+  return result.ready&&result.failed*19>result.delivered;
+}
+
 export function routeAxis(edges,paths,loop){
   let length=0;
   const segments=new Map();

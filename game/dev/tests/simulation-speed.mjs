@@ -75,7 +75,7 @@ function scenario(rate){
     now+=pattern[frames++%pattern.length];
     clock.frame(now,rate,step=>{
       n.tick(step);ticks++;
-      peakCrowd=Math.max(peakCrowd,...n.s.stations.map(p=>p.crowd));
+      peakCrowd=Math.max(peakCrowd,...n.s.stations.map(p=>p.queue.length));
       peakDistance=Math.max(peakDistance,train.distance);
       for(const event of n.events.splice(0)){
         if(['spawnPassenger','station','leave','week','deliver','arrival'].includes(event.type))
@@ -109,19 +109,22 @@ function failure(rate){
   const n=new Network(0,'Standard',114);
   const station=n.s.stations[2];
   for(let i=0;i<30;i++)n.addPassenger(station,0);
-  station.crowd=n.city.limit-2.1;
+  n.s.time=2*n.dayLength-1;
+  n.s.week=1;
+  for(const p of n.s.stations)for(const rider of p.queue){rider.waitSince=n.s.time;rider.patience=2;}
   let now=0;
   const clock=new SimulationClock(STEP,0);
   while(n.s.failed===null){
-    assert(now<10000,'crowding did not fail');
+    assert(now<10000,'efficiency did not fail');
     clock.frame(now+=160,rate,step=>{
       n.tick(step);
+      if(n.s.reward)n.reward(n.s.reward[0]);
       return n.s.failed===null;
     });
   }
   assert.equal(clock.debt,0);
-  return [n.s.time,n.s.failed,station.crowd,n.s.records.generated];
+  return [n.s.time,n.s.failed,n.efficiency(),n.s.records.generated];
 }
 assert.deepEqual(failure(1),failure(2));
 assert.deepEqual(failure(1),failure(4));
-console.log('PASS identical overcrowding failure tick; long frames, hidden tabs, pauses, speed clicks and grant boundaries handled.');
+console.log('PASS identical network efficiency failure tick; long frames, hidden tabs, pauses, speed clicks and grant boundaries handled.');

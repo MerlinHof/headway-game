@@ -1,5 +1,5 @@
 // Reproducible Standard-mode play policy. No synthetic stops, extra stock,
-// or altered crowd thresholds; only the passenger multiplier is swept.
+// or altered efficiency thresholds; only the passenger multiplier is swept.
 import {Network,STEP,dist} from '../src/network.mjs';
 import {CITY_DAY} from '../src/daylight.mjs';
 
@@ -40,7 +40,7 @@ export function run(city,seed,multiplier=1,policy='active',days=12){
     if(s.time>=nextFleet){
       nextFleet=s.time+4;
       if(policy==='active'){
-        for(const p of s.stations.toSorted((a,b)=>b.crowd-a.crowd)){
+        for(const p of s.stations.toSorted((a,b)=>b.queue.length-a.queue.length)){
           if(!s.stock.hub||p.hub||p.queue.length<Math.max(3,n.crowdLimit(p)-2))continue;
           n.upgrade('hub',p);break;
         }
@@ -50,7 +50,7 @@ export function run(city,seed,multiplier=1,policy='active',days=12){
         const ranking=s.routes.map(r=>{
           const fleet=s.trains.filter(t=>t.line===r.id).length;
           const distance=r.ids.slice(1).reduce((sum,id,i)=>sum+n.geo.lines.get(r.id).get(r.ids[i]+':'+id).length,0);
-          const pressure=r.ids.reduce((sum,id)=>sum+s.stations[id].queue.length+s.stations[id].crowd*.12,0);
+          const pressure=r.ids.reduce((sum,id)=>sum+s.stations[id].queue.length,0);
           return {r,score:(distance/n.city.speed+r.ids.length+pressure*.7)/(fleet+.5)};
         }).sort((a,b)=>b.score-a.score);
         if(!ranking.some(({r})=>{
@@ -72,8 +72,8 @@ export function run(city,seed,multiplier=1,policy='active',days=12){
     n.tick(STEP);
     if(Math.floor(s.time)!==considered||s.failed!==null){
       considered=Math.floor(s.time);
-      const worst=s.stations.reduce((a,b)=>a.crowd>=b.crowd?a:b);
-      const pressure=worst.crowd/n.city.limit;
+      const worst=s.stations.reduce((a,b)=>a.queue.length>=b.queue.length?a:b);
+      const pressure=worst.queue.length/n.crowdLimit(worst);
       if(pressure>peak){peak=pressure;peakStop=worst.id;}
       if(pressure>=.8)danger++;
     }

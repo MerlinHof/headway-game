@@ -51,6 +51,7 @@ assert.equal(converted.s.stock.car,n.s.stock.car+6);
 assert.equal(converted.s.trains.length,35,'deployed legacy trains remain intact');
 
 const capped=new Network(0,'Standard',33);
+for(const p of capped.s.stations){p.queue=[];p.demand=Infinity;}
 capped.s.stock.loco=15;capped.s.time=CITY_DAY-STEP;capped.tick(STEP);
 assert.equal(capped.s.grantKind,'car');
 assert.equal(capped.s.stock.loco,15);assert.equal(capped.s.stock.car,1);

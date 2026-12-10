@@ -32,7 +32,7 @@ Start with three stations. Draw your first line, watch the city grow, and see if
 | Plan for both rushes | Use the journey counter |
 | :--- | :--- |
 | <img src="game/docs/images/headway-guide-demand.svg" width="510" alt="An illustrative daily demand profile with morning and evening peaks and quieter nights."> | <img src="game/docs/images/headway-guide-stats.svg" width="510" alt="Five days of illustrative boardings, color-coded by line."> |
-| Demand follows the in-game clock, not the appearance setting. Growth slows as the city gets bigger and pauses while two or more stations are unconnected. | Tap the counter to see waits, failed trips, daily boardings by line, and network passenger-kilometres. Transfers count as boardings on the next line, not as extra completed journeys. |
+| Demand follows the in-game clock, not the appearance setting. Growth slows as the city gets bigger and pauses while any station is unconnected. | Tap the counter to see waits, failed trips, daily boardings by line, and network passenger-kilometres. Transfers count as boardings on the next line, not as extra completed journeys. |
 
 ## Controls
 
@@ -47,9 +47,9 @@ Start with three stations. Draw your first line, watch the city grow, and see if
 
 ## Pick a mode
 
-- **Standard:** Keep a growing city moving. Sustained overcrowding can end the run.
+- **Standard:** Keep a growing city moving. Keep at least 95% journey success over the last two in-game days.
 - **Extreme:** You can extend a route or close a loop, but established track is permanent.
-- **Endless:** No loss from overcrowding. **Creative:** Place your own stations and experiment.
+- **Endless:** No minimum success rate. **Creative:** Place your own stations and experiment.
 - **Daily:** Play the same seeded city as everyone else for that UTC day.
 
 ## Gallery
@@ -102,3 +102,7 @@ Open `?debug=balance` for the developer tuning panel.
 ---
 
 <sub>Developed by GPT 6.2-Sol in December 2026 under the supervision of Merlin Hof. See [LICENSE](LICENSE) for terms.</sub>
+
+### Journey success
+
+Headway counts arrivals and abandoned trips over a rolling two in-game days; passengers still travelling or waiting do not count yet. After two days of tracking, Standard, Extreme and Daily end below 95%. A rider leaves only while waiting, after using their personal waiting allowance across all platforms; transferring grants up to 22 extra simulation seconds. There is no station countdown.

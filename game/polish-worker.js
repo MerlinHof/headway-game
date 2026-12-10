@@ -590,6 +590,32 @@ function journeyOutcomes(delivered,failed){
   return {delivered,failed,success:resolved?delivered/resolved:null};
 }
 
+const SUCCESS_FLOOR=.95;
+function outcomeWindow(start){return {start,delivered:0,failed:0,buckets:[]};}
+function trimOutcomes(window,time,dayLength){
+  const cutoff=Math.floor(time-2*dayLength);
+  while(window.buckets.length&&window.buckets[0][0]<=cutoff){
+    const [,delivered,failed]=window.buckets.shift();
+    window.delivered-=delivered;window.failed-=failed;
+  }
+}
+function recordOutcome(window,time,kind,dayLength){
+  trimOutcomes(window,time,dayLength);
+  // One simulation-second resolution keeps saved data bounded on large maps.
+  const second=Math.ceil(time), last=window.buckets.at(-1), delivered=kind==='delivered';
+  const bucket=last?.[0]===second?last:[second,0,0];
+  if(bucket!==last)window.buckets.push(bucket);
+  bucket[delivered?1:2]++;
+  window[delivered?'delivered':'failed']++;
+}
+function recentOutcomes(window,time,dayLength){
+  trimOutcomes(window,time,dayLength);
+  return {...journeyOutcomes(window.delivered,window.failed),ready:time-window.start+1e-8>=dayLength*2};
+}
+function belowSuccessFloor(result){
+  return result.ready&&result.failed*19>result.delivered;
+}
+
 function routeAxis(edges,paths,loop){
   let length=0;
   const segments=new Map();
@@ -789,7 +815,7 @@ function ridershipCalendar(stats,time,dayLength){
 function trimRidership(stats,day){
   for(const key of Object.keys(stats.days))if(+key<day-6)delete stats.days[key];
 }
-return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership};
+return {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership, outcomeWindow, recordOutcome, recentOutcomes, belowSuccessFloor};
 })();
 
 // daylight.mjs
@@ -936,7 +962,7 @@ const {cityGeography, LAND_LIMITS, MAP_REVISION} = __headwayModules["geography.m
 const {displayWater} = __headwayModules["camera.mjs"];
 const {openingLayout} = __headwayModules["opening.mjs"];
 const {LOCOS_PER_LINE: lineCapacity} = __headwayModules["fleet-limit.mjs"];
-const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership} = __headwayModules["service.mjs"];
+const {routeAxis, formationInterval, following, intervalGap, serviceStats, activity, calendar, recordWeek, ridershipStats, recordBoarding, recordRiderMovement, ridershipCalendar, trimRidership, outcomeWindow, recordOutcome, recentOutcomes, belowSuccessFloor} = __headwayModules["service.mjs"];
 const {DEMAND_TUNING, networkDemand, ridershipAt, stationMarket, tripDestination, neighborhoodDensity, naturalStationShape} = __headwayModules["commute.mjs"];
 const {CITY_DAY, SERVICE_BUCKET, serviceDay} = __headwayModules["daylight.mjs"];
 const LOCOS_PER_LINE=lineCapacity;
@@ -947,14 +973,14 @@ const LOCOS_PER_LINE=lineCapacity;
 const SHAPES=['circle','triangle','square','diamond','star','cross','pentagon','shield','crescent','heart'];
 const MODES=['Standard','Extreme','Endless','Creative','Daily'];
 const DAY=SERVICE_BUCKET, STEP=1/60;
-const RULES_VERSION=25;
+const RULES_VERSION=26;
 const MAX_LINES=7;
 const MAX_EXPRESS=2;
 const EXPRESS_MIN_STATIONS=15;
 const BALANCE=Object.freeze({
-  demand:1, patience:1, firstSpawn:45, seats:1, grace:1, speed:1,
+  demand:1, patience:1, firstSpawn:45, seats:1, speed:1,
   impatience:[[.10,50,100],[.65,100,180],[.95,180,300],[1,300,420]],
-  lateWaitWeight:.6, lateWaitDecay:40, boardingWindow:2.6
+  boardingWindow:2.6
 });
 const CAR_SPACING=34;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
@@ -1004,7 +1030,7 @@ const CITIES=maps.map(([name,palette,demand,bpm,unlock],id)=>{
   ][id],
   stock:{loco:3,car:0,cross:id===4?1:2,hub:0,lines:3},
   speed:id===6?91:id===7?48:63,seats:id===6||id===7?5:6,carSeats:id===7?8:6,dwell:id===7?.42:.6,
-  crowd:id===1?8:id===4?6:7,limit:id===4?52:58,
+  crowd:id===1?8:id===4?6:7,
   spawn:id===1?19:id===5||id===8?28:24,spread:id===5||id===8?.72:1
 };
 });
@@ -2143,10 +2169,10 @@ class Network {
     }
     this.city.speed*=this.rules.speed;
     this.city.seats=Math.max(1,Math.round(this.city.seats*this.rules.seats));
-    this.city.limit*=this.rules.grace;
+    this.s.efficiency??=outcomeWindow(this.s.time);
     this.events=[];
     if(!snapshot){
-      this.s.spawnAt=this.rules.firstSpawn;
+      this.s.spawnAt=this.rules.firstSpawn*1.10;
       if(mode==='Creative')this.s.stock={loco:LOCOS_PER_LINE*MAX_LINES,car:40,cross:80,hub:80,lines:MAX_LINES};
       const opening=openingLayout(this.city.starting,seed,p=>shoreClear(this.city,p),!fixedOpening&&mode!=='Daily');
       opening.forEach((p,i)=>this.addStation(p.x,p.y,i,0,fixedOpening||mode==='Daily'?null:p));
@@ -2196,8 +2222,8 @@ class Network {
     const id=this.s.nextStation++;
     const origin={x,y};
     ({x,y}=placed??alignStation(this.city,origin,this.s.stations));
-    this.s.stations.push({id,x,y,origin,shape,born,queue:[],hub:false,crowd:0,
-      demand:15+this.rand()*12,activity:.7+this.rand()*.7,recentLoss:0});
+    this.s.stations.push({id,x,y,origin,shape,born,queue:[],hub:false,
+      demand:15+this.rand()*12,activity:.7+this.rand()*.7});
     this.dirty=true;
   }
   spawnDelay(){
@@ -2205,7 +2231,7 @@ class Network {
     const growth=Math.max(0,this.s.stations.length-3);
     // Mean arrival rate is 1/delay. It tends toward zero without ever
     // reaching it, while the first few arrivals stay close together.
-    return base*1.32*(this.dayLength/140)*(1+.014*growth+(growth/55)**2.1);
+    return base*1.45*(this.dayLength/140)*(1+.018*growth+(growth/50)**2.1);
   }
   spawn(){
     const s=this.s,count=s.stations.length;
@@ -2322,7 +2348,6 @@ class Network {
   addPassenger(station,shape){
     const rider={id:++this.s.serial,shape,born:this.s.time,origin:station.id,waitSince:this.s.time,waited:0,intermediate:{stops:0,seconds:0}};
     rider.patience=this.patience(rider);
-    rider.maxJourney=rider.patience+120+(rider.id%17)*5;
     station.queue.push(rider);
     this.s.records.generated++;
     this.events.push({type:'spawnPassenger',station:station.id,shape,passenger:rider.id});
@@ -2357,9 +2382,8 @@ class Network {
       const rider=queue[i];
       const waited=this.s.time-rider.waitSince+rider.waited;
       const patience=this.patience(rider),allowance=rider.transferred?Math.min(22,patience*.15):0;
-      if(waited<patience+allowance&&this.s.time-rider.born<(rider.maxJourney??patience+170))continue;
+      if(waited<patience+allowance)continue;
       queue.splice(i,1);
-      station.recentLoss++;
       this.s.records.abandoned++;
       this.metric('abandoned');
       this.recordFinishedWait(waited);
@@ -2946,7 +2970,9 @@ class Network {
   }
   metric(kind,route=null,wait=0){
     activity(this.s.service,this.s.time,this.dayLength/7,kind,{line:route?.uid,wait});
+    if(kind==='delivered'||kind==='abandoned')recordOutcome(this.s.efficiency,this.s.time,kind,this.dayLength);
   }
+  efficiency(){return recentOutcomes(this.s.efficiency,this.s.time,this.dayLength);}
   recordFinishedWait(seconds){
     if(!Number.isFinite(seconds)||seconds<0)return;
     const records=this.s.records;
@@ -3333,7 +3359,7 @@ class Network {
     if(s.mode!=='Creative'&&s.time>=s.spawnAt){
       // Check route membership (not passenger count or whether a train is
       // temporarily serving the line). Blocked growth never queues a burst.
-      if(s.stations.length-this.geo.memberships.size>=2)s.spawnAt=s.time+3;
+      if(s.stations.length>this.geo.memberships.size)s.spawnAt=s.time+3;
       else{this.spawn();s.spawnAt=s.time+this.spawnDelay();}
     }
     if(this.lastService===undefined||s.time-this.lastService>=2){this.dirty=true;this.lastService=s.time;}
@@ -3455,18 +3481,9 @@ class Network {
         sample.occupancy=mix(sample.occupancy,load,.09);
       }
     }
-    const lossDecay=Math.exp(-dt/this.rules.lateWaitDecay);
-    for(const p of s.stations){
-      p.recentLoss*=lossDecay;
-      const pressure=(p.queue.length+p.recentLoss*this.rules.lateWaitWeight)/this.crowdLimit(p);
-      const rate=pressure>=1?1+Math.min(.8,(pressure-1)*1.25):-mix(1.65,.32,clamp(pressure,0,1));
-      p.crowd=clamp(p.crowd+dt*rate,0,this.city.limit);
-      s.records.peak=Math.max(s.records.peak,p.queue.length);
-      if(p.crowd>=this.city.limit&&(s.mode==='Standard'||s.mode==='Extreme'||s.mode==='Daily')){
-        if(s.trains.some(t=>t.from===p.id&&t.exchange&&t.people.length<this.capacity(t)&&
-          p.queue.some(rider=>this.eligible(t,rider,p))))continue;
-        s.failed=p.id;this.events.push({type:'failure',station:p.id});return;
-      }
+    for(const p of s.stations)s.records.peak=Math.max(s.records.peak,p.queue.length);
+    if((s.mode==='Standard'||s.mode==='Extreme'||s.mode==='Daily')&&belowSuccessFloor(this.efficiency())){
+      s.failed='efficiency';this.events.push({type:'failure'});return;
     }
     if(s.mode!=='Creative'&&week>s.week){
       s.week++;

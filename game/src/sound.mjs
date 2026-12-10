@@ -198,10 +198,9 @@ export class Sound {
       const skipped=Math.floor((now-this.next)/half);
       this.next+=skipped*half;this.pulse+=skipped;
     }
-    const endangered=n.s.stations.reduce((worst,p)=>!worst||p.crowd>worst.crowd?p:worst,null);
-    const pressure=(endangered?.crowd??0)/city.limit;
-    const stressPan=endangered&&camera?Math.max(-.62,Math.min(.62,(endangered.x-camera.x)/400)):0;
-    if(this.pressure>.24&&pressure<.17&&playing)this.event({type:'relief',pan:stressPan},city);
+    const rate=n.efficiency().success;
+    const pressure=rate===null?0:Math.min(1,Math.max(0,(1-rate)*20));
+    if(this.pressure>.24&&pressure<.17&&playing)this.event({type:'relief',pan:0},city);
     this.pressure=pressure;
     const movers=new Map();
     if(playing){
@@ -250,7 +249,7 @@ export class Sound {
           .022/Math.sqrt(movers.size),motif.wave,(line-3)*.125);
       }
       if(pressure>.12&&i%(pressure>.7?2:4)===0){
-        this.note('warning',city,pressure>.72&&i%4===0?-7:-6,beat,half*.92,.012+.049*pressure,'triangle',stressPan);
+        this.note('warning',city,pressure>.72&&i%4===0?-7:-6,beat,half*.92,.012+.049*pressure,'triangle',0);
       }
     }
   }

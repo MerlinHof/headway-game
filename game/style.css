@@ -45,6 +45,13 @@ small,.dock-label {font-size:11px;letter-spacing:.13em;text-transform:uppercase;
 .score-block output {font-size:35px;font-weight:620;line-height:1.02}
 .score-outcomes {display:flex;justify-content:center;gap:4px 8px;flex-wrap:wrap;font-size:10px;color:var(--muted);margin-top:4px;line-height:1.25}
 .score-outcomes>span {white-space:nowrap}
+.score-efficiency {display:inline-flex;align-items:center;gap:5px;font-weight:650;font-variant-numeric:tabular-nums}
+.efficiency-track {position:relative;display:block;width:40px;height:5px;background:color-mix(in srgb,var(--muted) 24%,transparent);border-radius:8px;isolation:isolate}
+.efficiency-track::after {content:"";position:absolute;left:50%;top:-1px;height:7px;border-left:1px solid var(--ink);opacity:.5}
+.efficiency-track i {display:block;width:var(--fill,0%);height:100%;border-radius:inherit;background:var(--gauge-color);transition:width .24s ease,background-color .24s ease}
+@media(prefers-reduced-motion:reduce){.efficiency-track i{transition:none}}
+.home-subtitle>span:last-child {font-size:.77em;display:inline-block;margin-top:.32em}
+
 @media(max-width:540px) {.score-outcomes {font-size:9px;gap:2px 6px}}
 #bottom {gap:12px}
 #stock-dock {grid-area:stock;justify-self:start}

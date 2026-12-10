@@ -2,7 +2,7 @@ import {CITIES, MODES, SHAPES, STEP, RULES_VERSION, BALANCE, Network, edgeKey, e
 import {MapView,previewLink,lineInk} from './map.mjs';
 import {cityHour,clockLabel,cityMinutes,serviceDay} from './daylight.mjs';
 import {SimulationClock,simRate} from './sim-clock.mjs';
-import {journeyOutcomes} from './service.mjs';
+import {SUCCESS_FLOOR} from './service.mjs';
 import {Sound} from './sound.mjs';
 import {snapTrack,snapCoach,inInventory} from './drop.mjs';
 import {EN,DE,icon,cityGerman} from './ui.mjs';
@@ -15,7 +15,7 @@ const $=id=>document.getElementById(id);
 const all=s=>[...document.querySelectorAll(s)];
 const version=SAVE_FORMAT,cacheKey=SAVE_KEY;
 // Public release version, independent of the save schema and asset cache keys.
-const RELEASE_VERSION='1.0';
+const RELEASE_VERSION='1.1';
 const defaults={volume:.66,music:true,effects:true,theme:'system',access:false,motion:false,language:'en',resolution:'auto'};
 const defaultProfile=()=>({scores:{},daily:{},unlocks:[0,1],achievements:{},taught:false});
 function preferences(saved){
@@ -310,7 +310,7 @@ function renderRidership(){
 function renderStatistics(){
   renderRidership();
   const stats=game.statistics(),total=stats.current.delivered;
-  const outcome=journeyOutcomes(game.s.score,game.s.records.abandoned);
+  const outcome=game.efficiency();
   $('stat-delivered').textContent=count(total);
   const showRate=value=>value===null?'—':count(value,1);
   $('stat-average').textContent=showRate(stats.currentRate);
@@ -344,7 +344,7 @@ function renderStatistics(){
     return minutes%60?hours+' '+durationUnit(minutes%60,'minute'):hours;
   };
   appendMetrics($('stat-numbers'),[
-    ['journeys',count(outcome.delivered)],['journeysFailed',count(outcome.failed)],['journeySuccess',percent(outcome.success)],
+    ['journeys',count(game.s.score)],['journeysFailed',count(game.s.records.abandoned)],['journeySuccess',percent(outcome.success)],
     ['waiting',count(waiting)],['onboard',count(onboard)],
     [waitLabel,showDuration(averageWait)],['avgWaitDay',showDuration(total?stats.current.waitSeconds/total:null)],
     [stats.intermediateStops.complete?'avgIntermediateStops':'avgIntermediateStopsMeasured',showRate(stats.intermediateStops.average)],
@@ -364,12 +364,13 @@ function renderStatistics(){
 }
 function renderResults(){
   const {s,city}=game;
-  const outcome=journeyOutcomes(s.score,s.records.abandoned);
+  const outcome=game.efficiency();
   $('results-city').textContent=city.name+' · '+strings[s.mode];
   $('final-score').textContent=s.score.toLocaleString(settings.language);
   const best=profile.scores[s.city+'/'+s.mode]??s.score;
   $('final-detail').textContent=strings.survived+' '+count(serviceDay(s.time,game.dayLength)+1)+' · '+strings.best+' '+best+
-    ' · '+strings.journeysFailed+' '+count(outcome.failed)+' · '+strings.journeySuccess+' '+percent(outcome.success);
+    ' · '+strings.journeysFailed+' '+count(game.s.records.abandoned)+' · '+strings.journeySuccess+' '+percent(outcome.success);
+  const reason=$('final-reason');if(reason)reason.hidden=s.failed!=='efficiency';
 }
 function exportMap(){
   view.draw(game,1,{focus:null,noQueues:true});
@@ -385,11 +386,23 @@ function hud(){
   const {s,city}=game;
   $('hud-city').textContent=city.name;
   $('hud-mode').textContent=strings[s.mode];
-  const outcome=journeyOutcomes(s.score,s.records.abandoned);
-  for(const [id,value] of [['score',count(outcome.delivered)],['score-failed',count(outcome.failed)],
-    ['score-success',percent(outcome.success)]]){
+  const outcome=game.efficiency();
+  const rate=outcome.success;
+  // Don't round a failing value up to the visibly safe floor.
+  const label=rate!==null&&rate<SUCCESS_FLOOR&&rate>=.9495?'<'+percent(SUCCESS_FLOOR):percent(rate);
+  for(const [id,value] of [['score',count(s.score)],['score-failed',count(s.records.abandoned)],['score-success',label]]){
     const target=$(id);
     if(target.textContent!==value)target.textContent=value;
+  }
+  const meter=$('score-efficiency');
+  const meterKey=[rate,outcome.ready,settings.language].join(':');
+  if(meter.dataset.key!==meterKey){
+    meter.dataset.key=meterKey;
+    meter.title=strings.journeySuccess+': '+label+(outcome.ready?'':' · '+strings.efficiencyWarmup);
+    meter.setAttribute('aria-label',meter.title);
+    meter.style.setProperty('--fill',rate===null?'0%':clamp((rate-.90)*1000,0,100)+'%');
+    const t=rate===null?0:clamp((rate-SUCCESS_FLOOR)*20,0,1);
+    meter.style.setProperty('--gauge-color','hsl('+Math.round(4+123*t)+' 72% '+(t>.8?39:47)+'%)');
   }
   $('city-time').textContent=clockLabel(s.time,game.dayLength);
   $('week').textContent=strings.day+' '+count(serviceDay(s.time,game.dayLength)+1);
@@ -976,7 +989,6 @@ $('retry').onclick=()=>{
 };
 $('freeplay').onclick=()=>{
   game.s.mode='Endless';game.s.failed=null;game.s.paused=false;
-  for(const p of game.s.stations)p.crowd=Math.min(p.crowd,game.city.limit*.85);
   show('game');uiSound('confirm');save();
 };
 $('results-home').onclick=()=>{show('home');uiSound();};
@@ -1007,7 +1019,7 @@ for(const button of fullscreenButtons)button.onclick=toggleFullscreen;
 document.addEventListener('fullscreenchange',syncFullscreenButtons);
 $('reset-tutorial').onclick=()=>{
   profile.taught=false;
-  if(game){game.s.tutorial=0;game.s.crossTip=false;game.s.crowdTip=false;}
+  if(game){game.s.tutorial=0;game.s.crossTip=false;}
   save();say('resetDone');
 };
 for(const id of Object.keys(settings)){
@@ -1108,10 +1120,7 @@ function loop(now){
       }
     }
     if(live){
-      if(!n.s.crowdTip&&n.s.stations.some(p=>p.crowd>2)){
-        n.s.crowdTip=true;tutorial(5);
-        if(n.s.tutorial>=4)setTimeout(()=>{if(game===n&&!profile.taught){profile.taught=true;save();}},8200);
-      }
+      if(!profile.taught&&n.s.tutorial>=4){profile.taught=true;save();}
       saveClock+=dt;
       if(saveClock>3.5){saveClock=0;progress();saveInIdle();}
     }
@@ -1119,10 +1128,6 @@ function loop(now){
   }else if(demo.events.length)demo.events.length=0;
   if(['home','game','reward','results','failure','statistics'].includes(screen)){
     view.frame(n,dt,Boolean(gesture||cameraGesture),n===demo?'home':'game');
-    if(screen==='failure'&&!settings.motion){
-      const p=game.s.stations[game.s.failed];
-      view.cam.x+=(p.x-view.cam.x)*dt*1.7;view.cam.y+=(p.y-view.cam.y)*dt*1.7;
-    }
     const activeDraw=playing||attract||Boolean(gesture||cameraGesture)||view.flights.length>0||view.retiredPaint?.size>0||
       now-view.themeStart<230||Boolean(view.trainAnimationUntil)||screen==='failure';
     // Active frames already redraw; avoid serializing the entire fleet first.
@@ -1162,7 +1167,7 @@ if(debugging){
   for(const [key,name,min,max,step] of [
     ['demand','Demand',.35,2.4,.05],['patience','Patience',.25,2.5,.05],
     ['firstSpawn','First station (s)',12,90,1],['seats','Locomotive capacity',.5,2,.1],
-    ['grace','Crowding window',.35,2.3,.05],['speed','Train speed',.45,1.9,.05]
+    ['speed','Train speed',.45,1.9,.05]
   ]){
     const row=document.createElement('label'),slider=document.createElement('input'),value=document.createElement('output');
     row.append(name,slider,value);controls.append(row);
@@ -1181,7 +1186,7 @@ if(debugging){
     game.dirty=true;save();
   };
   $('balance-default').onclick=()=>{
-    balanceOverrides=Object.fromEntries(['demand','patience','firstSpawn','seats','grace','speed'].map(key=>[key,BALANCE[key]]));
+    balanceOverrides=Object.fromEntries(['demand','patience','firstSpawn','seats','speed'].map(key=>[key,BALANCE[key]]));
     const sliders=controls.querySelectorAll('input');
     sliders.forEach((slider,i)=>{slider.value=Object.values(balanceOverrides)[i];slider.oninput();});
     $('balance-apply').click();
